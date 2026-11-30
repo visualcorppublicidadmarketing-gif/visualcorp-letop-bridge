@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,9 +32,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPlayPrint: MaterialButton
     private lateinit var etWebUrl: EditText
     private lateinit var btnOpenWeb: MaterialButton
+    private lateinit var tvAppVersion: TextView
+    private lateinit var btnCheckUpdate: MaterialButton
+    private lateinit var btnInstallUpdate: MaterialButton
     private lateinit var tvStatus: TextView
 
     private var suppressSwitchEvents = false
+    private var availableUpdate: UpdateInfo? = null
+    private var updateDownloading = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -68,6 +75,8 @@ class MainActivity : AppCompatActivity() {
         refreshConfigUi()
         syncSwitchState(VolumeTriggerService.isRunning)
         requestNotificationsPermissionIfNeeded()
+        tvAppVersion.text = getString(R.string.app_version_label, AppUpdater.getInstalledVersion(this))
+        checkForUpdates(silent = true)
     }
 
     override fun onStart() {
@@ -99,6 +108,9 @@ class MainActivity : AppCompatActivity() {
         btnPlayPrint = findViewById(R.id.btnPlayPrint)
         etWebUrl = findViewById(R.id.etWebUrl)
         btnOpenWeb = findViewById(R.id.btnOpenWeb)
+        tvAppVersion = findViewById(R.id.tvAppVersion)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        btnInstallUpdate = findViewById(R.id.btnInstallUpdate)
         tvStatus = findViewById(R.id.tvStatus)
     }
 
@@ -146,6 +158,14 @@ class MainActivity : AppCompatActivity() {
 
         btnOpenWeb.setOnClickListener {
             openWebController()
+        }
+
+        btnCheckUpdate.setOnClickListener {
+            checkForUpdates(silent = false)
+        }
+
+        btnInstallUpdate.setOnClickListener {
+            installAvailableUpdate()
         }
     }
 
@@ -223,6 +243,70 @@ class MainActivity : AppCompatActivity() {
 
     private fun setStatus(text: String) {
         tvStatus.text = text
+    }
+
+    private fun checkForUpdates(silent: Boolean) {
+        if (!silent) {
+            setStatus("Buscando actualizaciones en GitHub Releases...")
+        }
+        btnCheckUpdate.isEnabled = false
+        AppUpdater.checkForUpdate(this) { info, error ->
+            btnCheckUpdate.isEnabled = true
+            if (info != null) {
+                availableUpdate = info
+                btnInstallUpdate.text = getString(R.string.btn_install_update, info.latestVersion)
+                btnInstallUpdate.visibility = View.VISIBLE
+                setStatus("Nueva versión disponible: v${info.latestVersion}. Toca \"Descargar e instalar\".")
+            } else {
+                availableUpdate = null
+                btnInstallUpdate.visibility = View.GONE
+                if (!silent) {
+                    setStatus(error ?: "Ya tienes la última versión instalada (v${AppUpdater.getInstalledVersion(this)}).")
+                }
+            }
+        }
+    }
+
+    private fun installAvailableUpdate() {
+        val update = availableUpdate ?: return
+        if (updateDownloading) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            setStatus("Autoriza \"Instalar apps desconocidas\" para Visual Corp LETOP Remote y vuelve a tocar Descargar e instalar.")
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } catch (_: Exception) {
+            }
+            return
+        }
+
+        updateDownloading = true
+        btnInstallUpdate.isEnabled = false
+        btnCheckUpdate.isEnabled = false
+        setStatus("Descargando v${update.latestVersion} (0%)...")
+
+        AppUpdater.downloadAndInstall(
+            context = this,
+            downloadUrl = update.downloadUrl,
+            onProgress = { pct ->
+                setStatus(if (pct < 100) "Descargando actualización v${update.latestVersion} ($pct%)..." else "Abriendo instalador de Android...")
+                if (pct >= 100) {
+                    updateDownloading = false
+                    btnInstallUpdate.isEnabled = true
+                    btnCheckUpdate.isEnabled = true
+                }
+            },
+            onError = { err ->
+                updateDownloading = false
+                btnInstallUpdate.isEnabled = true
+                btnCheckUpdate.isEnabled = true
+                setStatus(err)
+            }
+        )
     }
 
     private fun requestNotificationsPermissionIfNeeded() {

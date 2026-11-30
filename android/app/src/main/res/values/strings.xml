@@ -21,6 +21,11 @@
     <string name="hint_web_url">https://tu-sitio-visualcorp.com/letop</string>
     <string name="btn_open_web">Abrir mando visual en navegador</string>
 
+    <string name="section_updates_title">5. Actualizaciones automáticas</string>
+    <string name="app_version_label">Versión instalada: v%1$s</string>
+    <string name="btn_check_update">Buscar actualización</string>
+    <string name="btn_install_update">Descargar e instalar v%1$s</string>
+
     <string name="status_label">Estado:</string>
     <string name="status_ready">Listo. Pega tu clave rápida para comenzar.</string>
     <string name="status_paired_idle">Listo para enviar comandos al canal %1$s.</string>

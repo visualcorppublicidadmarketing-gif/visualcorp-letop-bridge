@@ -52,7 +52,29 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Prepare Android release signing and version
+        id: android_env
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          RAW_TAG="${{ github.ref_name }}"
+          if [[ "$RAW_TAG" == v* ]]; then
+            echo "APP_VERSION_NAME=${RAW_TAG#v}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION_NAME=1.0.0" >> "$GITHUB_ENV"
+          fi
+          echo "APP_VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/visualcorp-release.jks
+            echo "ANDROID_KEYSTORE_PATH=/tmp/visualcorp-release.jks" >> "$GITHUB_ENV"
+          fi
+
       - name: Build Release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle -p android assembleRelease --no-daemon
 
       - name: Prepare APK filename
