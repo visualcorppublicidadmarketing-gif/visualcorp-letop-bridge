@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Visual Corp LETOP Remote</string>
+    <string name="app_subtitle">Mando remoto de impresión · Botón físico de volumen</string>
+    <string name="section_setup_title">1. Emparejar con Visual Corp</string>
+    <string name="section_setup_desc">Pega la clave rápida vc-letop://setup?d=... generada en Visual Corp Suite.</string>
+    <string name="hint_setup_payload">vc-letop://setup?d=...</string>
+    <string name="btn_apply_setup">Aplicar clave</string>
+    <string name="pair_status_empty">Sin emparejar todavía</string>
+    <string name="pair_status_connected">Emparejado: %1$s</string>
+
+    <string name="section_volume_title">2. Control con pantalla bloqueada</string>
+    <string name="section_volume_desc">Intercepta el botón físico de Volumen (+ / -) incluso con el teléfono bloqueado para pausar o reanudar LETOP.</string>
+    <string name="switch_volume_service">Activar botón de volumen con pantalla bloqueada</string>
+
+    <string name="section_actions_title">3. Acciones rápidas</string>
+    <string name="btn_pause_resume">Pausar / Continuar ahora</string>
+    <string name="btn_play_print">Iniciar impresión (Play)</string>
+
+    <string name="section_web_title">4. Mando visual en navegador</string>
+    <string name="hint_web_url">https://tu-sitio-visualcorp.com/letop</string>
+    <string name="btn_open_web">Abrir mando visual en navegador</string>
+
+    <string name="status_label">Estado:</string>
+    <string name="status_ready">Listo. Pega tu clave rápida para comenzar.</string>
+    <string name="status_paired_idle">Listo para enviar comandos al canal %1$s.</string>
+    <string name="status_service_active">Control LETOP activo — Pulsa Volumen para Pausar/Continuar.</string>
+    <string name="notification_channel_name">Control remoto LETOP</string>
+    <string name="notification_channel_desc">Mantiene activo el disparo por botón de volumen con pantalla bloqueada.</string>
+    <string name="notification_title">Control LETOP activo</string>
+    <string name="notification_text">Control LETOP activo — Pulsa Volumen para Pausar/Continuar</string>
+</resources>

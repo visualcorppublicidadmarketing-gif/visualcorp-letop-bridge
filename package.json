@@ -1,0 +1,56 @@
+{
+  "name": "visualcorp-letop-bridge",
+  "version": "1.0.0",
+  "description": "Puente Windows para controlar LETOP (Galaxy) desde Visual Corp Suite y celular Android",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "publish": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "electron-updater": "^6.3.9",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.visualcorp.letopbridge",
+    "productName": "Visual Corp LETOP Bridge",
+    "artifactName": "Visual-Corp-LETOP-Bridge-Setup-${version}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "visualcorppublicidadmarketing-gif",
+        "repo": "visualcorp-letop-bridge",
+        "releaseType": "release"
+      }
+    ],
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      "scripts/win32-letop.ps1"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
