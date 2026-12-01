@@ -1,4 +1,4 @@
-# Visual Corp Impresoras (v2.1.0) — Centro de Operaciones Multi-Impresora & Mando Remoto
+# Visual Corp Impresoras (v2.2.0) — Centro de Operaciones Multi-Impresora & Mando Remoto
 
 Sistema multi-impresora de control remoto, protección contra errores y telemetría en vivo para programas de impresión en Windows (**LETOP, Galaxy, PrintExp, Maintop, PhotoPrint, Hoson, UltraPrint** o cualquier variante OEM), con estética **minimalista glassmorphism** y navegación por vistas/pestañas para mantener limpia la pantalla principal:
 
@@ -10,25 +10,29 @@ Sistema multi-impresora de control remoto, protección contra errores y telemetr
 
 ## Auto-actualización (Windows y Android)
 
-Esta versión **v2.1.0** preserva los identificadores internos de v1.0.0 para que todas las instalaciones existentes se actualicen automáticamente al publicar el release:
+La versión de trabajo **v2.2.0** preserva los identificadores internos de v1.0.0 y v2.1.0:
 - **Repositorio GitHub:** `visualcorppublicidadmarketing-gif/visualcorp-letop-bridge`
-- **Windows:** mantiene `appId: "com.visualcorp.letopbridge"` (`electron-updater` descarga `latest.yml` + `Visual-Corp-Impresoras-Setup-2.1.0.exe`).
-- **Android:** mantiene `applicationId: "com.visualcorp.letopremote"` (`AppUpdater.kt` descarga `visualcorp-letop-remote.apk` desde `releases/latest`).
-- **CI/CD activado:** `.github/workflows/release.yml` compila y publica ambos artefactos automáticamente al subir el tag `v2.1.0`.
+- **Windows:** mantiene `appId: "com.visualcorp.letopbridge"`. Al iniciar, `electron-updater` busca `latest.yml` y descarga la versión nueva; aplica la instalación cuando se cierra la app o se elige reiniciarla.
+- **Android:** mantiene `applicationId: "com.visualcorp.letopremote"`. Al iniciar, `AppUpdater.kt` busca un APK adjunto al último release y Android solicita confirmación para instalarlo.
+- **Publicación:** `.github/workflows/release.yml` compila y publica el instalador Windows, `latest.yml` y su blockmap al subir un tag `v*`. Adjunta el APK solo cuando se configura la firma persistente.
+- **Firma Android:** el build de release se omite si faltan los secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`; nunca publica un APK firmado con la clave debug. Conserva el mismo keystore que usan las instalaciones Android que deben actualizarse.
 
-### Cómo publicar v2.1.0 para disparar las auto-actualizaciones
+### Cómo publicar una versión
 
 ```bash
 cd "E:\VISUAL CORP\apps\visualcorp-letop-bridge"
-git add .
-git commit -m "feat: Visual Corp Impresoras v2.1.0 glassmorphism, vistas/pestanas, Watchdog, captura, TTS y widget"
-git tag v2.1.0
-git push origin main --follow-tags
+git tag v2.2.0
+git push origin v2.2.0
 ```
 
-> **Importante (Android):** verifica que los secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` en GitHub correspondan al mismo keystore con el que se firmó el APK instalado, para que Android permita actualizar sin desinstalar.
+El tag debe coincidir con `package.json`. `APP_VERSION_CODE` aumenta por ejecución de Actions y parte de 4 para superar la versión base actual.
 
 ---
+
+## Novedades clave en v2.2.0
+
+- **Control por sucursal:** registra varias impresoras, PCs puente y celulares; asigna programas y triggers por sucursal sin mezclar Gigaprint con Visual Corp.
+- **Enrolamiento controlado:** códigos temporales de un solo uso, revocación de dispositivos y comandos persistentes con validación de destino.
 
 ## Novedades clave en v2.1.0
 
@@ -43,8 +47,8 @@ git push origin main --follow-tags
 
 ## Continuidad del trabajo
 
-- **Objetivo:** Evolucionar **Visual Corp Impresoras** a v2.1.0 como centro de operaciones multi-impresora con diseño minimalista glassmorphism, vistas/pestañas limpias, Watchdog, captura en vivo, secuencias, TTS, costos, mantenimiento, Modo TV y widget Android.
-- **Versión de trabajo:** `2.1.0` (Windows Electron + Android Kotlin + Visual Corp Suite Web).
+- **Objetivo:** Evolucionar **Visual Corp Impresoras** a v2.2.0 para controlar equipos, puentes, celulares, programas y triggers por sucursal.
+- **Versión anterior:** `2.1.0` (Windows Electron + Android Kotlin + Visual Corp Suite Web).
 - **Cambios aplicados (2026-11-30):** Menú lateral 5 vistas en Windows + `screenshot` + `check_popups` + secuencias + mantenimiento + bitácora + TTS; barra inferior 4 pestañas en Android + `VoiceAnnouncer` + gestos 1x/2x/3x + `ImpresorasWidgetProvider`; 4 pestañas + Modo TV Kiosco + calculadora costos/rollo + TTS en Visual Corp Suite.
-- **Pendientes:** Hacer commit/tag `v2.1.0` y push (acción del usuario) para que GitHub Actions publique Windows + Android y desplegar Visual Corp Suite; probar en vivo frente a las PCs reales de impresoras y capturar diagnóstico REA para calibrar lectura exacta de tinta/metros del software RIP instalado.
-- **Estado de aprobación:** Implementado y verificado localmente (`node --check`, `win32-letop.ps1 -Mode worker`, 30 XML + 9 Kotlin estático, `npm run build:checked` en Suite); pendiente de publicación por el usuario.
+- **Pendientes:** Verificar la compilación Android firmada y probar el enrolamiento y control con las PCs e impresoras reales; confirmar en cada celular la firma compatible de la instalación actual.
+- **Estado de aprobación:** La funcionalidad multi-sucursal está implementada localmente; la publicación depende de los checks y de la disponibilidad de la clave Android persistente.

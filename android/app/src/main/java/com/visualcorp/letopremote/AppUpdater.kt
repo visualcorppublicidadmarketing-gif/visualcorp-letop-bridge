@@ -42,9 +42,9 @@ object AppUpdater {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            info.versionName ?: "2.1.0"
+            info.versionName ?: "2.2.0"
         } catch (_: Exception) {
-            "2.1.0"
+            "2.2.0"
         }
     }
 

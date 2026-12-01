@@ -43,7 +43,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.1.0', 'version debe ser 2.1.0');
+  assert.equal(pkg.version, '2.2.0', 'version debe ser 2.2.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   const pub = pkg.build?.publish?.[0];
   assert.equal(pub?.owner, 'visualcorppublicidadmarketing-gif');
@@ -112,7 +112,10 @@ await runTest('Exportación/Importación .vcprinter.json sin filtrar credenciale
     maintenanceMacroId: 'mac-clean',
   };
 
-  const exported = bridgeCore.buildExportablePrinterProfile(sourceConfig, '2.1.0');
+  const exported = bridgeCore.buildExportablePrinterProfile(
+    sourceConfig,
+    JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
+  );
   const serialized = JSON.stringify(exported);
 
   assert.equal(exported.schema, 'visualcorp-printer-profile/v1');

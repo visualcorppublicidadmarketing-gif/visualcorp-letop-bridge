@@ -6,7 +6,7 @@ const electronModule = (() => {
     return null;
   }
 })();
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell } = electronModule || {};
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage } = electronModule || {};
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -23,7 +23,15 @@ const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalT
 const APP_USER_MODEL_ID = 'com.visualcorp.letopbridge';
 const APP_DISPLAY_NAME = 'Visual Corp Impresoras';
 const VALID_BUTTON_KEYS = new Set(['play', 'pause_resume', 'cancel']);
-const VALID_STEP_TYPES = new Set(['action', 'macro', 'hotkey', 'wait']);
+const VALID_STEP_TYPES = new Set(['action', 'macro', 'hotkey', 'wait', 'launch_app']);
+const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
+const VALID_REMOTE_ACTIONS = new Set([
+  'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
+  'focus_app', 'inspect_app', 'capture_screenshot', 'run_maintenance', 'dismiss_alert',
+]);
+const VALID_REMOTE_SOURCES = new Set([
+  'web', 'android-button', 'android-volume-1x', 'android-volume-2x', 'android-volume-3x',
+]);
 const PRESENCE_INTERVAL_MS = 10000;
 const PRESENCE_HEARTBEAT_MS = 25000;
 const STATUS_POLL_INTERVAL_MS = 10000;
@@ -346,6 +354,10 @@ function getLocalDateKey() {
 
 const DEFAULT_CONFIG = {
   printerId: '',
+  targetId: '',
+  deviceId: '',
+  organizationId: '',
+  branchId: '',
   printerName: '',
   supabaseUrl: '',
   supabaseKey: '',
@@ -390,6 +402,11 @@ const DEFAULT_CONFIG = {
   },
   customMacros: [],
   macroSequences: [],
+  programProfiles: [],
+  activeProgramProfileId: '',
+  printerTargets: [],
+  activePrinterTargetId: '',
+  triggerBindings: [],
   auditLog: [],
 };
 
@@ -425,13 +442,19 @@ function bootstrap() {
   let config = structuredCloneSafe(DEFAULT_CONFIG);
   let supabaseClient = null;
   let realtimeChannel = null;
+  let lastPresenceHash = '';
+  let lastPresenceSentAt = 0;
+  const targetProfilesSyncedAt = new Map();
+  let commandQueue = Promise.resolve();
+  let activeCommandControllerDeviceId = '';
+  let activeRemoteCommandId = '';
+  let activeRemoteCommandTarget = null;
   let presenceTimer = null;
   let statusPollTimer = null;
   let watchdogTimer = null;
   let updateTimer = null;
   let connectionEpoch = 0;
-  let lastPresenceHash = '';
-  let lastPresenceSentAt = 0;
+  let lastTargetResolutionAt = 0;
   let lastActiveHoursTickAt = Date.now();
 
   let supabaseState = 'unconfigured';
@@ -522,6 +545,75 @@ function bootstrap() {
     return path.join(app.getPath('userData'), 'config.json');
   }
 
+  function getEncryptedAuthStorage() {
+    const authPath = path.join(app.getPath('userData'), 'supabase-device-session.bin');
+    const requireEncryption = () => {
+      if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+        throw new Error('Windows no ofrece almacenamiento cifrado para guardar la sesión del puente.');
+      }
+    };
+    return {
+      async getItem(key) {
+        if (!fs.existsSync(authPath)) return null;
+        try {
+          requireEncryption();
+          const sealed = fs.readFileSync(authPath);
+          const envelope = JSON.parse(safeStorage.decryptString(sealed));
+          return envelope.key === key && typeof envelope.value === 'string' ? envelope.value : null;
+        } catch (error) {
+          appendLog('warn', `No se pudo recuperar la sesión cifrada: ${error.message}`);
+          return null;
+        }
+      },
+      async setItem(key, value) {
+        requireEncryption();
+        const dirPath = path.dirname(authPath);
+        fs.mkdirSync(dirPath, { recursive: true });
+        const sealed = safeStorage.encryptString(JSON.stringify({ key, value: String(value) }));
+        const tmpPath = `${authPath}.tmp`;
+        fs.writeFileSync(tmpPath, sealed);
+        fs.renameSync(tmpPath, authPath);
+      },
+      async removeItem(key) {
+        if (!fs.existsSync(authPath)) return;
+        try {
+          requireEncryption();
+          const envelope = JSON.parse(safeStorage.decryptString(fs.readFileSync(authPath)));
+          if (!key || envelope.key === key) fs.unlinkSync(authPath);
+        } catch {
+          fs.unlinkSync(authPath);
+        }
+      },
+    };
+  }
+
+  function clearEncryptedAuthSession() {
+    const authPath = path.join(app.getPath('userData'), 'supabase-device-session.bin');
+    try {
+      if (fs.existsSync(authPath)) fs.unlinkSync(authPath);
+      const tmpPath = `${authPath}.tmp`;
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch (error) {
+      throw new Error(`No se pudo retirar la sesión cifrada anterior: ${error.message}`);
+    }
+  }
+
+  function createAuthenticatedSupabaseClient() {
+    return createClient(config.supabaseUrl, config.supabaseKey, {
+      auth: {
+        storage: getEncryptedAuthStorage(),
+        storageKey: 'visualcorp-printer-device-session',
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
+      realtime: {
+        transport: WebSocketTransport,
+        params: { eventsPerSecond: 10 },
+      },
+    });
+  }
+
   function sanitizePoint(rawPoint) {
     if (!rawPoint || typeof rawPoint !== 'object') {
       return null;
@@ -592,11 +684,22 @@ function bootstrap() {
       ? Math.max(0, Math.min(60000, Math.round(delayMsRaw)))
       : type === 'wait'
         ? 1000
-        : 350;
-    if (type !== 'wait' && !target) {
+        : type === 'launch_app'
+          ? 0
+          : 350;
+    if (type !== 'wait' && type !== 'launch_app' && !target) {
       return null;
     }
-    return { type, target, delayMs };
+    const waitMsRaw = Number(rawStep.waitMs);
+    const waitMs = Number.isFinite(waitMsRaw)
+      ? Math.max(1000, Math.min(60000, Math.round(waitMsRaw)))
+      : 15000;
+    return {
+      type,
+      target,
+      delayMs,
+      waitMs,
+    };
   }
 
   function sanitizeSequence(rawSeq) {
@@ -614,6 +717,85 @@ function bootstrap() {
       return null;
     }
     return { id, label, steps };
+  }
+
+  function sanitizeTriggerBinding(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.id || '').trim() || `trg-${crypto.randomBytes(6).toString('hex')}`;
+    const label = String(raw.label || '').trim().slice(0, 40);
+    const triggerKey = String(raw.triggerKey || '').trim().slice(0, 40);
+    const type = String(raw.type || raw.actionType || '').trim().toLowerCase();
+    const target = String(raw.target || raw.actionTarget || '').trim().slice(0, 80);
+    if (!label || !triggerKey || !VALID_TRIGGER_TYPES.has(type) || !target) return null;
+    if (type === 'action' && ![...VALID_BUTTON_KEYS, 'focus_app'].includes(target)) return null;
+    return {
+      id,
+      label,
+      triggerKey,
+      type,
+      target,
+      enabled: raw.enabled !== false,
+      requiresConfirmation: Boolean(raw.requiresConfirmation ?? raw.requires_confirmation),
+    };
+  }
+
+  function sanitizeNamedPoints(rawPoints, fallbackPoints = {}) {
+    const source = rawPoints && typeof rawPoints === 'object' ? rawPoints : fallbackPoints;
+    const clean = {};
+    for (const [rawKey, rawPoint] of Object.entries(source || {}).slice(0, 60)) {
+      const key = String(rawKey || '').trim().slice(0, 80);
+      if (!key || VALID_BUTTON_KEYS.has(key) || !/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(key)) continue;
+      const point = sanitizePoint(rawPoint);
+      if (point) clean[key] = point;
+    }
+    return clean;
+  }
+
+  function sanitizeProgramProfile(raw, fallback = {}) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const target = src.targetProfile && typeof src.targetProfile === 'object' ? src.targetProfile : {};
+    const rawPoints = src.points && typeof src.points === 'object' ? src.points : {};
+    const macros = (Array.isArray(src.customMacros) ? src.customMacros : [])
+      .map(sanitizeMacro)
+      .filter(Boolean);
+    const sequences = (Array.isArray(src.macroSequences) ? src.macroSequences : [])
+      .map(sanitizeSequence)
+      .filter(Boolean);
+    const bindings = (Array.isArray(src.triggerBindings) ? src.triggerBindings : [])
+      .map(sanitizeTriggerBinding)
+      .filter(Boolean);
+    const seen = new Set();
+    const uniqueBindings = bindings.filter((binding) => {
+      const key = binding.triggerKey.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 40);
+    const profileId = String(src.id || '').trim() || `prog-${crypto.randomUUID()}`;
+    return {
+      id: profileId,
+      label: String(src.label || fallback.label || 'Programa').trim().slice(0, 50) || 'Programa',
+      remoteManaged: Boolean(src.remoteManaged),
+      ripPresetId: RIP_PRESETS.some((preset) => preset.id === src.ripPresetId)
+        ? src.ripPresetId
+        : String(fallback.ripPresetId || 'custom'),
+      targetProfile: {
+        processName: String(target.processName ?? fallback.targetProfile?.processName ?? '').trim().slice(0, 80),
+        className: String(target.className ?? fallback.targetProfile?.className ?? '').trim().slice(0, 120),
+        windowMatch: String(target.windowMatch ?? fallback.targetProfile?.windowMatch ?? '').trim().slice(0, 120),
+        exePath: String(target.exePath ?? fallback.targetProfile?.exePath ?? '').trim().slice(0, 520),
+      },
+      clickAnchor: src.clickAnchor === 'relative' ? 'relative' : fallback.clickAnchor === 'relative' ? 'relative' : 'offset',
+      points: {
+        play: sanitizePoint(rawPoints.play ?? fallback.points?.play),
+        pause_resume: sanitizePoint(rawPoints.pause_resume ?? fallback.points?.pause_resume),
+        cancel: sanitizePoint(rawPoints.cancel ?? fallback.points?.cancel),
+      },
+      extraPoints: sanitizeNamedPoints(src.extraPoints, fallback.extraPoints),
+      customMacros: macros,
+      macroSequences: sequences,
+      triggerBindings: uniqueBindings,
+    };
   }
 
   function sanitizeKeywords(raw) {
@@ -690,7 +872,18 @@ function bootstrap() {
     const rawAudit = Array.isArray(src.auditLog) ? src.auditLog : [];
     const auditLog = rawAudit.map(sanitizeAuditEntry).filter(Boolean).slice(0, MAX_AUDIT_LOG);
 
-    const rawMetrics = src.metrics && typeof src.metrics === 'object' ? src.metrics : {};
+    const rawTargets = Array.isArray(src.printerTargets) ? src.printerTargets : [];
+    const requestedTargetId = String(src.activePrinterTargetId || src.targetId || '').trim();
+    const requestedPrinterId = String(src.printerId || '').trim();
+    const activeStoredTarget = rawTargets.find((target) =>
+      requestedTargetId && String(target?.targetId || '').trim() === requestedTargetId
+    ) || rawTargets.find((target) =>
+      requestedPrinterId && String(target?.printerId || '').trim() === requestedPrinterId &&
+      (!requestedTargetId || !String(target?.targetId || '').trim())
+    ) || null;
+    const rawMetrics = activeStoredTarget?.metrics && typeof activeStoredTarget.metrics === 'object'
+      ? activeStoredTarget.metrics
+      : (src.metrics && typeof src.metrics === 'object' ? src.metrics : {});
     const todayDate = getLocalDateKey();
     const storedDate = String(rawMetrics.todayDate || todayDate);
     const sameDay = storedDate === todayDate;
@@ -709,25 +902,153 @@ function bootstrap() {
       ? Math.max(1, Math.min(72, Math.round(maintIntervalRaw)))
       : 6;
 
-    const printerId = String(src.printerId || '').trim() || generatePrinterId();
-    const printerName = String(src.printerName || '').trim() || os.hostname();
-
-    return {
-      printerId,
-      printerName,
-      supabaseUrl: String(src.supabaseUrl || '').trim().replace(/\/+$/, ''),
-      supabaseKey: String(src.supabaseKey || '').trim(),
-      pairCode: String(src.pairCode || '').trim(),
-      ripPresetId: RIP_PRESETS.some((p) => p.id === src.ripPresetId) ? String(src.ripPresetId) : 'custom',
+    const printerId = String(activeStoredTarget?.printerId || src.printerId || '').trim() || generatePrinterId();
+    const printerName = String(activeStoredTarget?.printerName || src.printerName || '').trim() || os.hostname();
+    const deviceId = String(src.deviceId || '').trim() || crypto.randomUUID();
+    const legacyProfile = {
+      id: 'legacy-default',
+      label: 'Perfil heredado',
+      ripPresetId: RIP_PRESETS.some((p) => p.id === src.ripPresetId) ? src.ripPresetId : 'custom',
       targetProfile: {
         processName,
         className,
         windowMatch: windowMatch || (processName ? '' : 'LETOP'),
         exePath,
       },
-      letopWindowMatch: windowMatch || (processName ? '' : 'LETOP'),
-      letopExePath: exePath,
-      clickAnchor: src.clickAnchor === 'relative' ? 'relative' : 'offset',
+      clickAnchor: src.clickAnchor,
+      points: {
+        play: points.play,
+        pause_resume: points.pause_resume,
+        cancel: points.cancel,
+      },
+      extraPoints: src.extraPoints,
+      customMacros,
+      macroSequences,
+      triggerBindings: Array.isArray(src.triggerBindings) ? src.triggerBindings : [],
+    };
+    const targetProfileSource = activeStoredTarget && Array.isArray(activeStoredTarget.programProfiles)
+      ? activeStoredTarget.programProfiles
+      : src.programProfiles;
+    const rawProfiles = Array.isArray(targetProfileSource) && targetProfileSource.length
+      ? targetProfileSource
+      : [legacyProfile];
+    const programProfiles = [];
+    const profileIds = new Set();
+    for (const rawProgram of rawProfiles) {
+      const clean = sanitizeProgramProfile(rawProgram, legacyProfile);
+      if (clean && !profileIds.has(clean.id)) {
+        profileIds.add(clean.id);
+        programProfiles.push(clean);
+      }
+    }
+    if (!programProfiles.length) programProfiles.push(sanitizeProgramProfile(legacyProfile));
+    const requestedProfileId = activeStoredTarget?.activeProgramProfileId || src.activeProgramProfileId;
+    const activeProgramProfileId = programProfiles.some((p) => p.id === requestedProfileId)
+      ? String(requestedProfileId)
+      : programProfiles[0].id;
+    const activeProfile = programProfiles.find((p) => p.id === activeProgramProfileId) || programProfiles[0];
+    const normalizedTargets = [];
+    const seenTargetKeys = new Set();
+    const targetInputs = rawTargets.length
+      ? rawTargets
+      : [{
+          targetId: src.targetId || '',
+          printerId,
+          printerName,
+          assigned: Boolean(src.targetId),
+          activeProgramProfileId,
+          programProfiles,
+        }];
+    for (const rawTarget of targetInputs) {
+      if (!rawTarget || typeof rawTarget !== 'object') continue;
+      const targetPrinterId = String(rawTarget.printerId || '').trim();
+      const targetControlId = String(rawTarget.targetId || '').trim();
+      if (!targetPrinterId) continue;
+      const key = targetControlId || targetPrinterId;
+      if (seenTargetKeys.has(key)) continue;
+      seenTargetKeys.add(key);
+      const isActiveTarget = key === (String(activeStoredTarget?.targetId || '').trim() || printerId) ||
+        (activeStoredTarget && !activeStoredTarget.targetId && targetPrinterId === printerId) ||
+        (!activeStoredTarget && targetPrinterId === printerId);
+      const rawTargetProfiles = isActiveTarget
+        ? programProfiles
+        : Array.isArray(rawTarget.programProfiles) && rawTarget.programProfiles.length
+          ? rawTarget.programProfiles.map((profile) => sanitizeProgramProfile(profile)).filter(Boolean)
+          : [sanitizeProgramProfile({
+              id: 'legacy-default',
+              label: 'Perfil local',
+              ripPresetId: 'custom',
+              targetProfile: { processName: '', className: '', windowMatch: '', exePath: '' },
+              points: {}, extraPoints: {}, customMacros: [], macroSequences: [], triggerBindings: [],
+            })];
+      const targetProfiles = rawTargetProfiles.length ? rawTargetProfiles : [sanitizeProgramProfile({ id: 'legacy-default', label: 'Perfil local' })];
+      const targetActiveId = targetProfiles.some((profile) => profile.id === rawTarget.activeProgramProfileId)
+        ? String(rawTarget.activeProgramProfileId)
+        : (isActiveTarget ? activeProgramProfileId : targetProfiles[0].id);
+      normalizedTargets.push({
+        targetId: targetControlId,
+        printerId: targetPrinterId,
+        printerName: String(rawTarget.printerName || (isActiveTarget ? printerName : '')).trim(),
+        assetCode: String(rawTarget.assetCode || '').trim().slice(0, 80),
+        assigned: rawTarget.assigned !== false && Boolean(targetControlId),
+        activeProgramProfileId: targetActiveId,
+        programProfiles: targetProfiles,
+        metrics: rawTarget.metrics && typeof rawTarget.metrics === 'object'
+          ? structuredCloneSafe(rawTarget.metrics)
+          : isActiveTarget
+            ? structuredCloneSafe({
+                todayDate,
+                metersToday,
+                metersTotal,
+                hoursActiveToday,
+                lastCleaningAt: rawMetrics.lastCleaningAt ? String(rawMetrics.lastCleaningAt) : null,
+                lastPrintAt: rawMetrics.lastPrintAt ? String(rawMetrics.lastPrintAt) : null,
+              })
+            : null,
+      });
+    }
+    const activePrinterTargetId = String(
+      activeStoredTarget?.targetId || src.activePrinterTargetId || src.targetId || printerId
+    ).trim();
+    if (!normalizedTargets.length) {
+      normalizedTargets.push({
+        targetId: String(src.targetId || '').trim(),
+        printerId,
+        printerName,
+        assetCode: '',
+        assigned: Boolean(src.targetId),
+        activeProgramProfileId,
+        programProfiles,
+        metrics: structuredCloneSafe({
+          todayDate,
+          metersToday,
+          metersTotal,
+          hoursActiveToday,
+          lastCleaningAt: rawMetrics.lastCleaningAt ? String(rawMetrics.lastCleaningAt) : null,
+          lastPrintAt: rawMetrics.lastPrintAt ? String(rawMetrics.lastPrintAt) : null,
+        }),
+      });
+    }
+
+    return {
+      printerId,
+      targetId: String(activeStoredTarget?.targetId ?? src.targetId ?? '').trim(),
+      activePrinterTargetId,
+      printerTargets: normalizedTargets,
+      deviceId,
+      organizationId: String(src.organizationId || '').trim(),
+      branchId: String(src.branchId || '').trim(),
+      printerName,
+      supabaseUrl: String(src.supabaseUrl || '').trim().replace(/\/+$/, ''),
+      supabaseKey: String(src.supabaseKey || '').trim(),
+      pairCode: '',
+      ripPresetId: activeProfile.ripPresetId,
+      activeProgramProfileId: activeProfile.id,
+      programProfiles,
+      targetProfile: { ...activeProfile.targetProfile },
+      letopWindowMatch: activeProfile.targetProfile.windowMatch || '',
+      letopExePath: activeProfile.targetProfile.exePath || '',
+      clickAnchor: activeProfile.clickAnchor,
       autoLaunch: src.autoLaunch === undefined ? true : Boolean(src.autoLaunch),
       soundOnCommand: src.soundOnCommand === undefined ? true : Boolean(src.soundOnCommand),
       voiceTtsEnabled: src.voiceTtsEnabled === undefined ? false : Boolean(src.voiceTtsEnabled),
@@ -739,6 +1060,8 @@ function bootstrap() {
       webcamUrl: String(src.webcamUrl || '').trim().slice(0, 300),
       maintenanceMacroId: String(src.maintenanceMacroId || '').trim(),
       maintenanceIntervalHours,
+      extraPoints: activeProfile.extraPoints,
+      triggerBindings: activeProfile.triggerBindings,
       metrics: {
         todayDate,
         metersToday,
@@ -747,13 +1070,9 @@ function bootstrap() {
         lastCleaningAt: rawMetrics.lastCleaningAt ? String(rawMetrics.lastCleaningAt) : null,
         lastPrintAt: rawMetrics.lastPrintAt ? String(rawMetrics.lastPrintAt) : null,
       },
-      points: {
-        play: sanitizePoint(points.play),
-        pause_resume: sanitizePoint(points.pause_resume),
-        cancel: sanitizePoint(points.cancel),
-      },
-      customMacros,
-      macroSequences,
+      points: structuredCloneSafe(activeProfile.points),
+      customMacros: structuredCloneSafe(activeProfile.customMacros),
+      macroSequences: structuredCloneSafe(activeProfile.macroSequences),
       auditLog,
     };
   }
@@ -768,7 +1087,7 @@ function bootstrap() {
       } else {
         const raw = fs.readFileSync(filePath, 'utf8');
         const parsed = JSON.parse(raw);
-        if (!parsed.printerId || !parsed.targetProfile) {
+        if (!parsed.printerId || !parsed.targetProfile || !parsed.deviceId || !parsed.programProfiles) {
           shouldPersistMigration = true;
         }
         config = normalizeConfig(parsed);
@@ -787,8 +1106,122 @@ function bootstrap() {
     return config;
   }
 
+  function getPrinterTargetKey(target) {
+    return String(target?.targetId || target?.printerId || '').trim();
+  }
+
+  function getPrinterTarget(targetId, source = config) {
+    const key = String(targetId || '').trim();
+    return (Array.isArray(source?.printerTargets) ? source.printerTargets : []).find((target) =>
+      target.targetId === key || getPrinterTargetKey(target) === key
+    ) || null;
+  }
+
+  function getAssignedPrinterTargets(source = config) {
+    return (Array.isArray(source?.printerTargets) ? source.printerTargets : [])
+      .filter((target) => target.assigned && isUuid(target.targetId) && isUuid(target.printerId));
+  }
+
+  function savePrinterTarget(target) {
+    if (!target || !target.printerId) return false;
+    const rows = structuredCloneSafe(Array.isArray(config.printerTargets) ? config.printerTargets : []);
+    const key = getPrinterTargetKey(target);
+    const index = rows.findIndex((item) => getPrinterTargetKey(item) === key || (!item.targetId && item.printerId === target.printerId));
+    if (index >= 0) rows[index] = { ...rows[index], ...structuredCloneSafe(target) };
+    else rows.push(structuredCloneSafe(target));
+    const activeKey = String(config.activePrinterTargetId || config.targetId || config.printerId || '').trim();
+    const active = rows.find((item) => getPrinterTargetKey(item) === activeKey) || null;
+    let next = { ...config, printerTargets: rows };
+    if (active) next = configForPrinterTarget(next, active);
+    persistConfig(next, { silent: true });
+    return true;
+  }
+
+  function configForPrinterTarget(source, target) {
+    const next = structuredCloneSafe(source || config);
+    const profile = target?.programProfiles?.find((item) => item.id === target.activeProgramProfileId) || target?.programProfiles?.[0];
+    if (!target || !profile) return next;
+    next.activePrinterTargetId = getPrinterTargetKey(target);
+    next.targetId = target.targetId;
+    next.printerId = target.printerId;
+    next.printerName = target.printerName || next.printerName;
+    next.programProfiles = structuredCloneSafe(target.programProfiles);
+    next.metrics = target.metrics && typeof target.metrics === 'object'
+      ? structuredCloneSafe(target.metrics)
+      : {
+          todayDate: getLocalDateKey(),
+          metersToday: 0,
+          metersTotal: 0,
+          hoursActiveToday: 0,
+          lastCleaningAt: null,
+          lastPrintAt: null,
+        };
+    next.activeProgramProfileId = profile.id;
+    next.targetProfile = structuredCloneSafe(profile.targetProfile);
+    next.letopWindowMatch = profile.targetProfile.windowMatch || '';
+    next.letopExePath = profile.targetProfile.exePath || '';
+    next.ripPresetId = profile.ripPresetId;
+    next.clickAnchor = profile.clickAnchor;
+    next.points = structuredCloneSafe(profile.points);
+    next.extraPoints = structuredCloneSafe(profile.extraPoints);
+    next.customMacros = structuredCloneSafe(profile.customMacros);
+    next.macroSequences = structuredCloneSafe(profile.macroSequences);
+    next.triggerBindings = structuredCloneSafe(profile.triggerBindings);
+    return next;
+  }
+
+  function activatePrinterTarget(targetId, { persist = false, silent = false } = {}) {
+    const target = getPrinterTarget(targetId);
+    if (!target) return false;
+    const next = configForPrinterTarget(config, target);
+    if (persist) {
+      persistConfig(next, { silent });
+    } else {
+      config = normalizeConfig(next);
+      if (!silent) emitState();
+    }
+    return true;
+  }
+
   function persistConfig(nextConfig, { silent = false } = {}) {
-    config = normalizeConfig(nextConfig);
+    const source = structuredCloneSafe(nextConfig || {});
+    const activeId = String(source.activeProgramProfileId || config.activeProgramProfileId || '');
+    const profiles = Array.isArray(source.programProfiles) ? source.programProfiles : [];
+    const currentProfile = profiles.find((p) => p.id === activeId);
+    const previousProfile = config.programProfiles?.find((p) => p.id === activeId);
+    if (currentProfile && previousProfile) {
+      // Legacy settings/macro IPCs update these aliases. Mirror only the fields that
+      // changed so profile switching does not copy stale values over another profile.
+      for (const key of ['targetProfile', 'points', 'extraPoints', 'customMacros', 'macroSequences', 'triggerBindings', 'clickAnchor', 'ripPresetId']) {
+        if (source[key] !== undefined && nextConfig?.[key] !== config[key]) {
+          currentProfile[key] = structuredCloneSafe(source[key]);
+        }
+      }
+    }
+    const targetRows = Array.isArray(source.printerTargets)
+      ? source.printerTargets
+      : (Array.isArray(config.printerTargets) ? structuredCloneSafe(config.printerTargets) : []);
+    const targetLookup = String(source.activePrinterTargetId || source.targetId || source.printerId || '').trim();
+    const targetIndex = targetRows.findIndex((target) =>
+      target.targetId === source.targetId || getPrinterTargetKey(target) === targetLookup ||
+      (!source.targetId && target.printerId === source.printerId)
+    );
+    const previousTarget = targetIndex >= 0 ? targetRows[targetIndex] : {};
+    const snapshot = {
+      ...previousTarget,
+      targetId: String(source.targetId || '').trim(),
+      printerId: String(source.printerId || '').trim(),
+      printerName: String(source.printerName || previousTarget.printerName || '').trim(),
+      assigned: previousTarget.assigned === undefined ? Boolean(source.targetId) : Boolean(previousTarget.assigned),
+      activeProgramProfileId: activeId,
+      programProfiles: structuredCloneSafe(profiles),
+      metrics: structuredCloneSafe(source.metrics || previousTarget.metrics || {}),
+    };
+    if (targetIndex >= 0) targetRows[targetIndex] = snapshot;
+    else targetRows.push(snapshot);
+    source.printerTargets = targetRows;
+    source.activePrinterTargetId = getPrinterTargetKey(snapshot);
+    config = normalizeConfig(source);
     const filePath = getConfigPath();
     const dirPath = path.dirname(filePath);
     fs.mkdirSync(dirPath, { recursive: true });
@@ -1059,19 +1492,130 @@ function bootstrap() {
     if (!['https:', 'http:'].includes(parsedSupabaseUrl.protocol)) {
       throw new Error('La URL de Supabase debe comenzar con https:// o http://.');
     }
+    if (parsedSupabaseUrl.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(parsedSupabaseUrl.hostname)) {
+      throw new Error('El emparejamiento requiere HTTPS fuera de localhost.');
+    }
     if (!key) {
       throw new Error('La clave rápida no contiene la llave pública de Supabase (key).');
     }
+    return { code, url, key };
+  }
 
-    const next = {
-      ...config,
-      pairCode: code,
-      supabaseUrl: url,
-      supabaseKey: key,
+  function isUuid(value) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''));
+  }
+
+  async function enrollBridge(rawSetup) {
+    const setup = parseSetupString(rawSetup);
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+      throw new Error('Windows no ofrece almacenamiento cifrado. No se enviará ni guardará el código de emparejamiento.');
+    }
+
+    const endpoint = `${setup.url}/functions/v1/printer-device-enroll`;
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          apikey: setup.key,
+          Authorization: `Bearer ${setup.key}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          code: setup.code,
+          deviceType: 'windows_bridge',
+          deviceId: config.deviceId,
+          deviceLabel: config.printerName || os.hostname(),
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (error) {
+      throw new Error(`No se pudo contactar el servicio de emparejamiento: ${error.message}`);
+    }
+
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error('El servicio de emparejamiento devolvió una respuesta inválida.');
+    }
+    if (!response.ok) {
+      throw new Error(String(result?.message || result?.error || `Emparejamiento rechazado (HTTP ${response.status}).`));
+    }
+
+    const organizationId = String(result?.organizationId || result?.organization_id || '').trim();
+    const branchId = String(result?.branchId || result?.branch_id || '').trim();
+    const printerId = String(result?.printerId || result?.printer_id || '').trim();
+    const deviceId = String(result?.deviceId || result?.device_id || '').trim();
+    const accessToken = String(result?.access_token || '').trim();
+    const refreshToken = String(result?.refresh_token || '').trim();
+    if (!isUuid(organizationId) || !isUuid(branchId) || !isUuid(deviceId) || (printerId && !isUuid(printerId))) {
+      throw new Error('El servicio no devolvió organización, sucursal y dispositivo válidos; la impresora puede quedar pendiente de asignación.');
+    }
+    if (deviceId !== config.deviceId) {
+      throw new Error('El ID del dispositivo no coincide con el equipo que solicitó el emparejamiento.');
+    }
+    if (!accessToken || !refreshToken) {
+      throw new Error('El servicio no emitió una sesión propia del dispositivo.');
+    }
+
+    await teardownSupabase();
+    clearEncryptedAuthSession();
+    const sameScope = config.organizationId === organizationId && config.branchId === branchId;
+    const existingTargets = sameScope && Array.isArray(config.printerTargets) ? config.printerTargets : [];
+    const priorTarget = printerId
+      ? existingTargets.find((target) => target.printerId === printerId)
+      : null;
+    const keepLegacyProfile = !printerId || (sameScope && config.printerId === printerId);
+    const localProfiles = priorTarget?.programProfiles?.length
+      ? structuredCloneSafe(priorTarget.programProfiles)
+      : keepLegacyProfile
+        ? structuredCloneSafe(config.programProfiles)
+        : retainLocalProgramProfiles([]);
+    const localActiveProfileId = localProfiles.some((profile) => profile.id === (priorTarget?.activeProgramProfileId || config.activeProgramProfileId))
+      ? (priorTarget?.activeProgramProfileId || config.activeProgramProfileId)
+      : localProfiles[0].id;
+    const localPrinterId = printerId || (keepLegacyProfile ? config.printerId : '') || generatePrinterId();
+    const localPrinterName = String(config.printerName || os.hostname()).trim();
+    const enrollmentTarget = {
+      targetId: '',
+      printerId: localPrinterId,
+      printerName: localPrinterName,
+      assetCode: '',
+      assigned: false,
+      activeProgramProfileId: localActiveProfileId,
+      programProfiles: localProfiles,
+      metrics: keepLegacyProfile ? structuredCloneSafe(config.metrics) : null,
     };
+    persistConfig({
+      ...config,
+      supabaseUrl: setup.url,
+      supabaseKey: setup.key,
+      organizationId,
+      branchId,
+      printerId: localPrinterId,
+      printerName: localPrinterName,
+      targetId: '',
+      activePrinterTargetId: localPrinterId,
+      printerTargets: [enrollmentTarget],
+      programProfiles: localProfiles,
+      activeProgramProfileId: localActiveProfileId,
+      deviceId,
+      pairCode: '',
+    });
 
-    persistConfig(next);
-    appendLog('success', `Emparejamiento cargado con código "${code}".`);
+    supabaseClient = createAuthenticatedSupabaseClient();
+    const { data: sessionData, error: sessionError } = await supabaseClient.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (sessionError || !sessionData?.session) {
+      clearEncryptedAuthSession();
+      supabaseClient = null;
+      throw new Error(`No se pudo guardar la sesión cifrada del puente: ${sessionError?.message || 'sesión vacía'}`);
+    }
+    appendLog('success', `Dispositivo Windows emparejado en sucursal ${branchId}.`);
+    await connectSupabase();
     return config;
   }
 
@@ -1100,6 +1644,37 @@ function bootstrap() {
       exePath: config.targetProfile?.exePath || config.letopExePath || '',
       excludePid: process.pid,
     };
+  }
+
+  function resolveLaunchSpec(profile, step = {}) {
+    const exePath = String(profile?.exePath || '').trim();
+    const expectedWindowMatch = String(profile?.windowMatch || '').trim();
+    const expectedProcessName = String(
+      profile?.processName || path.win32.parse(exePath).name || ''
+    ).trim();
+    if (!exePath || !path.win32.isAbsolute(exePath) || /[\0\r\n"]/.test(exePath) || /%[^%]+%/.test(exePath)) {
+      return { ok: false, message: 'Configura en el perfil una ruta absoluta al ejecutable .exe, sin argumentos.' };
+    }
+    if (path.win32.extname(exePath).toLowerCase() !== '.exe') {
+      return { ok: false, message: 'El inicio de programa solo admite archivos .exe.' };
+    }
+    try {
+      if (!fs.statSync(exePath).isFile()) {
+        return { ok: false, message: 'La ruta configurada no es un archivo ejecutable.' };
+      }
+    } catch {
+      return { ok: false, message: 'No existe el ejecutable configurado para este perfil.' };
+    }
+    if (!expectedWindowMatch) {
+      return { ok: false, message: 'Configura el texto esperado de la ventana antes de iniciar el programa.' };
+    }
+    if (!expectedProcessName) {
+      return { ok: false, message: 'No se pudo determinar el proceso esperado para verificar la ventana.' };
+    }
+    const waitMs = Number.isFinite(Number(step.waitMs))
+      ? Math.max(1000, Math.min(60000, Math.round(Number(step.waitMs))))
+      : 15000;
+    return { ok: true, exePath, expectedProcessName, expectedWindowMatch, waitMs };
   }
 
   function rejectAllPendingWorker(reason) {
@@ -1641,12 +2216,23 @@ function bootstrap() {
     }
   }
 
-  function getPublicSequencesSummary() {
-    return (config.macroSequences || []).map((seq) => ({
+  function getPublicSequencesSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
+    return (profile?.macroSequences || []).map((seq) => ({
       id: seq.id,
       label: seq.label,
+      programProfileId: profile.id,
       stepsCount: Array.isArray(seq.steps) ? seq.steps.length : 0,
-      steps: seq.steps,
+    }));
+  }
+
+  function getPublicTriggerBindingsSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
+    return (profile?.triggerBindings || []).filter((binding) => binding.enabled).map((binding) => ({
+      id: binding.id,
+      label: binding.label,
+      triggerKey: binding.triggerKey,
+      type: binding.type,
+      target: binding.target,
+      programProfileId: profile.id,
     }));
   }
 
@@ -1730,7 +2316,18 @@ function bootstrap() {
         }
 
         let stepRes = { ok: false, message: 'Paso no soportado.' };
-        if (step.type === 'action') {
+        if (step.type === 'launch_app') {
+          const launchSpec = resolveLaunchSpec(config.targetProfile, step);
+          stepRes = launchSpec.ok
+            ? await callWin32({
+                mode: 'launch_app',
+                exePath: launchSpec.exePath,
+                expectedProcessName: launchSpec.expectedProcessName,
+                expectedWindowMatch: launchSpec.expectedWindowMatch,
+                waitMs: launchSpec.waitMs,
+              }, launchSpec.waitMs + 10000)
+            : launchSpec;
+        } else if (step.type === 'action') {
           const act = String(step.target || '').toLowerCase();
           if (act === 'focus_app') {
             stepRes = await callWin32({ mode: 'focus' }, 10000);
@@ -1875,16 +2472,16 @@ function bootstrap() {
     return { ok: true, lastCleaningAt: config.metrics.lastCleaningAt, message: okMsg };
   }
 
-  function getCalibratedSummary() {
+  function getCalibratedSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
     return {
-      play: Boolean(config.points?.play),
-      pause_resume: Boolean(config.points?.pause_resume),
-      cancel: Boolean(config.points?.cancel),
+      play: Boolean(profile?.points?.play),
+      pause_resume: Boolean(profile?.points?.pause_resume),
+      cancel: Boolean(profile?.points?.cancel),
     };
   }
 
-  function getPublicMacrosSummary() {
-    return (config.customMacros || []).map((m) => ({
+  function getPublicMacrosSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
+    return (profile?.customMacros || []).map((m) => ({
       id: m.id,
       label: m.label,
       type: m.type,
@@ -1900,73 +2497,196 @@ function bootstrap() {
     return 'ready';
   }
 
-  async function publishPresence(epoch, { force = false } = {}) {
-    if (epoch !== connectionEpoch || !realtimeChannel) {
-      return;
+  async function readTargetWindowStatus(printerTarget) {
+    const profile = printerTarget?.programProfiles?.find((item) => item.id === printerTarget.activeProgramProfileId) ||
+      printerTarget?.programProfiles?.[0];
+    const target = profile?.targetProfile || {};
+    const result = await callWin32({
+      mode: 'status',
+      processName: target.processName || '',
+      className: target.className || '',
+      windowMatch: target.windowMatch || '',
+      exePath: target.exePath || '',
+    }, 10000);
+    if (typeof result?.found !== 'boolean') {
+      return { found: false, minimized: false, title: null, processName: target.processName || null, isElevated: false, bridgeElevated: Boolean(appStatus.bridgeElevated), uipiBlocked: false };
     }
-    const status = await refreshAppStatus();
-    if (config.telemetryEnabled || config.logFolderPath) {
-      await collectTelemetry();
-    }
-    if (epoch !== connectionEpoch || !realtimeChannel) {
-      return;
-    }
-    const calibrated = getCalibratedSummary();
-    const payload = {
-      role: 'bridge',
-      printerId: config.printerId,
-      printerName: config.printerName,
-      machineName: os.hostname(),
-      appVersion: app.getVersion(),
-      ripPresetId: config.ripPresetId || 'custom',
-      targetProcessName: config.targetProfile?.processName || status.processName || null,
-      targetWindowTitle: status.title || null,
-      appRunning: Boolean(status.found),
-      appMinimized: Boolean(status.minimized),
-      appElevated: Boolean(status.isElevated),
-      bridgeElevated: Boolean(status.bridgeElevated),
-      uipiBlocked: Boolean(status.uipiBlocked),
-      letopRunning: Boolean(status.found),
-      letopWindowTitle: status.title || null,
-      letopTitle: status.title || null,
-      calibrated,
-      allCalibrated: Boolean(calibrated.play && calibrated.pause_resume && calibrated.cancel),
-      customMacros: getPublicMacrosSummary(),
-      macroSequences: getPublicSequencesSummary(),
-      activeAlert: activeAlert ? structuredCloneSafe(activeAlert) : null,
-      webcamUrl: config.webcamUrl || '',
-      status: computeBridgeStatus(status),
-      telemetry: buildFullTelemetryPayload(),
-      lastAction,
-      updatedAt: new Date().toISOString(),
+    return {
+      found: Boolean(result.found),
+      minimized: Boolean(result.minimized),
+      title: String(result.title || '').slice(0, 200) || null,
+      processName: String(result.processName || target.processName || '').slice(0, 100) || null,
+      isElevated: Boolean(result.isElevated),
+      bridgeElevated: Boolean(result.bridgeElevated),
+      uipiBlocked: Boolean(result.uipiBlocked),
     };
+  }
 
+  async function publishPresence(epoch, { force = false } = {}) {
+    if (epoch !== connectionEpoch || !realtimeChannel) return;
+    const targets = getAssignedPrinterTargets();
+    if (config.telemetryEnabled || config.logFolderPath) await collectTelemetry();
+    if (epoch !== connectionEpoch || !realtimeChannel) return;
+
+    const targetPresences = await Promise.all(targets.map(async (printerTarget) => {
+      const profile = printerTarget.programProfiles.find((item) => item.id === printerTarget.activeProgramProfileId) || printerTarget.programProfiles[0];
+      let status;
+      try {
+        status = await readTargetWindowStatus(printerTarget);
+      } catch (error) {
+        appendLog('warn', `No se pudo consultar el programa de ${printerTarget.printerName}: ${error.message}`);
+        status = { found: false, minimized: false, title: null, processName: profile.targetProfile?.processName || null, isElevated: false, bridgeElevated: Boolean(appStatus.bridgeElevated), uipiBlocked: false };
+      }
+      if (epoch !== connectionEpoch) return null;
+      const calibrated = getCalibratedSummary(profile);
+      const selected = printerTarget.targetId === config.targetId;
+      return {
+        printerId: printerTarget.printerId,
+        targetId: printerTarget.targetId,
+        printerName: printerTarget.printerName,
+        assetCode: printerTarget.assetCode || null,
+        ripPresetId: profile.ripPresetId || 'custom',
+        programProfileId: profile.id,
+        programProfiles: printerTarget.programProfiles.map((item) => ({
+          id: item.id,
+          label: item.label,
+          ripPresetId: item.ripPresetId,
+          targetProcessName: item.targetProfile.processName || null,
+        })),
+        targetProcessName: profile.targetProfile?.processName || status.processName || null,
+        targetWindowTitle: status.title,
+        appRunning: Boolean(status.found),
+        appMinimized: Boolean(status.minimized),
+        appElevated: Boolean(status.isElevated),
+        bridgeElevated: Boolean(status.bridgeElevated),
+        uipiBlocked: Boolean(status.uipiBlocked),
+        letopRunning: Boolean(status.found),
+        letopWindowTitle: status.title,
+        letopTitle: status.title,
+        calibrated,
+        allCalibrated: Boolean(calibrated.play && calibrated.pause_resume && calibrated.cancel),
+        customMacros: getPublicMacrosSummary(profile),
+        macroSequences: getPublicSequencesSummary(profile),
+        triggerBindings: getPublicTriggerBindingsSummary(profile),
+        activeAlert: selected && activeAlert ? structuredCloneSafe(activeAlert) : null,
+        webcamUrl: selected ? (config.webcamUrl || '') : '',
+        status: computeBridgeStatus(status),
+        telemetry: selected ? buildFullTelemetryPayload() : {},
+        lastAction: selected ? lastAction : null,
+        updatedAt: new Date().toISOString(),
+      };
+    }));
+    if (epoch !== connectionEpoch || !realtimeChannel) return;
+    const cleanTargets = targetPresences.filter(Boolean);
+    const selected = cleanTargets.find((target) => target.targetId === config.targetId) || cleanTargets[0] || null;
+    const payload = selected
+      ? {
+          ...selected,
+          role: 'bridge',
+          branchId: config.branchId,
+          organizationId: config.organizationId,
+          deviceId: config.deviceId,
+          machineName: os.hostname(),
+          appVersion: app.getVersion(),
+          targets: cleanTargets,
+        }
+      : {
+          role: 'bridge',
+          branchId: config.branchId,
+          organizationId: config.organizationId,
+          deviceId: config.deviceId,
+          machineName: os.hostname(),
+          appVersion: app.getVersion(),
+          targets: [],
+          status: 'unassigned',
+          updatedAt: new Date().toISOString(),
+        };
     const signature = computePresenceSignature(payload);
-    const elapsedSinceLast = Date.now() - lastPresenceSentAt;
-    if (!force && signature === lastPresenceHash && elapsedSinceLast < PRESENCE_HEARTBEAT_MS) {
-      return;
-    }
-
+    if (!force && signature === lastPresenceHash && Date.now() - lastPresenceSentAt < PRESENCE_HEARTBEAT_MS) return;
     try {
-      await realtimeChannel.track(payload);
+      const sent = await realtimeChannel.track(payload);
+      if ((typeof sent === 'string' && sent !== 'ok') || (sent?.status && sent.status !== 'ok')) {
+        throw new Error(`Presence respondió ${typeof sent === 'string' ? sent : sent.status}.`);
+      }
       lastPresenceHash = signature;
       lastPresenceSentAt = Date.now();
     } catch (error) {
-      appendLog('warn', `No se pudo publicar presence: ${error.message}`);
+      appendLog('warn', `No se pudo publicar presence del puente: ${error.message}`);
     }
   }
 
-  async function sendAck(epoch, payload) {
-    if (epoch !== connectionEpoch || !realtimeChannel) {
-      return;
+  async function sendAck(epoch, payload, { skipDurableUpdate = false } = {}) {
+    if (epoch !== connectionEpoch) return;
+    let screenshotDataUrl = typeof payload.screenshotDataUrl === 'string' ? payload.screenshotDataUrl : '';
+    if (screenshotDataUrl.length > 900 * 1024) {
+      screenshotDataUrl = '';
+      payload = { ...payload, ok: false, screenshotAvailable: false, message: 'La captura excede el límite seguro de transferencia.' };
     }
+    if (screenshotDataUrl && activeRemoteCommandId && realtimeChannel) {
+      try {
+        const sent = await realtimeChannel.send({
+          type: 'broadcast',
+          event: 'screenshot',
+          payload: {
+            commandId: activeRemoteCommandId,
+            screenshotDataUrl,
+            width: Number(payload.width || 0),
+            height: Number(payload.height || 0),
+            capturedAt: String(payload.capturedAt || new Date().toISOString()),
+            printerId: activeRemoteCommandTarget?.printerId || config.printerId,
+            targetId: activeRemoteCommandTarget?.targetId || config.targetId || null,
+            branchId: config.branchId || null,
+            deviceId: config.deviceId,
+          },
+        });
+        if ((typeof sent === 'string' && sent !== 'ok') || (sent?.status && sent.status !== 'ok')) {
+          throw new Error(`Realtime respondió ${typeof sent === 'string' ? sent : sent.status}.`);
+        }
+      } catch (error) {
+        appendLog('error', `No se pudo enviar la captura efímera: ${error.message}`);
+        screenshotDataUrl = '';
+        payload = { ...payload, ok: false, screenshotAvailable: false, message: 'No se pudo enviar la captura efímera.' };
+      }
+    }
+    if (!skipDurableUpdate && activeRemoteCommandId && supabaseClient) {
+      const stored = {};
+      for (const key of [
+        'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
+        'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
+        'screenshotAvailable', 'width', 'height', 'capturedAt',
+      ]) {
+        if (payload[key] !== undefined && payload[key] !== null) stored[key] = payload[key];
+      }
+      if (typeof stored.message === 'string') stored.message = stored.message.slice(0, 1800);
+      const saved = await transitionDurableCommand(activeRemoteCommandId, ['running', 'delivered'], {
+        status: payload.ok ? 'succeeded' : 'failed',
+        acknowledged_at: new Date().toISOString(),
+        ack_payload: stored,
+        error_message: payload.ok ? null : String(payload.message || 'La orden falló.').slice(0, 2000),
+      }, epoch);
+      if (!saved) appendLog('error', `No se pudo guardar el ACK durable para ${activeRemoteCommandId}.`);
+    }
+    if (!realtimeChannel) return;
     try {
+      const acknowledgement = {};
+      for (const key of [
+        'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
+        'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
+        'screenshotAvailable', 'width', 'height', 'capturedAt',
+      ]) {
+        if (payload[key] !== undefined && payload[key] !== null) acknowledgement[key] = payload[key];
+      }
+      if (typeof acknowledgement.message === 'string') acknowledgement.message = acknowledgement.message.slice(0, 500);
       await realtimeChannel.send({
         type: 'broadcast',
         event: 'ack',
         payload: {
-          ...payload,
-          printerId: config.printerId,
+          ...acknowledgement,
+          controllerDeviceId: activeCommandControllerDeviceId || null,
+          printerId: activeRemoteCommandTarget?.printerId || config.printerId,
+          targetId: activeRemoteCommandTarget?.targetId || config.targetId || null,
+          branchId: config.branchId || null,
+          deviceId: config.deviceId,
           printerName: config.printerName,
           machineName: os.hostname(),
           appVersion: app.getVersion(),
@@ -2016,22 +2736,38 @@ function bootstrap() {
     return enqueueWin32Action(() => executePointClickRaw(point));
   }
 
-  async function handleIncomingCommand(envelope, epoch) {
+  function handleIncomingCommand(envelope, epoch) {
+    const queued = commandQueue.then(() => processDurableCommandNotification(envelope, epoch));
+    commandQueue = queued.catch((error) => {
+      appendLog('error', `Error procesando comando remoto: ${error.message}`);
+    });
+    return commandQueue;
+  }
+
+  async function handleIncomingCommandSerial(envelope, epoch) {
     if (epoch !== connectionEpoch) {
       return;
     }
 
     const commandStartedAt = Date.now();
-    const command =
+    let command =
       envelope && envelope.payload && typeof envelope.payload === 'object' ? envelope.payload : envelope;
 
     if (!command || typeof command !== 'object') {
       return;
     }
 
-    // Multi-printer targeting filter
+    // Every command must name this printer, branch, and bridge. A branch room may
+    // contain several bridges; empty or broadcast targets are deliberately ignored.
     const targetPrinterId = command.targetPrinterId ? String(command.targetPrinterId).trim() : '';
-    if (targetPrinterId && targetPrinterId !== 'ALL' && targetPrinterId !== config.printerId) {
+    const commandTargetId = String(command.targetId || '').trim();
+    const targetBranchId = String(command.branchId || '').trim();
+    const targetDeviceId = String(command.deviceId || command.targetDeviceId || '').trim();
+    if (!targetPrinterId || targetPrinterId === 'ALL' || targetPrinterId !== config.printerId) {
+      if (targetPrinterId === 'ALL') appendLog('warn', 'Comando broadcast ALL rechazado por seguridad.');
+      return;
+    }
+    if (!commandTargetId || commandTargetId !== config.targetId || !targetBranchId || targetBranchId !== config.branchId || !targetDeviceId || targetDeviceId !== config.deviceId) {
       return;
     }
 
@@ -2040,7 +2776,63 @@ function bootstrap() {
       return;
     }
 
-    const action = String(command.action || command.command || '').trim().toLowerCase();
+    const requestedProfileId = String(command.programProfileId || '').trim();
+    if (requestedProfileId) {
+      const requestedProfile = config.programProfiles.find((profile) => profile.id === requestedProfileId);
+      if (!requestedProfile) {
+        await sendAck(epoch, {
+          id: command.id || undefined,
+          commandId: command.id || undefined,
+          action: 'select_program_profile',
+          ok: false,
+          message: 'El perfil de programa solicitado no existe en este puente.',
+        });
+        return;
+      }
+      if (requestedProfile.id !== config.activeProgramProfileId) {
+        persistConfig({ ...config, activeProgramProfileId: requestedProfile.id });
+        await refreshAppStatus({ force: true });
+      }
+    }
+
+    let action = String(command.action || command.command || '').trim().toLowerCase();
+    if (action === 'trigger') {
+      const requestedTrigger = String(command.triggerId || '').trim();
+      const binding = (config.triggerBindings || []).find((item) => item.enabled && item.id === requestedTrigger);
+      if (!binding) {
+        await sendAck(epoch, {
+          id: command.id || undefined,
+          commandId: command.id || undefined,
+          action: 'trigger',
+          triggerId: requestedTrigger,
+          ok: false,
+          message: 'El trigger no existe o está desactivado en el perfil de programa activo.',
+        });
+        return;
+      }
+      if (binding.requiresConfirmation && command.confirmed !== true) {
+        await sendAck(epoch, {
+          id: command.id || undefined,
+          commandId: command.id || undefined,
+          action: 'trigger',
+          triggerId: requestedTrigger,
+          ok: false,
+          message: 'Este trigger requiere confirmación explícita desde el dispositivo de control.',
+        });
+        return;
+      }
+      command = { ...command };
+      if (binding.type === 'action') {
+        action = binding.target;
+      } else if (binding.type === 'macro') {
+        action = 'custom_macro';
+        command.macroId = binding.target;
+      } else if (binding.type === 'sequence') {
+        action = 'run_sequence';
+        command.sequenceId = binding.target;
+      }
+      appendLog('info', `Trigger "${binding.label}" (${binding.triggerKey}) resuelto a ${binding.type}:${binding.target}.`);
+    }
     const operatorName = String(
       command.operatorName || command.operator || command.requestedBy || command.source || 'Remoto'
     )
@@ -2102,7 +2894,7 @@ function bootstrap() {
         commandId: commandId || undefined,
         action,
         ok,
-        screenshotDataUrl: ok ? res.screenshotDataUrl : null,
+        screenshotAvailable: ok,
         width: ok ? res.width : 0,
         height: ok ? res.height : 0,
         capturedAt: ok ? res.capturedAt : new Date().toISOString(),
@@ -2234,8 +3026,11 @@ function bootstrap() {
     if (action === 'inspect_app') {
       const res = await enqueueWin32Action(() => callWin32({ mode: 'inspect_app' }, 15000));
       const ok = Boolean(res?.ok);
+      const controlsCount = Number.isFinite(Number(res?.controlsCount))
+        ? Math.max(0, Math.min(2000, Math.round(Number(res.controlsCount))))
+        : 0;
       const message = ok
-        ? `Inspección completada (${res.controlsCount || 0} controles detectados en "${res.window?.title || ''}").`
+        ? `Inspección completada (${controlsCount} controles detectados).`
         : String(res?.message || 'No se pudo inspeccionar la aplicación.');
       appendLog(ok ? 'info' : 'warn', `Acción "inspect_app": ${message}`);
       await sendAck(epoch, {
@@ -2245,8 +3040,7 @@ function bootstrap() {
         action,
         ok,
         message,
-        controlsCount: res?.controlsCount || 0,
-        window: res?.window || null,
+          controlsCount,
       });
       return;
     }
@@ -2426,6 +3220,18 @@ function bootstrap() {
         return;
       }
       try {
+        const now = Date.now();
+        if (now - lastTargetResolutionAt >= 30000) {
+          lastTargetResolutionAt = now;
+          await resolveBridgeTargets(epoch);
+        }
+        for (const target of getAssignedPrinterTargets()) {
+          const lastSynced = targetProfilesSyncedAt.get(target.targetId) || 0;
+          if (now - lastSynced >= 120000) {
+            const synced = await syncRemoteProfilesAndTriggers(epoch, target);
+            if (synced) targetProfilesSyncedAt.set(target.targetId, Date.now());
+          }
+        }
         await publishPresence(epoch);
       } finally {
         schedulePresenceLoop(epoch);
@@ -2437,6 +3243,8 @@ function bootstrap() {
     connectionEpoch += 1;
     lastPresenceHash = '';
     lastPresenceSentAt = 0;
+    lastTargetResolutionAt = 0;
+    targetProfilesSyncedAt.clear();
     if (presenceTimer) {
       clearTimeout(presenceTimer);
       presenceTimer = null;
@@ -2461,13 +3269,519 @@ function bootstrap() {
     }
   }
 
+  async function resolveBridgeTargets(epoch) {
+    if (epoch !== connectionEpoch || !supabaseClient) return [];
+    const { data, error } = await supabaseClient
+      .from('printer_control_targets')
+      .select('id,organization_id,branch_id,printer_asset_id,bridge_device_id,active')
+      .eq('organization_id', config.organizationId)
+      .eq('branch_id', config.branchId)
+      .eq('bridge_device_id', config.deviceId)
+      .eq('active', true);
+    if (epoch !== connectionEpoch) return [];
+    if (error) {
+      appendLog('warn', `No se pudieron resolver las impresoras asignadas a este puente: ${error.message}.`);
+      const disabledTargets = (Array.isArray(config.printerTargets) ? config.printerTargets : [])
+        .map((target) => ({ ...target, assigned: false }));
+      config = normalizeConfig({ ...config, printerTargets: disabledTargets });
+      persistConfig(config, { silent: true });
+      return [];
+    }
+
+    const rows = (Array.isArray(data) ? data : []).filter((row) =>
+      isUuid(row?.id) && isUuid(row?.printer_asset_id) &&
+      row.organization_id === config.organizationId && row.branch_id === config.branchId &&
+      row.bridge_device_id === config.deviceId && row.active === true
+    );
+    const assetIds = [...new Set(rows.map((row) => row.printer_asset_id))];
+    let assetRows = [];
+    if (assetIds.length) {
+      const assets = await supabaseClient
+        .from('equipment_assets')
+        .select('id,name,asset_code')
+        .in('id', assetIds);
+      if (epoch !== connectionEpoch) return [];
+      if (assets.error) {
+        appendLog('warn', `No se pudieron leer los nombres de las impresoras asignadas: ${assets.error.message}.`);
+      } else {
+        assetRows = Array.isArray(assets.data) ? assets.data : [];
+      }
+    }
+    const assetsById = new Map(assetRows.map((asset) => [asset.id, asset]));
+    const existing = Array.isArray(config.printerTargets) ? config.printerTargets : [];
+    const resolved = rows.map((row) => {
+      const prior = existing.find((target) => target.targetId === row.id) ||
+        existing.find((target) => !target.targetId && target.printerId === row.printer_asset_id) || null;
+      const asset = assetsById.get(row.printer_asset_id) || {};
+      const profileList = prior?.programProfiles?.length
+        ? prior.programProfiles
+        : row.printer_asset_id === config.printerId
+          ? config.programProfiles
+          : retainLocalProgramProfiles([]);
+      const activeProgramProfileId = profileList.some((profile) => profile.id === prior?.activeProgramProfileId)
+        ? prior.activeProgramProfileId
+        : profileList[0]?.id;
+      const displayName = String(asset.name || asset.asset_code || prior?.printerName || '').trim() ||
+        (row.printer_asset_id === config.printerId ? config.printerName : `Impresora ${row.printer_asset_id.slice(0, 8)}`);
+      return {
+        ...(prior || {}),
+        targetId: row.id,
+        printerId: row.printer_asset_id,
+        printerName: displayName,
+        assetCode: String(asset.asset_code || prior?.assetCode || '').trim(),
+        assigned: true,
+        activeProgramProfileId,
+        programProfiles: profileList,
+        metrics: prior?.metrics && typeof prior.metrics === 'object'
+          ? prior.metrics
+          : row.printer_asset_id === config.printerId
+            ? structuredCloneSafe(config.metrics)
+            : null,
+      };
+    });
+    const resolvedKeys = new Set(resolved.map(getPrinterTargetKey));
+    const resolvedPrinterIds = new Set(resolved.map((target) => target.printerId));
+    const retained = existing
+      .filter((target) => !resolvedKeys.has(getPrinterTargetKey(target)) && !(
+        !target.targetId && resolvedPrinterIds.has(target.printerId)
+      ))
+      .map((target) => ({ ...target, assigned: false }));
+    const printerTargets = [...resolved, ...retained];
+    const currentTarget = printerTargets.find((target) =>
+      target.targetId === config.targetId || getPrinterTargetKey(target) === config.activePrinterTargetId
+    );
+    const firstAssigned = resolved[0] || null;
+    const selectedTarget = currentTarget?.assigned ? currentTarget : (firstAssigned || currentTarget || printerTargets[0] || null);
+    let next = { ...config, printerTargets };
+    if (selectedTarget) next = configForPrinterTarget(next, selectedTarget);
+    config = normalizeConfig(next);
+    persistConfig(config, { silent: true });
+    if (resolved.length) {
+      appendLog('success', `Resueltas ${resolved.length} impresoras asignadas a este puente.`);
+    } else {
+      appendLog('warn', 'Este puente no tiene impresoras activas asignadas en la sucursal.');
+    }
+    return resolved;
+  }
+
+  function mapRemoteTriggerRows(rows, profileId, targetId) {
+    const typeMap = {
+      play: ['action', 'play'],
+      pause_resume: ['action', 'pause_resume'],
+      cancel: ['action', 'cancel'],
+      macro: ['macro', ''],
+      sequence: ['sequence', ''],
+    };
+    const bindings = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (
+        !isUuid(row?.id) || row.organization_id !== config.organizationId || row.branch_id !== config.branchId ||
+        row.target_id !== targetId || String(row.program_profile_id || '') !== profileId
+      ) continue;
+      const mapped = typeMap[String(row.action_type || '').toLowerCase()];
+      if (!mapped) continue;
+      const payload = row.action_payload && typeof row.action_payload === 'object' && !Array.isArray(row.action_payload)
+        ? row.action_payload
+        : {};
+      const target = mapped[1] || String(payload.target || '').trim();
+      const clean = sanitizeTriggerBinding({
+        id: row.id,
+        label: payload.label || row.trigger_key,
+        triggerKey: row.trigger_key,
+        type: mapped[0],
+        target,
+        enabled: row.enabled === true,
+        requiresConfirmation: row.requires_confirmation,
+      });
+      if (clean) bindings.push(clean);
+    }
+    return bindings;
+  }
+
+  function retainLocalProgramProfiles(profiles = config.programProfiles) {
+    const local = (Array.isArray(profiles) ? profiles : []).filter((profile) => !profile.remoteManaged);
+    if (local.length) return local;
+    return [sanitizeProgramProfile({
+      id: 'legacy-default',
+      label: 'Perfil local',
+      ripPresetId: 'custom',
+      targetProfile: { processName: '', className: '', windowMatch: '', exePath: '' },
+      points: {},
+      extraPoints: {},
+      customMacros: [],
+      macroSequences: [],
+      triggerBindings: [],
+    })];
+  }
+
+  async function syncRemoteProfilesAndTriggers(epoch, printerTarget = getPrinterTarget(config.activePrinterTargetId)) {
+    if (epoch !== connectionEpoch || !supabaseClient || !printerTarget || !isUuid(printerTarget.targetId)) return false;
+    const targetId = printerTarget.targetId;
+    const profileColumns = [
+      'id', 'organization_id', 'branch_id', 'target_id', 'profile_key', 'display_name',
+      'program_key', 'target_process_name', 'target_window_title', 'target_executable_path', 'settings', 'active',
+    ].join(',');
+    const triggerColumns = [
+      'id', 'organization_id', 'branch_id', 'target_id', 'program_profile_id', 'trigger_key',
+      'action_type', 'action_payload', 'enabled', 'requires_confirmation',
+    ].join(',');
+    const [profileResult, triggerResult] = await Promise.all([
+      supabaseClient
+        .from('printer_program_profiles')
+        .select(profileColumns)
+        .eq('organization_id', config.organizationId)
+        .eq('branch_id', config.branchId)
+        .eq('target_id', targetId)
+        .eq('active', true)
+        .order('created_at', { ascending: true }),
+      supabaseClient
+        .from('printer_trigger_bindings')
+        .select(triggerColumns)
+        .eq('organization_id', config.organizationId)
+        .eq('branch_id', config.branchId)
+        .eq('target_id', targetId),
+    ]);
+    if (epoch !== connectionEpoch) return false;
+    if (profileResult.error || triggerResult.error) {
+      appendLog('warn', `No se pudieron sincronizar perfiles y triggers: ${profileResult.error?.message || triggerResult.error?.message || 'error de lectura'}.`);
+      return false;
+    }
+
+    const existingProfiles = Array.isArray(printerTarget.programProfiles) ? printerTarget.programProfiles : [];
+    const remoteRows = (Array.isArray(profileResult.data) ? profileResult.data : []).filter((row) =>
+      isUuid(row?.id) && row.organization_id === config.organizationId && row.branch_id === config.branchId &&
+      row.target_id === targetId && row.active === true
+    );
+    if (!remoteRows.length) {
+      const localProfiles = retainLocalProgramProfiles(existingProfiles);
+      const activeProgramProfileId = localProfiles.some((profile) => profile.id === printerTarget.activeProgramProfileId)
+        ? printerTarget.activeProgramProfileId
+        : localProfiles[0].id;
+      savePrinterTarget({ ...printerTarget, programProfiles: localProfiles, activeProgramProfileId });
+      appendLog('info', `La impresora ${printerTarget.printerName} no tiene perfiles remotos activos; se conserva su configuración local.`);
+      return true;
+    }
+
+    const triggers = (Array.isArray(triggerResult.data) ? triggerResult.data : []).filter((row) =>
+      isUuid(row?.id) && row.organization_id === config.organizationId && row.branch_id === config.branchId &&
+      row.target_id === targetId
+    );
+    const remoteProfiles = remoteRows.map((row) => {
+      const id = String(row.id || '').trim();
+      const existing = existingProfiles.find((profile) => profile.id === id);
+      const settings = row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings)
+        ? row.settings
+        : {};
+      const own = (key) => Object.prototype.hasOwnProperty.call(settings, key);
+      const settingsTarget = settings.targetProfile && typeof settings.targetProfile === 'object'
+        ? settings.targetProfile
+        : {};
+      const rowValue = (rowKey, settingsKey, existingValue = '') => {
+        if (row[rowKey] !== null && row[rowKey] !== undefined) return row[rowKey];
+        if (settingsTarget[settingsKey] !== null && settingsTarget[settingsKey] !== undefined) return settingsTarget[settingsKey];
+        return existingValue;
+      };
+      const rawPoints = own('points') && settings.points && typeof settings.points === 'object'
+        ? { ...(existing?.points || {}), ...settings.points }
+        : (existing?.points || {});
+      const extraPointSettings = own('extraPoints') && settings.extraPoints && typeof settings.extraPoints === 'object'
+        ? { ...(existing?.extraPoints || {}), ...settings.extraPoints }
+        : Object.fromEntries(Object.entries(rawPoints).filter(([key]) => !VALID_BUTTON_KEYS.has(key)));
+      const presetKey = String(settings.ripPresetId || row.program_key || existing?.ripPresetId || 'custom');
+      const rawProfile = {
+        id,
+        label: row.display_name || row.profile_key || existing?.label || 'Programa',
+        remoteManaged: true,
+        ripPresetId: presetKey,
+        targetProfile: {
+          processName: rowValue('target_process_name', 'processName', existing?.targetProfile?.processName),
+          windowMatch: rowValue('target_window_title', 'windowMatch', existing?.targetProfile?.windowMatch),
+          exePath: rowValue('target_executable_path', 'exePath', existing?.targetProfile?.exePath),
+          className: settingsTarget.className ?? existing?.targetProfile?.className ?? '',
+        },
+        clickAnchor: own('clickAnchor') ? settings.clickAnchor : existing?.clickAnchor,
+        points: rawPoints,
+        extraPoints: extraPointSettings,
+        customMacros: own('customMacros') && Array.isArray(settings.customMacros)
+          ? settings.customMacros
+          : (existing?.customMacros || []),
+        macroSequences: own('macroSequences') && Array.isArray(settings.macroSequences)
+          ? settings.macroSequences
+          : (existing?.macroSequences || []),
+        triggerBindings: mapRemoteTriggerRows(triggers, id, targetId),
+      };
+      return sanitizeProgramProfile(rawProfile);
+    }).filter((profile) => isUuid(profile.id));
+
+    const remoteIds = new Set(remoteProfiles.map((profile) => profile.id));
+    const localProfiles = existingProfiles.filter((profile) => !profile.remoteManaged && !remoteIds.has(profile.id));
+    const programProfiles = [...remoteProfiles, ...localProfiles];
+    const activeProgramProfileId = programProfiles.some((profile) => profile.id === printerTarget.activeProgramProfileId)
+      ? printerTarget.activeProgramProfileId
+      : (remoteProfiles[0]?.id || programProfiles[0]?.id || '');
+    savePrinterTarget({ ...printerTarget, programProfiles, activeProgramProfileId });
+    appendLog('success', `Sincronizados ${remoteProfiles.length} perfiles y ${triggers.length} triggers para ${printerTarget.printerName}.`);
+    return true;
+  }
+
+  async function loadDurableCommand(commandId, epoch) {
+    if (
+      epoch !== connectionEpoch || !supabaseClient || !isUuid(commandId) ||
+      !isUuid(config.organizationId) || !isUuid(config.branchId) || !isUuid(config.deviceId)
+    ) return null;
+    const columns = [
+      'id', 'organization_id', 'branch_id', 'target_id', 'printer_asset_id', 'device_id',
+      'controller_device_id', 'program_profile_id', 'trigger_id', 'source', 'action_key',
+      'payload', 'status', 'expires_at',
+    ].join(',');
+    const { data, error } = await supabaseClient
+      .from('printer_remote_commands')
+      .select(columns)
+      .eq('id', commandId)
+      .eq('organization_id', config.organizationId)
+      .eq('branch_id', config.branchId)
+      .eq('device_id', config.deviceId)
+      .maybeSingle();
+    if (epoch !== connectionEpoch) return null;
+    if (error) {
+      appendLog('warn', `No se pudo leer la orden durable ${commandId}: ${error.message}`);
+      return null;
+    }
+    return data || null;
+  }
+
+  async function isPrinterTargetCurrentlyAssigned(targetId, printerId, epoch) {
+    if (
+      epoch !== connectionEpoch || !supabaseClient || !isUuid(targetId) || !isUuid(printerId) ||
+      !isUuid(config.organizationId) || !isUuid(config.branchId) || !isUuid(config.deviceId)
+    ) return false;
+    const { data, error } = await supabaseClient
+      .from('printer_control_targets')
+      .select('id,organization_id,branch_id,printer_asset_id,bridge_device_id,active')
+      .eq('id', targetId)
+      .eq('organization_id', config.organizationId)
+      .eq('branch_id', config.branchId)
+      .eq('printer_asset_id', printerId)
+      .eq('bridge_device_id', config.deviceId)
+      .eq('active', true)
+      .maybeSingle();
+    if (epoch !== connectionEpoch) return false;
+    if (error) {
+      appendLog('warn', `No se pudo verificar la asignación actual del target ${targetId}: ${error.message}`);
+      return false;
+    }
+    return Boolean(
+      data?.id === targetId && data.organization_id === config.organizationId &&
+      data.branch_id === config.branchId && data.printer_asset_id === printerId &&
+      data.bridge_device_id === config.deviceId && data.active === true
+    );
+  }
+
+  async function transitionDurableCommand(commandId, fromStatuses, patch, epoch, printerTarget = activeRemoteCommandTarget) {
+    const target = printerTarget || getPrinterTarget(config.activePrinterTargetId);
+    if (
+      epoch !== connectionEpoch || !supabaseClient || !isUuid(commandId) ||
+      !isUuid(config.organizationId) || !isUuid(config.branchId) || !isUuid(config.deviceId) ||
+      !isUuid(target?.targetId) || !isUuid(target?.printerId)
+    ) return false;
+    const { data, error } = await supabaseClient
+      .from('printer_remote_commands')
+      .update(patch)
+      .eq('id', commandId)
+      .eq('organization_id', config.organizationId)
+      .eq('branch_id', config.branchId)
+      .eq('target_id', target.targetId)
+      .eq('printer_asset_id', target.printerId)
+      .eq('device_id', config.deviceId)
+      .in('status', Array.isArray(fromStatuses) ? fromStatuses : [fromStatuses])
+      .select('id,status')
+      .maybeSingle();
+    if (error) {
+      appendLog('error', `No se pudo actualizar la orden durable ${commandId}: ${error.message}`);
+      return false;
+    }
+    return Boolean(data?.id);
+  }
+
+  function sanitizeDurableCommandPayload(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const clean = {};
+    if (typeof raw.operatorName === 'string') clean.operatorName = raw.operatorName.trim().slice(0, 40);
+    if (typeof raw.printerName === 'string') clean.printerName = raw.printerName.trim().slice(0, 50);
+    if (typeof raw.macroId === 'string') clean.macroId = raw.macroId.trim().slice(0, 100);
+    if (typeof raw.sequenceId === 'string') clean.sequenceId = raw.sequenceId.trim().slice(0, 100);
+    if (typeof raw.runMacro === 'boolean') clean.runMacro = raw.runMacro;
+    if (typeof raw.confirmed === 'boolean') clean.confirmed = raw.confirmed;
+    return clean;
+  }
+
+  async function processDurableCommandNotification(notification, epoch) {
+    const body = notification && notification.payload && typeof notification.payload === 'object'
+      ? notification.payload
+      : notification;
+    const commandId = String(body?.id || body?.commandId || notification?.id || notification?.commandId || '').trim();
+    if (!isUuid(commandId)) {
+      appendLog('warn', 'Aviso Realtime rechazado: no contiene un ID durable válido.');
+      return;
+    }
+
+    const row = await loadDurableCommand(commandId, epoch);
+    if (!row) return;
+    if (row.status !== 'queued') {
+      appendLog('info', `Orden durable ${commandId} omitida; su estado actual es ${row.status}.`);
+      return;
+    }
+
+    if (!await isPrinterTargetCurrentlyAssigned(row.target_id, row.printer_asset_id, epoch)) {
+      appendLog('warn', `Orden durable ${commandId} ignorada: la asignación actual del target ya no está disponible.`);
+      return;
+    }
+    let printerTarget = getAssignedPrinterTargets().find((target) =>
+      target.targetId === row.target_id && target.printerId === row.printer_asset_id
+    );
+    if (!printerTarget) {
+      await resolveBridgeTargets(epoch);
+      printerTarget = getAssignedPrinterTargets().find((target) =>
+        target.targetId === row.target_id && target.printerId === row.printer_asset_id
+      );
+    }
+    const identityValid =
+      row.organization_id === config.organizationId && row.branch_id === config.branchId &&
+      row.device_id === config.deviceId && Boolean(printerTarget);
+    if (!identityValid) {
+      appendLog('warn', `Orden durable ${commandId} ignorada: target, impresora, sucursal o puente no asignado a este equipo.`);
+      return;
+    }
+    if (!await syncRemoteProfilesAndTriggers(epoch, printerTarget)) {
+      appendLog('warn', `Orden durable ${commandId} ignorada: no fue posible validar los perfiles y triggers actuales del target.`);
+      return;
+    }
+    targetProfilesSyncedAt.set(printerTarget.targetId, Date.now());
+    printerTarget = getAssignedPrinterTargets().find((target) =>
+      target.targetId === row.target_id && target.printerId === row.printer_asset_id
+    );
+    if (!printerTarget) return;
+
+    const previousTargetKey = String(config.activePrinterTargetId || config.targetId || config.printerId || '').trim();
+    if (!activatePrinterTarget(printerTarget.targetId, { persist: true, silent: true })) return;
+    activeRemoteCommandTarget = printerTarget;
+    activeRemoteCommandId = commandId;
+    activeCommandControllerDeviceId = String(row.controller_device_id || '').trim();
+
+    const now = new Date().toISOString();
+    const expiresAt = Date.parse(row.expires_at);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      const ackPayload = { id: commandId, action: row.action_key, ok: false, message: 'La orden venció antes de ejecutarse.' };
+      await transitionDurableCommand(commandId, 'queued', {
+        status: 'expired', acknowledged_at: now, ack_payload: ackPayload, error_message: ackPayload.message,
+      }, epoch, printerTarget);
+      await sendAck(epoch, ackPayload, { skipDurableUpdate: true });
+      activeRemoteCommandId = '';
+      activeCommandControllerDeviceId = '';
+      activeRemoteCommandTarget = null;
+      if (previousTargetKey !== getPrinterTargetKey(printerTarget)) {
+        activatePrinterTarget(previousTargetKey, { persist: true });
+      }
+      return;
+    }
+
+    const claimed = await transitionDurableCommand(commandId, 'queued', { status: 'delivered', delivered_at: now }, epoch, printerTarget);
+    if (!claimed) {
+      activeRemoteCommandId = '';
+      activeCommandControllerDeviceId = '';
+      activeRemoteCommandTarget = null;
+      if (previousTargetKey !== getPrinterTargetKey(printerTarget)) activatePrinterTarget(previousTargetKey, { persist: true });
+      return;
+    }
+
+    try {
+      const actionKey = String(row.action_key || '').trim().toLowerCase();
+      const payload = sanitizeDurableCommandPayload(row.payload);
+      const profileId = String(row.program_profile_id || '').trim();
+      const triggerId = String(row.trigger_id || '').trim();
+      let invalidMessage = '';
+      if (!VALID_REMOTE_SOURCES.has(String(row.source || ''))) invalidMessage = 'El origen de la orden no está permitido.';
+      else if (!VALID_REMOTE_ACTIONS.has(actionKey)) invalidMessage = 'La acción de la orden no está permitida.';
+      else if (!payload) invalidMessage = 'El payload durable de la orden no es un objeto válido.';
+      else if (!isUuid(row.controller_device_id)) invalidMessage = 'El dispositivo de control no es válido.';
+      else if (profileId && (!isUuid(profileId) || !config.programProfiles.some((profile) => profile.id === profileId))) {
+        invalidMessage = 'El perfil de programa indicado no existe en este puente.';
+      } else if (actionKey === 'trigger' && (!isUuid(profileId) || !isUuid(triggerId))) {
+        invalidMessage = 'La orden de trigger no identifica perfil y binding.';
+      } else if (actionKey !== 'trigger' && triggerId) {
+        invalidMessage = 'La orden contiene un trigger inesperado.';
+      } else if (actionKey === 'custom_macro' && !payload.macroId) {
+        invalidMessage = 'La orden de macro no identifica una macro local.';
+      } else if (actionKey === 'run_sequence' && !payload.sequenceId) {
+        invalidMessage = 'La orden de secuencia no identifica una secuencia local.';
+      }
+
+      if (invalidMessage) {
+        await sendAck(epoch, { id: commandId, commandId, action: actionKey, ok: false, message: invalidMessage });
+        return;
+      }
+
+      if (profileId && profileId !== config.activeProgramProfileId) {
+        const profile = config.programProfiles.find((item) => item.id === profileId);
+        persistConfig({ ...config, activeProgramProfileId: profile.id });
+        await refreshAppStatus({ force: true });
+      }
+
+      if (!await isPrinterTargetCurrentlyAssigned(row.target_id, row.printer_asset_id, epoch)) {
+        const ackPayload = { id: commandId, commandId, action: actionKey, ok: false, message: 'La asignación de esta impresora cambió antes de ejecutar la orden.' };
+        await transitionDurableCommand(commandId, 'delivered', {
+          status: 'failed', acknowledged_at: new Date().toISOString(), ack_payload: ackPayload,
+          error_message: ackPayload.message,
+        }, epoch, printerTarget);
+        await sendAck(epoch, ackPayload, { skipDurableUpdate: true });
+        return;
+      }
+
+      const started = await transitionDurableCommand(commandId, 'delivered', { status: 'running', started_at: new Date().toISOString() }, epoch);
+      if (!started) return;
+
+      const trustedCommand = {
+        id: commandId,
+        targetPrinterId: row.printer_asset_id,
+        targetId: row.target_id,
+        branchId: row.branch_id,
+        deviceId: row.device_id,
+        controllerDeviceId: row.controller_device_id || '',
+        programProfileId: profileId,
+        triggerId,
+        action: actionKey,
+        source: row.source,
+        ...payload,
+      };
+      await handleIncomingCommandSerial(trustedCommand, epoch);
+    } catch (error) {
+      appendLog('error', `Error ejecutando la orden durable ${commandId}: ${error.message}`);
+      await sendAck(epoch, {
+        id: commandId,
+        commandId,
+        action: String(row.action_key || ''),
+        ok: false,
+        message: `La ejecución terminó con error: ${String(error.message || 'error desconocido').slice(0, 300)}`,
+      });
+    } finally {
+      activeRemoteCommandId = '';
+      activeCommandControllerDeviceId = '';
+      activeRemoteCommandTarget = null;
+      if (previousTargetKey && previousTargetKey !== getPrinterTargetKey(printerTarget)) {
+        activatePrinterTarget(previousTargetKey, { persist: true });
+      } else {
+        emitState();
+      }
+    }
+  }
+
   async function connectSupabase() {
     await teardownSupabase();
     const epoch = connectionEpoch;
 
-    if (!config.supabaseUrl || !config.supabaseKey || !config.pairCode) {
+    if (!config.supabaseUrl || !config.supabaseKey || !config.organizationId || !config.branchId || !config.deviceId) {
       supabaseState = 'unconfigured';
-      supabaseMessage = 'Falta emparejar con Visual Corp Suite.';
+      supabaseMessage = 'Este equipo debe emparejarse con un código de un solo uso.';
       emitState();
       return;
     }
@@ -2486,30 +3800,40 @@ function bootstrap() {
       return;
     }
 
-    supabaseState = 'connecting';
-    supabaseMessage = `Conectando al canal letop-bridge:${config.pairCode}...`;
-    emitState();
-
     try {
-      supabaseClient = createClient(config.supabaseUrl, config.supabaseKey, {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-          detectSessionInUrl: false,
-        },
-        realtime: {
-          transport: WebSocketTransport,
-          params: {
-            eventsPerSecond: 10,
-          },
-        },
+      supabaseState = 'connecting';
+      supabaseMessage = `Autenticando el puente de ${config.printerName}...`;
+      emitState();
+      supabaseClient = createAuthenticatedSupabaseClient();
+      const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
+      const session = sessionData?.session;
+      if (sessionError || !session?.access_token) {
+        supabaseClient = null;
+        supabaseState = 'unconfigured';
+        supabaseMessage = 'La sesión cifrada del dispositivo no está disponible. Empareja este puente de nuevo.';
+        appendLog('warn', sessionError?.message || supabaseMessage);
+        emitState();
+        return;
+      }
+      if (typeof supabaseClient.realtime.setAuth === 'function') {
+        await supabaseClient.realtime.setAuth(session.access_token);
+      }
+      supabaseClient.auth.onAuthStateChange((_event, nextSession) => {
+        if (nextSession?.access_token && supabaseClient?.realtime?.setAuth) {
+          supabaseClient.realtime.setAuth(nextSession.access_token).catch((error) => {
+            appendLog('warn', `No se pudo renovar la autorización Realtime: ${error.message}`);
+          });
+        }
       });
 
-      const channelName = `letop-bridge:${config.pairCode}`;
+      const channelName = `printer-control:${config.organizationId}:${config.branchId}`;
+      supabaseMessage = `Conectando al canal privado de la sucursal ${config.branchId}...`;
+      emitState();
       realtimeChannel = supabaseClient.channel(channelName, {
         config: {
+          private: true,
           broadcast: { self: false },
-          presence: { key: `bridge-${config.printerId}` },
+          presence: { key: config.deviceId },
         },
       });
 
@@ -2525,8 +3849,14 @@ function bootstrap() {
           if (status === 'SUBSCRIBED') {
             supabaseState = 'connected';
             supabaseMessage = `En línea en canal ${channelName}`;
-            appendLog('success', `Conectado a Supabase Realtime (${channelName}) como "${config.printerName}".`);
+            appendLog('success', `Conectado al canal privado (${channelName}) como "${config.printerName}".`);
             emitState();
+            const resolvedTargets = await resolveBridgeTargets(epoch);
+            lastTargetResolutionAt = Date.now();
+            for (const target of resolvedTargets) {
+              const synced = await syncRemoteProfilesAndTriggers(epoch, target);
+              if (synced) targetProfilesSyncedAt.set(target.targetId, Date.now());
+            }
             await publishPresence(epoch, { force: true });
             schedulePresenceLoop(epoch);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -2676,7 +4006,7 @@ function bootstrap() {
     }
     const connText =
       supabaseState === 'connected'
-        ? `Conectado (${config.pairCode})`
+        ? `Conectado (${config.branchId.slice(0, 8)})`
         : supabaseState === 'connecting'
           ? 'Conectando...'
           : 'Sin conectar';
@@ -2853,7 +4183,7 @@ function bootstrap() {
     }
   }
 
-  function handleDeepLinkFromArgv(argv) {
+  async function handleDeepLinkFromArgv(argv) {
     if (!Array.isArray(argv)) {
       return;
     }
@@ -2861,14 +4191,15 @@ function bootstrap() {
       (arg) => typeof arg === 'string' && /^vc-(letop|impresoras):\/\//i.test(arg.trim())
     );
     if (!rawLink) {
-      return;
+      return false;
     }
     try {
-      parseSetupString(rawLink);
-      connectSupabase();
+      await enrollBridge(rawLink);
       showMainWindow();
+      return true;
     } catch (error) {
       appendLog('error', `Enlace de emparejamiento inválido: ${error.message}`);
+      return false;
     }
   }
 
@@ -2911,11 +4242,115 @@ function bootstrap() {
       return getSnapshot();
     });
 
+    ipcMain.handle('bridge:select-printer-target', async (_event, rawTargetId) => {
+      if (activeRemoteCommandId) {
+        return { ok: false, message: 'Espera a que termine el comando remoto antes de cambiar de impresora.', state: getSnapshot() };
+      }
+      const targetKey = String(rawTargetId || '').trim();
+      const target = getPrinterTarget(targetKey);
+      if (!target || !activatePrinterTarget(targetKey, { persist: true })) {
+        return { ok: false, message: 'La impresora seleccionada ya no está disponible en este puente.', state: getSnapshot() };
+      }
+      await refreshAppStatus({ force: true });
+      if (realtimeChannel && supabaseState === 'connected') {
+        await publishPresence(connectionEpoch, { force: true });
+      }
+      return { ok: true, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:create-program-profile', async (_event, rawLabel) => {
+      const label = String(rawLabel || '').trim().slice(0, 50);
+      if (!label) return { ok: false, message: 'Escribe un nombre para el perfil del programa.' };
+      const profile = sanitizeProgramProfile({
+        id: `prog-${crypto.randomUUID()}`,
+        label,
+        ripPresetId: 'custom',
+        targetProfile: { processName: '', className: '', windowMatch: '', exePath: '' },
+        clickAnchor: 'offset',
+        points: {},
+        customMacros: [],
+        macroSequences: [],
+        triggerBindings: [],
+      });
+      const profiles = [...config.programProfiles, profile];
+      persistConfig({ ...config, programProfiles: profiles, activeProgramProfileId: profile.id });
+      appendLog('info', `Perfil de programa creado: "${label}". Calibra sus botones antes de usarlo.`);
+      if (realtimeChannel && supabaseState === 'connected') await publishPresence(connectionEpoch, { force: true });
+      return { ok: true, profile, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:select-program-profile', async (_event, rawId) => {
+      const id = String(rawId || '').trim();
+      const profile = config.programProfiles.find((item) => item.id === id);
+      if (!profile) return { ok: false, message: 'El perfil de programa ya no existe.', state: getSnapshot() };
+      persistConfig({ ...config, activeProgramProfileId: id });
+      appendLog('info', `Perfil activo: "${profile.label}".`);
+      if (realtimeChannel && supabaseState === 'connected') await publishPresence(connectionEpoch, { force: true });
+      await refreshAppStatus({ force: true });
+      return { ok: true, profile, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:delete-program-profile', async (_event, rawId) => {
+      const id = String(rawId || '').trim();
+      if (config.programProfiles.length <= 1) {
+        return { ok: false, message: 'Debe conservar al menos un perfil de programa.', state: getSnapshot() };
+      }
+      const profile = config.programProfiles.find((item) => item.id === id);
+      if (!profile) return { ok: false, message: 'El perfil de programa ya no existe.', state: getSnapshot() };
+      if (profile.remoteManaged) {
+        return { ok: false, message: 'Este perfil se administra desde la consola web de la sucursal.', state: getSnapshot() };
+      }
+      const profiles = config.programProfiles.filter((item) => item.id !== id);
+      const nextActive = id === config.activeProgramProfileId ? profiles[0] : profiles.find((item) => item.id === config.activeProgramProfileId);
+      const next = {
+        ...config,
+        programProfiles: profiles,
+        activeProgramProfileId: nextActive.id,
+        targetProfile: { ...nextActive.targetProfile },
+        ripPresetId: nextActive.ripPresetId,
+        clickAnchor: nextActive.clickAnchor,
+        points: structuredCloneSafe(nextActive.points),
+        customMacros: structuredCloneSafe(nextActive.customMacros),
+        macroSequences: structuredCloneSafe(nextActive.macroSequences),
+      };
+      persistConfig(next);
+      appendLog('warn', `Perfil de programa eliminado: "${profile.label}".`);
+      if (realtimeChannel && supabaseState === 'connected') await publishPresence(connectionEpoch, { force: true });
+      return { ok: true, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:save-trigger-binding', async (_event, rawBinding) => {
+      const binding = sanitizeTriggerBinding(rawBinding);
+      if (!binding) return { ok: false, message: 'Revisa el nombre, la clave del trigger y el objetivo.', state: getSnapshot() };
+      if (binding.type === 'macro' && !config.customMacros.some((macro) => macro.id === binding.target)) {
+        return { ok: false, message: 'La macro elegida no pertenece a este perfil.', state: getSnapshot() };
+      }
+      if (binding.type === 'sequence' && !config.macroSequences.some((sequence) => sequence.id === binding.target)) {
+        return { ok: false, message: 'La secuencia elegida no pertenece a este perfil.', state: getSnapshot() };
+      }
+      const list = [...(config.triggerBindings || [])];
+      const duplicate = list.find((item) => item.triggerKey.toLowerCase() === binding.triggerKey.toLowerCase() && item.id !== binding.id);
+      if (duplicate) return { ok: false, message: `La clave "${binding.triggerKey}" ya está asignada a "${duplicate.label}".`, state: getSnapshot() };
+      const index = list.findIndex((item) => item.id === binding.id);
+      if (index >= 0) list[index] = binding;
+      else list.push(binding);
+      persistConfig({ ...config, triggerBindings: list });
+      if (realtimeChannel && supabaseState === 'connected') await publishPresence(connectionEpoch, { force: true });
+      return { ok: true, binding, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:delete-trigger-binding', async (_event, rawId) => {
+      const id = String(rawId || '').trim();
+      const list = (config.triggerBindings || []).filter((item) => item.id !== id);
+      persistConfig({ ...config, triggerBindings: list });
+      if (realtimeChannel && supabaseState === 'connected') await publishPresence(connectionEpoch, { force: true });
+      return { ok: true, state: getSnapshot() };
+    });
+
     ipcMain.handle('bridge:apply-setup', async (_event, raw) => {
       try {
-        parseSetupString(raw);
-        await connectSupabase();
-        return { ok: true, message: 'Clave rápida aplicada correctamente.', state: getSnapshot() };
+        await enrollBridge(raw);
+        return { ok: true, message: 'Puente emparejado y conectado a su sucursal.', state: getSnapshot() };
       } catch (error) {
         appendLog('warn', error.message);
         return { ok: false, message: error.message, state: getSnapshot() };
@@ -2930,7 +4365,16 @@ function bootstrap() {
 
         const prevUrl = config.supabaseUrl;
         const prevKey = config.supabaseKey;
-        const prevCode = config.pairCode;
+        const enrolled = isUuid(config.organizationId) && isUuid(config.branchId) && isUuid(config.deviceId);
+        const requestedUrl = partial.supabaseUrl === undefined
+          ? prevUrl
+          : String(partial.supabaseUrl || '').trim().replace(/\/+$/, '');
+        const requestedKey = partial.supabaseKey === undefined
+          ? prevKey
+          : String(partial.supabaseKey || '').trim();
+        if (enrolled && (requestedUrl !== prevUrl || requestedKey !== prevKey)) {
+          throw new Error('La conexión de un puente emparejado no se cambia manualmente. Usa una nueva clave de emparejamiento de un solo uso.');
+        }
 
         const mergedProfile = {
           ...config.targetProfile,
@@ -2955,7 +4399,6 @@ function bootstrap() {
           printerName: partial.printerName !== undefined ? partial.printerName : config.printerName,
           supabaseUrl: partial.supabaseUrl !== undefined ? partial.supabaseUrl : config.supabaseUrl,
           supabaseKey: partial.supabaseKey !== undefined ? partial.supabaseKey : config.supabaseKey,
-          pairCode: partial.pairCode !== undefined ? partial.pairCode : config.pairCode,
           ripPresetId: partial.ripPresetId !== undefined ? partial.ripPresetId : config.ripPresetId,
           targetProfile: mergedProfile,
           letopWindowMatch: mergedProfile.windowMatch,
@@ -2996,8 +4439,7 @@ function bootstrap() {
 
         const connectionChanged =
           prevUrl !== candidate.supabaseUrl ||
-          prevKey !== candidate.supabaseKey ||
-          prevCode !== candidate.pairCode;
+          prevKey !== candidate.supabaseKey;
 
         if (connectionChanged) {
           await connectSupabase();
@@ -3724,7 +5166,10 @@ function bootstrap() {
         },
         supabase: {
           state: supabaseState,
-          pairCode: config.pairCode || '',
+          organizationId: config.organizationId || '',
+          branchId: config.branchId || '',
+          printerId: config.printerId || '',
+          deviceId: config.deviceId || '',
         },
         telemetryRulesValid: rulesCheck.ok,
       };
@@ -3848,10 +5293,10 @@ function bootstrap() {
     createWindow();
     setupAutoUpdater();
 
-    handleDeepLinkFromArgv(process.argv);
+    const enrolledFromDeepLink = await handleDeepLinkFromArgv(process.argv);
     await ensureWin32Worker({ ignoreBackoff: true });
     await refreshAppStatus({ force: true });
-    await connectSupabase();
+    if (!enrolledFromDeepLink) await connectSupabase();
 
     lastActiveHoursTickAt = Date.now();
     scheduleStatusPollLoop();

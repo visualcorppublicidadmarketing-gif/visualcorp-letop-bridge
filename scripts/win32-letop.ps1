@@ -1295,6 +1295,36 @@ function Convert-WindowToHashtable {
   }
 }
 
+function Find-ExpectedWindowRecord {
+  param(
+    [string]$ExpectedProcessName,
+    [string]$ExpectedWindowMatch,
+    [int]$ExcludePid = 0
+  )
+
+  $procExpected = [string]$ExpectedProcessName
+  if ($procExpected.EndsWith(".exe", [StringComparison]::OrdinalIgnoreCase)) {
+    $procExpected = $procExpected.Substring(0, $procExpected.Length - 4)
+  }
+  $titleExpected = [string]$ExpectedWindowMatch
+  if ([string]::IsNullOrWhiteSpace($procExpected) -or [string]::IsNullOrWhiteSpace($titleExpected)) {
+    return $null
+  }
+
+  $windows = [Win32PrinterEngine]::ListVisibleWindows($ExcludePid)
+  foreach ($candidate in $windows) {
+    if (-not [string]::Equals([string]$candidate.ProcessName, $procExpected, [StringComparison]::OrdinalIgnoreCase)) {
+      continue
+    }
+    $candidateTitle = [string]$candidate.Title
+    if ($candidateTitle.IndexOf($titleExpected, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+      continue
+    }
+    return $candidate
+  }
+  return $null
+}
+
 function Compile-SafeRegex {
   param([string]$Pattern, [string]$FallbackPattern, [string]$Label, [System.Collections.Generic.List[string]]$Warnings)
   $opts = [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
@@ -1686,7 +1716,6 @@ function Invoke-EngineAction {
   $matchText = [string](Get-PropValue $Req "windowMatch" "")
   $procName = [string](Get-PropValue $Req "processName" "")
   $clsName = [string](Get-PropValue $Req "className" "")
-  $exe = [string](Get-PropValue $Req "exePath" "")
   $exPid = [int](Get-PropValue $Req "excludePid" 0)
 
   if ([string]::IsNullOrWhiteSpace($matchText) -and [string]::IsNullOrWhiteSpace($procName) -and [string]::IsNullOrWhiteSpace($clsName)) {
@@ -1705,6 +1734,101 @@ function Invoke-EngineAction {
         bridgeElevated = [bool]$script:BridgeElevated
         count = $items.Count
         windows = $items
+      }
+    }
+
+    "launch_app" {
+      $launchExe = [string](Get-PropValue $Req "exePath" "")
+      $expectedProc = [string](Get-PropValue $Req "expectedProcessName" "")
+      $expectedTitle = [string](Get-PropValue $Req "expectedWindowMatch" "")
+      $waitMs = [int](Get-PropValue $Req "waitMs" 15000)
+      if ($waitMs -lt 1000) { $waitMs = 1000 }
+      if ($waitMs -gt 60000) { $waitMs = 60000 }
+
+      if ([string]::IsNullOrWhiteSpace($launchExe) -or -not [System.IO.Path]::IsPathRooted($launchExe) -or
+          $launchExe -match '[\r\n"%]' -or [System.IO.Path]::GetExtension($launchExe) -ine ".exe") {
+        return @{
+          ok = $false
+          message = "La ruta de inicio debe ser absoluta a un archivo .exe y no puede contener argumentos."
+        }
+      }
+      if ([string]::IsNullOrWhiteSpace($expectedProc) -or [string]::IsNullOrWhiteSpace($expectedTitle)) {
+        return @{
+          ok = $false
+          message = "Falta el nombre del proceso o el texto de ventana esperado para verificar el inicio."
+        }
+      }
+      if (-not (Test-Path -LiteralPath $launchExe -PathType Leaf)) {
+        return @{
+          ok = $false
+          message = "No existe el ejecutable configurado para este perfil."
+        }
+      }
+
+      $expectedWindow = Find-ExpectedWindowRecord $expectedProc $expectedTitle $exPid
+      if ($null -ne $expectedWindow) {
+        return @{
+          ok = $true
+          found = $true
+          alreadyRunning = $true
+          pid = [int]$expectedWindow.Pid
+          title = [string]$expectedWindow.Title
+          processName = [string]$expectedWindow.ProcessName
+          exePath = [string]$expectedWindow.ExePath
+          expectedProcessName = $expectedProc
+          expectedWindowMatch = $expectedTitle
+          message = "La ventana esperada ya está abierta: '$($expectedWindow.Title)'."
+        }
+      }
+
+      try {
+        $workingDir = Split-Path -Parent $launchExe
+        $started = if ([string]::IsNullOrWhiteSpace($workingDir)) {
+          Start-Process -FilePath $launchExe -PassThru
+        } else {
+          Start-Process -FilePath $launchExe -WorkingDirectory $workingDir -PassThru
+        }
+      } catch {
+        return @{
+          ok = $false
+          found = $false
+          launchStarted = $false
+          expectedProcessName = $expectedProc
+          expectedWindowMatch = $expectedTitle
+          message = "Windows no pudo iniciar el ejecutable configurado: $($_.Exception.Message)"
+        }
+      }
+
+      $deadline = [DateTime]::UtcNow.AddMilliseconds($waitMs)
+      while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 350
+        $expectedWindow = Find-ExpectedWindowRecord $expectedProc $expectedTitle $exPid
+        if ($null -ne $expectedWindow) {
+          return @{
+            ok = $true
+            found = $true
+            alreadyRunning = $false
+            launchStarted = $true
+            pid = [int]$expectedWindow.Pid
+            title = [string]$expectedWindow.Title
+            processName = [string]$expectedWindow.ProcessName
+            exePath = [string]$expectedWindow.ExePath
+            expectedProcessName = $expectedProc
+            expectedWindowMatch = $expectedTitle
+            message = "Programa iniciado y ventana esperada verificada: '$($expectedWindow.Title)'."
+          }
+        }
+      }
+
+      return @{
+        ok = $false
+        found = $false
+        launchStarted = $true
+        launchedPid = if ($null -ne $started) { [int]$started.Id } else { 0 }
+        expectedProcessName = $expectedProc
+        expectedWindowMatch = $expectedTitle
+        waitMs = $waitMs
+        message = "El proceso se inició, pero no apareció una ventana que coincida con '$expectedProc' y '$expectedTitle' dentro del tiempo de espera. No se enviaron clics."
       }
     }
 
@@ -1817,7 +1941,6 @@ function Invoke-EngineAction {
       $oX = [int](Get-PropValue $Req "offsetX" -1)
       $oY = [int](Get-PropValue $Req "offsetY" -1)
       $anc = [string](Get-PropValue $Req "anchor" "offset")
-      $wMs = [int](Get-PropValue $Req "waitMs" 9000)
       $restCur = [bool](Get-PropValue $Req "restoreCursor" $true)
 
       if ([double]::IsNaN($rX) -or [double]::IsInfinity($rX) -or [double]::IsNaN($rY) -or [double]::IsInfinity($rY)) {
@@ -1828,23 +1951,6 @@ function Invoke-EngineAction {
       }
 
       $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $true, $exPid)
-
-      if ($null -eq $win -and -not [string]::IsNullOrWhiteSpace($exe) -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
-        $exeDir = Split-Path -Parent $exe
-        if ([string]::IsNullOrWhiteSpace($exeDir)) {
-          Start-Process -FilePath $exe | Out-Null
-        } else {
-          Start-Process -FilePath $exe -WorkingDirectory $exeDir | Out-Null
-        }
-
-        $safeWaitMs = if ($wMs -gt 0) { $wMs } else { 9000 }
-        $deadline = [DateTime]::UtcNow.AddMilliseconds($safeWaitMs)
-        while ([DateTime]::UtcNow -lt $deadline) {
-          Start-Sleep -Milliseconds 350
-          $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $true, $exPid)
-          if ($null -ne $win) { break }
-        }
-      }
 
       if ($null -eq $win) {
         return @{

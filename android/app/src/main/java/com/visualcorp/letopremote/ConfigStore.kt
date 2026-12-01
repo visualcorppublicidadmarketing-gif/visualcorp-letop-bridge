@@ -2,19 +2,43 @@ package com.visualcorp.letopremote
 
 import android.content.Context
 import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.util.UUID
+
+data class VolumeGestureBinding(
+    val action: String,
+    val targetId: String = "",
+    val targetLabel: String = ""
+)
 
 class ConfigStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    init {
+        // Remove the former plaintext pair code. New enrollment codes are Keystore-encrypted.
+        prefs.edit().remove(KEY_PAIR_CODE).apply()
+    }
+
     var pairCode: String
-        get() = prefs.getString(KEY_PAIR_CODE, "").orEmpty().trim()
+        get() = pendingEnrollmentCode
         set(value) {
-            prefs.edit().putString(KEY_PAIR_CODE, value.trim()).apply()
+            pendingEnrollmentCode = value
+        }
+
+    var pendingEnrollmentCode: String
+        get() = getEncryptedSecret(KEY_PENDING_ENROLLMENT_CODE)
+        private set(value) {
+            putEncryptedSecret(KEY_PENDING_ENROLLMENT_CODE, value)
         }
 
     var supabaseUrl: String
@@ -28,6 +52,34 @@ class ConfigStore(context: Context) {
         set(value) {
             prefs.edit().putString(KEY_SUPABASE_KEY, value.trim()).apply()
         }
+
+    val accessToken: String
+        get() = getEncryptedSecret(KEY_ACCESS_TOKEN)
+
+    /** Supabase Auth user id from the signed access token; never stored separately. */
+    val authUserId: String
+        get() = try {
+            val token = accessToken
+            val claimsPart = token.split('.').getOrNull(1).orEmpty()
+            if (claimsPart.isBlank()) "" else JSONObject(decodeBase64Url(claimsPart)).optString("sub", "").trim()
+        } catch (_: Exception) {
+            ""
+        }
+
+    val refreshToken: String
+        get() = getEncryptedSecret(KEY_REFRESH_TOKEN)
+
+    val accessTokenExpiresAt: Long
+        get() = prefs.getLong(KEY_ACCESS_TOKEN_EXPIRES_AT, 0L)
+
+    val organizationId: String
+        get() = prefs.getString(KEY_ORGANIZATION_ID, "").orEmpty().trim()
+
+    val branchId: String
+        get() = prefs.getString(KEY_BRANCH_ID, "").orEmpty().trim()
+
+    val enrolledDeviceId: String
+        get() = prefs.getString(KEY_ENROLLED_DEVICE_ID, "").orEmpty().trim()
 
     var webUrl: String
         get() = prefs.getString(KEY_WEB_URL, "").orEmpty().trim()
@@ -47,75 +99,97 @@ class ConfigStore(context: Context) {
             prefs.edit().putBoolean(KEY_TTS_ENABLED, value).apply()
         }
 
-    /**
-     * Acción para doble toque rápido en el botón de volumen:
-     * - "play": Play / Imprimir
-     * - "first_macro": Primera macro personalizada de la impresora activa
-     * - "custom_macro": Macro personalizada específica (usa volumeDoubleTapTargetId)
-     * - "run_sequence": Secuencia multi-paso específica (usa volumeDoubleTapTargetId)
-     * - "capture_screenshot": Capturar pantalla de PC
-     * - "none": Desactivado
-     */
+    /** Legacy accessors remain mapped to the 2x gesture so existing installations keep their choice. */
     var volumeDoubleTapAction: String
-        get() = prefs.getString(KEY_VOLUME_DOUBLE_TAP, DOUBLE_TAP_PLAY).orEmpty().trim()
-            .ifEmpty { DOUBLE_TAP_PLAY }
+        get() = volumeGestureBinding(2).action
         set(value) {
-            prefs.edit().putString(KEY_VOLUME_DOUBLE_TAP, value.trim().ifEmpty { DOUBLE_TAP_PLAY }).apply()
+            setVolumeGestureBinding(2, value)
         }
 
     var volumeDoubleTapTargetId: String
-        get() = prefs.getString(KEY_VOLUME_DOUBLE_TAP_TARGET_ID, "").orEmpty().trim()
+        get() = volumeGestureBinding(2).targetId
         set(value) {
-            prefs.edit().putString(KEY_VOLUME_DOUBLE_TAP_TARGET_ID, value.trim()).apply()
+            setVolumeGestureBinding(2, volumeDoubleTapAction, value, volumeDoubleTapTargetLabel)
         }
 
     var volumeDoubleTapTargetLabel: String
-        get() = prefs.getString(KEY_VOLUME_DOUBLE_TAP_TARGET_LABEL, "").orEmpty().trim()
+        get() = volumeGestureBinding(2).targetLabel
         set(value) {
-            prefs.edit().putString(KEY_VOLUME_DOUBLE_TAP_TARGET_LABEL, value.trim()).apply()
+            setVolumeGestureBinding(2, volumeDoubleTapAction, volumeDoubleTapTargetId, value)
         }
 
     fun setVolumeDoubleTapConfig(action: String, targetId: String = "", targetLabel: String = "") {
-        val normalizedAction = action.trim().ifEmpty { DOUBLE_TAP_PLAY }
+        setVolumeGestureBinding(2, action, targetId, targetLabel)
+    }
+
+    fun volumeGestureBinding(taps: Int): VolumeGestureBinding {
+        val normalizedTaps = taps.coerceIn(1, 3)
+        val defaultAction = when (normalizedTaps) {
+            1 -> ACTION_PAUSE_RESUME
+            2 -> DOUBLE_TAP_PLAY
+            else -> DOUBLE_TAP_NONE
+        }
+        val actionKey = gestureActionKey(normalizedTaps)
+        val targetIdKey = gestureTargetIdKey(normalizedTaps)
+        val targetLabelKey = gestureTargetLabelKey(normalizedTaps)
+        return VolumeGestureBinding(
+            action = prefs.getString(actionKey, defaultAction).orEmpty().trim().ifEmpty { defaultAction },
+            targetId = prefs.getString(targetIdKey, "").orEmpty().trim(),
+            targetLabel = prefs.getString(targetLabelKey, "").orEmpty().trim()
+        )
+    }
+
+    fun setVolumeGestureBinding(
+        taps: Int,
+        action: String,
+        targetId: String = "",
+        targetLabel: String = ""
+    ) {
+        val normalizedTaps = taps.coerceIn(1, 3)
+        val normalizedAction = action.trim().ifEmpty {
+            if (normalizedTaps == 3) DOUBLE_TAP_NONE else ACTION_PAUSE_RESUME
+        }
         prefs.edit()
-            .putString(KEY_VOLUME_DOUBLE_TAP, normalizedAction)
-            .putString(KEY_VOLUME_DOUBLE_TAP_TARGET_ID, targetId.trim())
-            .putString(KEY_VOLUME_DOUBLE_TAP_TARGET_LABEL, targetLabel.trim())
+            .putString(gestureActionKey(normalizedTaps), normalizedAction)
+            .putString(gestureTargetIdKey(normalizedTaps), targetId.trim())
+            .putString(gestureTargetLabelKey(normalizedTaps), targetLabel.trim())
             .apply()
     }
 
     val deviceId: String
         get() {
             val existing = prefs.getString(KEY_DEVICE_ID, "").orEmpty().trim()
-            if (existing.isNotEmpty()) {
+            if (UUID_PATTERN.matches(existing)) {
                 return existing
             }
-            val generated = UUID.randomUUID().toString().replace("-", "").take(12)
+            val generated = UUID.randomUUID().toString()
             prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
             return generated
         }
 
     var selectedPrinterId: String
-        get() = prefs.getString(KEY_SELECTED_PRINTER_ID, ALL_PRINTERS_ID).orEmpty().trim()
-            .ifEmpty { ALL_PRINTERS_ID }
+        get() = prefs.getString(KEY_SELECTED_PRINTER_ID, "").orEmpty().trim()
+            .takeUnless { it.equals(ALL_PRINTERS_ID, ignoreCase = true) }.orEmpty()
         set(value) {
-            val normalized = value.trim().ifEmpty { ALL_PRINTERS_ID }
+            val normalized = value.trim().takeUnless { it.equals(ALL_PRINTERS_ID, ignoreCase = true) }.orEmpty()
             prefs.edit().putString(KEY_SELECTED_PRINTER_ID, normalized).apply()
         }
 
     var selectedPrinterName: String
-        get() = prefs.getString(KEY_SELECTED_PRINTER_NAME, DEFAULT_ALL_PRINTERS_NAME).orEmpty().trim()
-            .ifEmpty { DEFAULT_ALL_PRINTERS_NAME }
+        get() {
+            val selectedId = selectedPrinterId
+            if (selectedId.isBlank()) return DEFAULT_NO_PRINTER_NAME
+            return prefs.getString(KEY_SELECTED_PRINTER_NAME, "").orEmpty().trim().ifEmpty { selectedId }
+        }
         set(value) {
-            val normalized = value.trim().ifEmpty { DEFAULT_ALL_PRINTERS_NAME }
+            val normalized = value.trim().ifEmpty { DEFAULT_NO_PRINTER_NAME }
             prefs.edit().putString(KEY_SELECTED_PRINTER_NAME, normalized).apply()
         }
 
     fun selectPrinter(printerId: String, printerName: String) {
-        val normalizedId = printerId.trim().ifEmpty { ALL_PRINTERS_ID }
-        val normalizedName = printerName.trim().ifEmpty {
-            if (normalizedId == ALL_PRINTERS_ID) DEFAULT_ALL_PRINTERS_NAME else normalizedId
-        }
+        val requestedId = printerId.trim()
+        val normalizedId = requestedId.takeUnless { it.isEmpty() || it.equals(ALL_PRINTERS_ID, ignoreCase = true) }.orEmpty()
+        val normalizedName = if (normalizedId.isEmpty()) DEFAULT_NO_PRINTER_NAME else printerName.trim().ifEmpty { normalizedId }
         prefs.edit()
             .putString(KEY_SELECTED_PRINTER_ID, normalizedId)
             .putString(KEY_SELECTED_PRINTER_NAME, normalizedName)
@@ -152,12 +226,8 @@ class ConfigStore(context: Context) {
     fun findFirstMacroForSelectedPrinter(): CustomMacro? {
         val printers = loadCachedPrinters()
         val selected = selectedPrinterId
-        val target = if (selected == ALL_PRINTERS_ID) {
-            printers.firstOrNull { it.customMacros.isNotEmpty() }
-        } else {
-            printers.firstOrNull { it.printerId == selected }
-        }
-        return target?.customMacros?.firstOrNull()
+        if (selected.isBlank()) return null
+        return printers.firstOrNull { it.printerId == selected }?.customMacros?.firstOrNull()
     }
 
     fun findMacroForSelectedPrinter(macroId: String): CustomMacro? {
@@ -165,15 +235,10 @@ class ConfigStore(context: Context) {
         if (cleanId.isEmpty()) return null
         val printers = loadCachedPrinters()
         val selected = selectedPrinterId
-        if (selected != ALL_PRINTERS_ID) {
-            val match = printers.firstOrNull { it.printerId == selected }
-                ?.customMacros
-                ?.firstOrNull { it.id == cleanId }
-            if (match != null) return match
-        }
-        return printers.asSequence()
-            .flatMap { it.customMacros.asSequence() }
-            .firstOrNull { it.id == cleanId }
+        if (selected.isBlank()) return null
+        return printers.firstOrNull { it.printerId == selected }
+            ?.customMacros
+            ?.firstOrNull { it.id == cleanId }
     }
 
     fun findSequenceForSelectedPrinter(sequenceId: String): MacroSequence? {
@@ -181,24 +246,169 @@ class ConfigStore(context: Context) {
         if (cleanId.isEmpty()) return null
         val printers = loadCachedPrinters()
         val selected = selectedPrinterId
-        if (selected != ALL_PRINTERS_ID) {
-            val match = printers.firstOrNull { it.printerId == selected }
-                ?.macroSequences
-                ?.firstOrNull { it.id == cleanId }
-            if (match != null) return match
-        }
-        return printers.asSequence()
-            .flatMap { it.macroSequences.asSequence() }
-            .firstOrNull { it.id == cleanId }
+        if (selected.isBlank()) return null
+        return printers.firstOrNull { it.printerId == selected }
+            ?.macroSequences
+            ?.firstOrNull { it.id == cleanId }
+    }
+
+    fun selectedPrinter(): PrinterNode? {
+        val selectedId = selectedPrinterId
+        if (selectedId.isBlank()) return null
+        return loadCachedPrinters().firstOrNull { it.printerId == selectedId }
+    }
+
+    private fun gestureActionKey(taps: Int): String = when (taps) {
+        1 -> KEY_VOLUME_SINGLE_TAP
+        2 -> KEY_VOLUME_DOUBLE_TAP
+        else -> KEY_VOLUME_TRIPLE_TAP
+    }
+
+    private fun gestureTargetIdKey(taps: Int): String = when (taps) {
+        1 -> KEY_VOLUME_SINGLE_TAP_TARGET_ID
+        2 -> KEY_VOLUME_DOUBLE_TAP_TARGET_ID
+        else -> KEY_VOLUME_TRIPLE_TAP_TARGET_ID
+    }
+
+    private fun gestureTargetLabelKey(taps: Int): String = when (taps) {
+        1 -> KEY_VOLUME_SINGLE_TAP_TARGET_LABEL
+        2 -> KEY_VOLUME_DOUBLE_TAP_TARGET_LABEL
+        else -> KEY_VOLUME_TRIPLE_TAP_TARGET_LABEL
     }
 
     fun isPaired(): Boolean {
-        return pairCode.isNotEmpty() && supabaseUrl.isNotEmpty() && supabaseKey.isNotEmpty()
+        return organizationId.isNotEmpty() && branchId.isNotEmpty() &&
+            supabaseUrl.isNotEmpty() && supabaseKey.isNotEmpty() && accessToken.isNotEmpty() &&
+            refreshToken.isNotEmpty() && enrolledDeviceId == deviceId
+    }
+
+    fun hasPendingEnrollment(): Boolean {
+        return pendingEnrollmentCode.isNotEmpty() && supabaseUrl.isNotEmpty() && supabaseKey.isNotEmpty()
+    }
+
+    fun completeEnrollment(
+        accessToken: String,
+        refreshToken: String,
+        expiresInSeconds: Long,
+        organizationId: String,
+        branchId: String,
+        enrolledDeviceId: String,
+        supabaseUrl: String = this.supabaseUrl,
+        anonKey: String = this.supabaseKey,
+        printerId: String = ""
+    ): Boolean {
+        if (accessToken.isBlank() || refreshToken.isBlank() ||
+            organizationId.isBlank() || branchId.isBlank() ||
+            supabaseUrl.isBlank() || anonKey.isBlank()
+        ) return false
+
+        val previousBranchId = this.branchId
+        val editor = prefs.edit()
+            .putString(KEY_SUPABASE_URL, supabaseUrl.trim().trimEnd('/'))
+            .putString(KEY_SUPABASE_KEY, anonKey.trim())
+            .putString(KEY_ORGANIZATION_ID, organizationId.trim())
+            .putString(KEY_BRANCH_ID, branchId.trim())
+            .putString(KEY_ENROLLED_DEVICE_ID, enrolledDeviceId.trim().ifBlank { deviceId })
+            .putLong(KEY_ACCESS_TOKEN_EXPIRES_AT, System.currentTimeMillis() + expiresInSeconds.coerceAtLeast(0L) * 1000L)
+        editor.apply()
+        val secretsSaved = putEncryptedSecret(KEY_ACCESS_TOKEN, accessToken) &&
+            putEncryptedSecret(KEY_REFRESH_TOKEN, refreshToken)
+        if (!secretsSaved) {
+            clearAuthSession()
+            return false
+        }
+        pendingEnrollmentCode = ""
+        if (previousBranchId.isNotBlank() && previousBranchId != branchId) {
+            selectPrinter("", "")
+        }
+        if (printerId.isNotBlank()) {
+            val knownPrinter = loadCachedPrinters().firstOrNull {
+                it.printerId == printerId.trim() && (it.branchId.isBlank() || it.branchId == branchId)
+            }
+            selectPrinter(printerId.trim(), knownPrinter?.printerName ?: printerId.trim())
+        }
+        return true
+    }
+
+    fun updateAuthTokens(accessToken: String, refreshToken: String, expiresInSeconds: Long): Boolean {
+        if (accessToken.isBlank() || refreshToken.isBlank()) return false
+        val saved = putEncryptedSecret(KEY_ACCESS_TOKEN, accessToken) &&
+            putEncryptedSecret(KEY_REFRESH_TOKEN, refreshToken)
+        if (!saved) return false
+        prefs.edit()
+            .putLong(KEY_ACCESS_TOKEN_EXPIRES_AT, System.currentTimeMillis() + expiresInSeconds.coerceAtLeast(0L) * 1000L)
+            .apply()
+        return true
+    }
+
+    fun clearAuthSession() {
+        putEncryptedSecret(KEY_ACCESS_TOKEN, "")
+        putEncryptedSecret(KEY_REFRESH_TOKEN, "")
+        prefs.edit()
+            .remove(KEY_ACCESS_TOKEN_EXPIRES_AT)
+            .remove(KEY_ORGANIZATION_ID)
+            .remove(KEY_BRANCH_ID)
+            .remove(KEY_ENROLLED_DEVICE_ID)
+            .apply()
+    }
+
+    private fun putEncryptedSecret(preferenceKey: String, value: String): Boolean {
+        if (value.isBlank()) {
+            prefs.edit().remove(preferenceKey).apply()
+            return true
+        }
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey())
+            val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            val combined = cipher.iv + encrypted
+            prefs.edit()
+                .putString(preferenceKey, Base64.encodeToString(combined, Base64.NO_WRAP))
+                .apply()
+            true
+        } catch (_: Exception) {
+            prefs.edit().remove(preferenceKey).apply()
+            false
+        }
+    }
+
+    private fun getEncryptedSecret(preferenceKey: String): String {
+        val encoded = prefs.getString(preferenceKey, "").orEmpty()
+        if (encoded.isBlank()) return ""
+        return try {
+            val combined = Base64.decode(encoded, Base64.NO_WRAP)
+            if (combined.size <= GCM_IV_LENGTH_BYTES) return ""
+            val iv = combined.copyOfRange(0, GCM_IV_LENGTH_BYTES)
+            val ciphertext = combined.copyOfRange(GCM_IV_LENGTH_BYTES, combined.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            prefs.edit().remove(preferenceKey).apply()
+            ""
+        }
+    }
+
+    private fun getOrCreateEncryptionKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (keyStore.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
     }
 
     /**
      * Decodes a setup link (`vc-impresoras://setup?d=<base64url>` or `vc-letop://setup?d=<base64url>`)
-     * containing UTF-8 JSON with `code`, `url`, `key` (and optional `webUrl`), validates it, and persists it.
+     * containing UTF-8 JSON with `code`, `url`, `key` (and optional `webUrl`), validates it, and stages it for one-time enrollment.
      */
     fun importSetupPayload(raw: String): Boolean {
         val cleaned = raw.trim().trim('"', '\'')
@@ -247,7 +457,6 @@ class ConfigStore(context: Context) {
             }
 
             val editor = prefs.edit()
-                .putString(KEY_PAIR_CODE, code)
                 .putString(KEY_SUPABASE_URL, url)
                 .putString(KEY_SUPABASE_KEY, key)
 
@@ -255,6 +464,11 @@ class ConfigStore(context: Context) {
                 editor.putString(KEY_WEB_URL, optionalWeb)
             }
             editor.apply()
+            clearAuthSession()
+            // Do not expose a previous branch's selection while this phone is being paired again.
+            selectPrinter("", "")
+            saveCachedPrinters(emptyList())
+            pendingEnrollmentCode = code
             true
         } catch (_: Exception) {
             false
@@ -276,6 +490,12 @@ class ConfigStore(context: Context) {
     companion object {
         const val ALL_PRINTERS_ID = "ALL"
         const val DEFAULT_ALL_PRINTERS_NAME = "Todas las impresoras"
+        const val DEFAULT_NO_PRINTER_NAME = "Selecciona una impresora"
+
+        const val ACTION_PAUSE_RESUME = "pause_resume"
+        const val ACTION_PLAY = "play"
+        const val ACTION_CANCEL = "cancel"
+        const val ACTION_CAPTURE_SCREENSHOT = "capture_screenshot"
 
         const val DOUBLE_TAP_PLAY = "play"
         const val DOUBLE_TAP_FIRST_MACRO = "first_macro"
@@ -286,15 +506,34 @@ class ConfigStore(context: Context) {
 
         private const val PREFS_NAME = "letop_remote_prefs"
         private const val KEY_PAIR_CODE = "pair_code"
+        private const val KEY_PENDING_ENROLLMENT_CODE = "pending_enrollment_code_enc"
         private const val KEY_SUPABASE_URL = "supabase_url"
         private const val KEY_SUPABASE_KEY = "supabase_key"
+        private const val KEY_ACCESS_TOKEN = "access_token_enc"
+        private const val KEY_REFRESH_TOKEN = "refresh_token_enc"
+        private const val KEY_ACCESS_TOKEN_EXPIRES_AT = "access_token_expires_at"
+        private const val KEY_ORGANIZATION_ID = "organization_id"
+        private const val KEY_BRANCH_ID = "branch_id"
+        private const val KEY_ENROLLED_DEVICE_ID = "enrolled_device_id"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEYSTORE_ALIAS = "visualcorp_printer_controller_session_v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_IV_LENGTH_BYTES = 12
+        private const val GCM_TAG_LENGTH_BITS = 128
         private const val KEY_WEB_URL = "web_url"
         private const val KEY_OPERATOR_NAME = "operator_name"
         private const val KEY_TTS_ENABLED = "tts_enabled"
         private const val KEY_VOLUME_DOUBLE_TAP = "volume_double_tap_action"
         private const val KEY_VOLUME_DOUBLE_TAP_TARGET_ID = "volume_double_tap_target_id"
         private const val KEY_VOLUME_DOUBLE_TAP_TARGET_LABEL = "volume_double_tap_target_label"
+        private const val KEY_VOLUME_SINGLE_TAP = "volume_single_tap_action"
+        private const val KEY_VOLUME_SINGLE_TAP_TARGET_ID = "volume_single_tap_target_id"
+        private const val KEY_VOLUME_SINGLE_TAP_TARGET_LABEL = "volume_single_tap_target_label"
+        private const val KEY_VOLUME_TRIPLE_TAP = "volume_triple_tap_action"
+        private const val KEY_VOLUME_TRIPLE_TAP_TARGET_ID = "volume_triple_tap_target_id"
+        private const val KEY_VOLUME_TRIPLE_TAP_TARGET_LABEL = "volume_triple_tap_target_label"
         private const val KEY_DEVICE_ID = "device_id"
+        private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private const val KEY_SELECTED_PRINTER_ID = "selected_printer_id"
         private const val KEY_SELECTED_PRINTER_NAME = "selected_printer_name"
         private const val KEY_CACHED_PRINTERS = "cached_printers"
