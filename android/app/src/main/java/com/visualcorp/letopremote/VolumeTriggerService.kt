@@ -12,7 +12,9 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -27,16 +29,38 @@ import androidx.media.VolumeProviderCompat
 class VolumeTriggerService : Service() {
 
     private lateinit var configStore: ConfigStore
+    private var voiceAnnouncer: VoiceAnnouncer? = null
     private var audioTrack: AudioTrack? = null
     private var mediaSession: MediaSessionCompat? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    @Volatile
-    private var lastTriggerElapsedMs: Long = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val gestureLock = Any()
+    private var pendingTapCount: Int = 0
+    private var lastRawPressMs: Long = 0L
+    private var cooldownUntilMs: Long = 0L
+    private var lastDirectionLabel: String = "Volumen"
+
+    private val resolveGestureRunnable = Runnable {
+        val count: Int
+        val directionLabel: String
+        synchronized(gestureLock) {
+            count = pendingTapCount
+            directionLabel = lastDirectionLabel
+            pendingTapCount = 0
+            if (count > 0) {
+                cooldownUntilMs = SystemClock.elapsedRealtime() + POST_ACTION_COOLDOWN_MS
+            }
+        }
+        if (count > 0) {
+            executeGesture(count, directionLabel)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         configStore = ConfigStore(applicationContext)
+        voiceAnnouncer = VoiceAnnouncer(applicationContext, configStore)
         isRunning = true
 
         createNotificationChannel()
@@ -52,13 +76,21 @@ class VolumeTriggerService : Service() {
         startSilentAudioLoop()
         startMediaSession()
 
-        emitStatus(getString(R.string.status_service_active), running = true)
+        emitStatus(
+            getString(R.string.status_service_active, configStore.selectedPrinterName),
+            running = true
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH_NOTIFICATION -> {
+                updateForegroundNotification()
+            }
         }
         return START_STICKY
     }
@@ -67,6 +99,13 @@ class VolumeTriggerService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        mainHandler.removeCallbacksAndMessages(null)
+
+        try {
+            voiceAnnouncer?.shutdown()
+        } catch (_: Exception) {
+        }
+        voiceAnnouncer = null
 
         try {
             mediaSession?.isActive = false
@@ -100,7 +139,7 @@ class VolumeTriggerService : Service() {
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         wakeLock = powerManager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
-            "VisualCorpLetopRemote::VolumeTriggerWakeLock"
+            "VisualCorpImpresoras::VolumeTriggerWakeLock"
         ).apply {
             setReferenceCounted(false)
             acquire(12 * 60 * 60 * 1000L)
@@ -108,39 +147,43 @@ class VolumeTriggerService : Service() {
     }
 
     private fun startSilentAudioLoop() {
-        val sampleRate = 8000
-        val minBufferBytes = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(sampleRate)
+        try {
+            val sampleRate = 8000
+            val minBufferBytes = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(sampleRate)
 
-        val bufferSizeBytes = if (minBufferBytes % 2 == 0) minBufferBytes else minBufferBytes + 1
-        val frameCount = bufferSizeBytes / 2
-        val silenceBytes = ByteArray(bufferSizeBytes)
+            val bufferSizeBytes = if (minBufferBytes % 2 == 0) minBufferBytes else minBufferBytes + 1
+            val frameCount = bufferSizeBytes / 2
+            val silenceBytes = ByteArray(bufferSizeBytes)
 
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
 
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(attributes)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferSizeBytes)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSizeBytes)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
 
-        track.write(silenceBytes, 0, silenceBytes.size)
-        track.setLoopPoints(0, frameCount, -1)
-        track.play()
-        audioTrack = track
+            track.write(silenceBytes, 0, silenceBytes.size)
+            track.setLoopPoints(0, frameCount, -1)
+            track.play()
+            audioTrack = track
+        } catch (_: Exception) {
+            audioTrack = null
+        }
     }
 
     private fun startMediaSession() {
@@ -167,7 +210,7 @@ class VolumeTriggerService : Service() {
             }
         }
 
-        val session = MediaSessionCompat(this, "VisualCorpLetopVolumeSession").apply {
+        val session = MediaSessionCompat(this, "VisualCorpImpresorasVolumeSession").apply {
             setSessionActivity(pendingOpenApp)
             setPlaybackState(
                 PlaybackStateCompat.Builder()
@@ -182,33 +225,220 @@ class VolumeTriggerService : Service() {
 
     private fun handleVolumePress(direction: Int) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastTriggerElapsedMs < DEBOUNCE_MS) {
-            return
+        var triggerEmergencyImmediately = false
+        var label = "Volumen"
+
+        synchronized(gestureLock) {
+            if (now < cooldownUntilMs) {
+                return
+            }
+            if (now - lastRawPressMs < HARDWARE_DEBOUNCE_MS) {
+                return
+            }
+            lastRawPressMs = now
+            label = if (direction > 0) "Volumen +" else "Volumen -"
+            lastDirectionLabel = label
+            pendingTapCount += 1
+
+            mainHandler.removeCallbacks(resolveGestureRunnable)
+            if (pendingTapCount >= 3) {
+                pendingTapCount = 0
+                cooldownUntilMs = now + POST_ACTION_COOLDOWN_MS
+                triggerEmergencyImmediately = true
+            } else {
+                mainHandler.postDelayed(resolveGestureRunnable, MULTI_TAP_WINDOW_MS)
+            }
         }
-        lastTriggerElapsedMs = now
 
-        vibrateShort()
+        if (triggerEmergencyImmediately) {
+            executeGesture(3, label)
+        }
+    }
 
-        val label = if (direction > 0) "Volumen +" else "Volumen -"
-        emitStatus("$label detectado: enviando Pausar / Continuar...", running = true)
+    private fun executeGesture(tapCount: Int, directionLabel: String) {
+        val targetId = configStore.selectedPrinterId
+        val targetName = configStore.selectedPrinterName
 
+        when {
+            tapCount >= 3 -> {
+                vibratePattern(VibrationMode.TRIPLE_EMERGENCY)
+                val allLabel = getString(R.string.all_printers_name)
+                emitStatus("[$directionLabel · 3x] Pausa de emergencia → TODAS las impresoras…", running = true)
+                voiceAnnouncer?.speakIfEnabled("Pausa de emergencia en todas las impresoras")
+
+                SupabaseBroadcaster.sendCommand(
+                    configStore = configStore,
+                    action = "pause_resume",
+                    source = "android-volume-3x",
+                    targetPrinterId = ConfigStore.ALL_PRINTERS_ID
+                ) { ok, _, detail ->
+                    val msg = if (ok) {
+                        "[3x Emergencia] Pausa enviada a $allLabel."
+                    } else {
+                        "[3x Emergencia] $detail"
+                    }
+                    emitStatus(msg, running = isRunning)
+                }
+            }
+
+            tapCount == 2 -> {
+                val doubleAction = configStore.volumeDoubleTapAction
+                if (doubleAction == ConfigStore.DOUBLE_TAP_NONE) {
+                    vibratePattern(VibrationMode.SINGLE)
+                    emitStatus("[$directionLabel · 2x] Acción secundaria desactivada en Ajustes.", running = true)
+                    return
+                }
+
+                vibratePattern(VibrationMode.DOUBLE)
+                when (doubleAction) {
+                    ConfigStore.DOUBLE_TAP_CUSTOM_MACRO -> {
+                        val savedId = configStore.volumeDoubleTapTargetId
+                        val macro = if (savedId.isNotBlank()) {
+                            configStore.findMacroForSelectedPrinter(savedId)
+                        } else {
+                            configStore.findFirstMacroForSelectedPrinter()
+                        }
+                        val resolvedId = macro?.id ?: savedId
+                        if (resolvedId.isNotBlank()) {
+                            val resolvedLabel = macro?.label
+                                ?: configStore.volumeDoubleTapTargetLabel.ifBlank { resolvedId }
+                            val resolvedAction = macro?.action?.ifBlank { "custom_macro" } ?: "custom_macro"
+                            emitStatus("[$directionLabel · 2x] Macro \"$resolvedLabel\" → \"$targetName\"…", running = true)
+                            voiceAnnouncer?.speakIfEnabled("$resolvedLabel en $targetName")
+                            SupabaseBroadcaster.sendCommand(
+                                configStore = configStore,
+                                action = resolvedAction,
+                                source = "android-volume-2x",
+                                targetPrinterId = targetId,
+                                macroId = resolvedId,
+                                macroLabel = resolvedLabel
+                            ) { ok, _, detail ->
+                                val msg = if (ok) "[2x] Macro \"$resolvedLabel\" enviada a \"$targetName\"." else "[2x] $detail"
+                                emitStatus(msg, running = isRunning)
+                            }
+                        } else {
+                            sendSecondaryPlay(directionLabel, targetId, targetName)
+                        }
+                    }
+
+                    ConfigStore.DOUBLE_TAP_SEQUENCE -> {
+                        val savedId = configStore.volumeDoubleTapTargetId
+                        val seq = configStore.findSequenceForSelectedPrinter(savedId)
+                        val resolvedId = seq?.id ?: savedId
+                        if (resolvedId.isNotBlank()) {
+                            val resolvedName = seq?.name
+                                ?: configStore.volumeDoubleTapTargetLabel.ifBlank { resolvedId }
+                            emitStatus("[$directionLabel · 2x] Secuencia \"$resolvedName\" → \"$targetName\"…", running = true)
+                            voiceAnnouncer?.speakIfEnabled("Secuencia $resolvedName en $targetName")
+                            SupabaseBroadcaster.sendCommand(
+                                configStore = configStore,
+                                action = "run_sequence",
+                                source = "android-volume-2x",
+                                targetPrinterId = targetId,
+                                sequenceId = resolvedId,
+                                sequenceLabel = resolvedName
+                            ) { ok, _, detail ->
+                                val msg = if (ok) "[2x] Secuencia \"$resolvedName\" enviada a \"$targetName\"." else "[2x] $detail"
+                                emitStatus(msg, running = isRunning)
+                            }
+                        } else {
+                            sendSecondaryPlay(directionLabel, targetId, targetName)
+                        }
+                    }
+
+                    ConfigStore.DOUBLE_TAP_FIRST_MACRO -> {
+                        val macro = configStore.findFirstMacroForSelectedPrinter()
+                        if (macro != null) {
+                            emitStatus("[$directionLabel · 2x] Macro \"${macro.label}\" → \"$targetName\"…", running = true)
+                            voiceAnnouncer?.speakIfEnabled("${macro.label} en $targetName")
+                            SupabaseBroadcaster.sendCommand(
+                                configStore = configStore,
+                                action = macro.action.ifBlank { "custom_macro" },
+                                source = "android-volume-2x",
+                                targetPrinterId = targetId,
+                                macroId = macro.id,
+                                macroLabel = macro.label
+                            ) { ok, _, detail ->
+                                val msg = if (ok) "[2x] Macro \"${macro.label}\" enviada a \"$targetName\"." else "[2x] $detail"
+                                emitStatus(msg, running = isRunning)
+                            }
+                        } else {
+                            sendSecondaryPlay(directionLabel, targetId, targetName)
+                        }
+                    }
+
+                    ConfigStore.DOUBLE_TAP_SCREENSHOT -> {
+                        emitStatus("[$directionLabel · 2x] Captura de pantalla → \"$targetName\"…", running = true)
+                        voiceAnnouncer?.speakIfEnabled("Capturando pantalla de $targetName")
+                        SupabaseBroadcaster.sendCommand(
+                            configStore = configStore,
+                            action = "capture_screenshot",
+                            source = "android-volume-2x",
+                            targetPrinterId = targetId
+                        ) { ok, _, detail ->
+                            val msg = if (ok) "[2x] Captura solicitada a \"$targetName\"." else "[2x] $detail"
+                            emitStatus(msg, running = isRunning)
+                        }
+                    }
+
+                    else -> {
+                        sendSecondaryPlay(directionLabel, targetId, targetName)
+                    }
+                }
+            }
+
+            else -> {
+                vibratePattern(VibrationMode.SINGLE)
+                emitStatus("[$directionLabel · 1x] Pausar / Continuar → \"$targetName\"…", running = true)
+                voiceAnnouncer?.speakIfEnabled("Pausa enviada a $targetName")
+
+                SupabaseBroadcaster.sendCommand(
+                    configStore = configStore,
+                    action = "pause_resume",
+                    source = "android-volume",
+                    targetPrinterId = targetId
+                ) { ok, _, detail ->
+                    val msg = if (ok) {
+                        "[$directionLabel] Pausar / Continuar enviado a \"$targetName\"."
+                    } else {
+                        "[$directionLabel] $detail"
+                    }
+                    emitStatus(msg, running = isRunning)
+                }
+            }
+        }
+    }
+
+    private fun sendSecondaryPlay(directionLabel: String, targetId: String, targetName: String) {
+        emitStatus("[$directionLabel · 2x] Play / Imprimir → \"$targetName\"…", running = true)
+        voiceAnnouncer?.speakIfEnabled("Play enviado a $targetName")
         SupabaseBroadcaster.sendCommand(
             configStore = configStore,
-            action = "pause_resume",
-            source = "android-volume"
+            action = "play",
+            source = "android-volume-2x",
+            targetPrinterId = targetId
         ) { ok, _, detail ->
-            val msg = if (ok) {
-                "[$label] Pausar / Continuar enviado correctamente."
-            } else {
-                "[$label] $detail"
-            }
+            val msg = if (ok) "[2x] Play / Imprimir enviado a \"$targetName\"." else "[2x] $detail"
             emitStatus(msg, running = isRunning)
         }
     }
 
-    private fun vibrateShort() {
+    private enum class VibrationMode {
+        SINGLE,
+        DOUBLE,
+        TRIPLE_EMERGENCY
+    }
+
+    private fun vibratePattern(mode: VibrationMode) {
         try {
-            val effect = VibrationEffect.createOneShot(70L, VibrationEffect.DEFAULT_AMPLITUDE)
+            val effect = when (mode) {
+                VibrationMode.SINGLE ->
+                    VibrationEffect.createOneShot(65L, VibrationEffect.DEFAULT_AMPLITUDE)
+                VibrationMode.DOUBLE ->
+                    VibrationEffect.createWaveform(longArrayOf(0L, 60L, 70L, 60L), -1)
+                VibrationMode.TRIPLE_EMERGENCY ->
+                    VibrationEffect.createOneShot(320L, VibrationEffect.DEFAULT_AMPLITUDE)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val manager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
                 manager?.defaultVibrator?.vibrate(effect)
@@ -234,6 +464,14 @@ class VolumeTriggerService : Service() {
         manager.createNotificationChannel(channel)
     }
 
+    private fun updateForegroundNotification() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            manager.notify(NOTIFICATION_ID, buildNotification())
+        } catch (_: Exception) {
+        }
+    }
+
     private fun buildNotification(): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -255,10 +493,12 @@ class VolumeTriggerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val targetName = configStore.selectedPrinterName
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_letop)
             .setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text))
+            .setContentText(getString(R.string.notification_text, targetName))
             .setContentIntent(openPendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -278,8 +518,11 @@ class VolumeTriggerService : Service() {
     companion object {
         private const val CHANNEL_ID = "letop_volume_trigger_channel"
         private const val NOTIFICATION_ID = 4102
-        private const val DEBOUNCE_MS = 900L
+        private const val HARDWARE_DEBOUNCE_MS = 90L
+        private const val MULTI_TAP_WINDOW_MS = 420L
+        private const val POST_ACTION_COOLDOWN_MS = 550L
         private const val ACTION_STOP = "com.visualcorp.letopremote.ACTION_STOP_SERVICE"
+        const val ACTION_REFRESH_NOTIFICATION = "com.visualcorp.letopremote.ACTION_REFRESH_NOTIFICATION"
 
         const val ACTION_STATUS_UPDATE = "com.visualcorp.letopremote.STATUS_UPDATE"
         const val EXTRA_MESSAGE = "extra_message"

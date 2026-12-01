@@ -1,37 +1,110 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Visual Corp LETOP Remote</string>
-    <string name="app_subtitle">Mando remoto de impresión · Botón físico de volumen</string>
-    <string name="section_setup_title">1. Emparejar con Visual Corp</string>
-    <string name="section_setup_desc">Pega la clave rápida vc-letop://setup?d=... generada en Visual Corp Suite.</string>
-    <string name="hint_setup_payload">vc-letop://setup?d=...</string>
+    <string name="app_name">Impresoras</string>
+    <string name="app_subtitle">Visual Corp · Control de Taller</string>
+
+    <!-- Navegación inferior (4 pestañas) -->
+    <string name="nav_mando">Mando</string>
+    <string name="nav_vista">Vista</string>
+    <string name="nav_taller">Taller</string>
+    <string name="nav_ajustes">Ajustes</string>
+
+    <!-- Estados y badges -->
+    <string name="pair_status_empty">Sin emparejar</string>
+    <string name="pair_status_connected">Canal: %1$s</string>
+    <string name="realtime_disconnected">Sin conexión</string>
+    <string name="realtime_connecting">Conectando…</string>
+    <string name="realtime_connected">En vivo</string>
+
+    <!-- Pestaña 1: Mando -->
+    <string name="selector_active_label">Impresora activa</string>
+    <string name="selector_change_hint">Cambiar ▾</string>
+    <string name="all_printers_name">Todas las impresoras</string>
+    <string name="all_printers_desc">Envía pausa de emergencia o comandos a todas las PCs conectadas.</string>
+    <string name="btn_pause_resume">Pausar / Continuar</string>
+    <string name="btn_play_print">Play / Imprimir</string>
+    <string name="btn_cancel_print">Cancelar</string>
+    <string name="btn_pause_all_emergency">Pausar TODAS (%1$d PCs)</string>
+    <string name="switch_volume_quick">Botón físico de volumen</string>
+    <string name="switch_volume_quick_hint">1 toque: Pausa · 2 toques: Secundaria · 3 toques: Pausar TODAS</string>
+    <string name="watchdog_alert_title">Alerta crítica de Watchdog</string>
+    <string name="btn_dismiss_alert">Entendido</string>
+
+    <string name="confirm_cancel_title">¿Cancelar impresión?</string>
+    <string name="confirm_cancel_message">Se enviará el comando Cancelar a \"%1$s\". Esta acción puede detener el trabajo actual.</string>
+    <string name="confirm_cancel_positive">Sí, cancelar</string>
+    <string name="confirm_cancel_negative">Volver</string>
+
+    <string name="confirm_pause_all_title">¿Pausar TODAS las impresoras?</string>
+    <string name="confirm_pause_all_message">Se enviará Pausar / Continuar simultáneamente a todas las computadoras conectadas.</string>
+    <string name="confirm_pause_all_positive">Sí, pausar todas</string>
+
+    <!-- Pestaña 2: Vista y Macros -->
+    <string name="section_screenshot_title">Vista previa de PC</string>
+    <string name="section_screenshot_desc">Captura una instantánea en vivo de la ventana de impresión de la PC activa.</string>
+    <string name="btn_capture_screenshot">Ver pantalla de PC</string>
+    <string name="screenshot_placeholder">Toca "Ver pantalla de PC" para solicitar una captura en vivo.</string>
+    <string name="screenshot_select_single">Selecciona una impresora específica para ver su pantalla.</string>
+    <string name="section_macros_title">Macros personalizadas</string>
+    <string name="section_macros_empty">Esta impresora no reporta macros personalizadas todavía.</string>
+    <string name="section_sequences_title">Secuencias multi-paso</string>
+    <string name="section_sequences_empty">No hay secuencias multi-paso configuradas en esta impresora.</string>
+
+    <!-- Pestaña 3: Taller -->
+    <string name="section_printers_title">Computadoras del taller</string>
+    <string name="section_printers_empty">No hay computadoras conectadas en vivo todavía. Verifica que Visual Corp Impresoras esté abierto en la PC.</string>
+    <string name="btn_ping_printers">Actualizar</string>
+    <string name="section_telemetry_title">Producción y telemetría</string>
+    <string name="section_maintenance_title">Mantenimiento preventivo</string>
+    <string name="maintenance_ok">Estado nominal · Sin alertas de mantenimiento</string>
+    <string name="maintenance_needed">Requiere mantenimiento preventivo</string>
+    <string name="section_log_title">Bitácora reciente</string>
+    <string name="section_log_empty">Aún no hay acciones registradas en esta sesión.</string>
+
+    <!-- Pestaña 4: Ajustes -->
+    <string name="section_operator_title">Operador del taller</string>
+    <string name="section_operator_desc">Tu nombre se incluye en cada comando para la bitácora del taller.</string>
+    <string name="hint_operator_name">Ej. Esteban / Juan</string>
+    <string name="btn_save_operator">Guardar operador</string>
+
+    <string name="section_voice_gestures_title">Voz (TTS) y gestos de volumen</string>
+    <string name="switch_tts_enabled">Confirmación por voz (TTS en español)</string>
+    <string name="label_double_tap_action">Acción al pulsar 2 veces rápido (&lt; 420 ms):</string>
+    <string name="gesture_legend">• 1 toque: Pausar / Continuar en impresora activa\n• 2 toques rápidos: Acción secundaria seleccionada\n• 3 toques rápidos: Pausa de emergencia (TODAS)</string>
+
+    <string name="section_setup_title">Emparejar con Visual Corp</string>
+    <string name="section_setup_desc">Pega la clave rápida vc-impresoras://setup?d=... o vc-letop://setup?d=... generada en Visual Corp Suite.</string>
+    <string name="hint_setup_payload">vc-impresoras://setup?d=...</string>
     <string name="btn_apply_setup">Aplicar clave</string>
-    <string name="pair_status_empty">Sin emparejar todavía</string>
-    <string name="pair_status_connected">Emparejado: %1$s</string>
 
-    <string name="section_volume_title">2. Control con pantalla bloqueada</string>
-    <string name="section_volume_desc">Intercepta el botón físico de Volumen (+ / -) incluso con el teléfono bloqueado para pausar o reanudar LETOP.</string>
-    <string name="switch_volume_service">Activar botón de volumen con pantalla bloqueada</string>
-
-    <string name="section_actions_title">3. Acciones rápidas</string>
-    <string name="btn_pause_resume">Pausar / Continuar ahora</string>
-    <string name="btn_play_print">Iniciar impresión (Play)</string>
-
-    <string name="section_web_title">4. Mando visual en navegador</string>
+    <string name="section_web_title">Mando visual en navegador</string>
     <string name="hint_web_url">https://tu-sitio-visualcorp.com/letop</string>
     <string name="btn_open_web">Abrir mando visual en navegador</string>
 
-    <string name="section_updates_title">5. Actualizaciones automáticas</string>
+    <string name="section_updates_title">Actualizaciones automáticas</string>
     <string name="app_version_label">Versión instalada: v%1$s</string>
-    <string name="btn_check_update">Buscar actualización</string>
+    <string name="btn_check_update">Buscar actualizaciones</string>
     <string name="btn_install_update">Descargar e instalar v%1$s</string>
+    <string name="confirm_update_title">Actualización disponible (v%1$s)</string>
+    <string name="confirm_update_positive">Descargar e instalar</string>
+    <string name="confirm_update_negative">Más tarde</string>
 
-    <string name="status_label">Estado:</string>
-    <string name="status_ready">Listo. Pega tu clave rápida para comenzar.</string>
-    <string name="status_paired_idle">Listo para enviar comandos al canal %1$s.</string>
-    <string name="status_service_active">Control LETOP activo — Pulsa Volumen para Pausar/Continuar.</string>
-    <string name="notification_channel_name">Control remoto LETOP</string>
+    <!-- Estado general -->
+    <string name="status_ready">Listo. Pega tu clave rápida en Ajustes para comenzar.</string>
+    <string name="status_paired_idle">Emparejado en canal %1$s.</string>
+    <string name="status_service_active">Botón de volumen activo (%1$s).</string>
+
+    <!-- Notificaciones -->
+    <string name="notification_channel_name">Control remoto Impresoras</string>
     <string name="notification_channel_desc">Mantiene activo el disparo por botón de volumen con pantalla bloqueada.</string>
-    <string name="notification_title">Control LETOP activo</string>
-    <string name="notification_text">Control LETOP activo — Pulsa Volumen para Pausar/Continuar</string>
+    <string name="notification_alert_channel_name">Alertas críticas Watchdog</string>
+    <string name="notification_alert_channel_desc">Avisos inmediatos cuando el Watchdog detecta un error o atasco en una impresora.</string>
+    <string name="notification_title">Visual Corp Impresoras</string>
+    <string name="notification_text">Objetivo: %1$s · 1x Pausa · 2x Extra · 3x TODAS</string>
+
+    <!-- Widget de escritorio -->
+    <string name="widget_description">Pausa o continúa la impresora activa de Visual Corp con 1 toque.</string>
+    <string name="widget_btn_pause">Pausar / Continuar</string>
+    <string name="widget_btn_open">Abrir</string>
+    <string name="widget_status_ready">Listo · 1 toque</string>
 </resources>

@@ -1,51 +1,225 @@
 package com.visualcorp.letopremote
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
+import android.util.Base64
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
+
+    private enum class MainTab {
+        MANDO,
+        VISTA,
+        TALLER,
+        AJUSTES
+    }
+
+    private data class LogEntry(
+        val time: String,
+        val text: String,
+        val isError: Boolean
+    )
+
+    private data class DoubleTapOption(
+        val action: String,
+        val targetId: String,
+        val targetLabel: String,
+        val displayLabel: String
+    )
 
     private lateinit var configStore: ConfigStore
+    private lateinit var realtimeClient: RealtimePresenceClient
+    private lateinit var voiceAnnouncer: VoiceAnnouncer
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val imageDecodeExecutor = Executors.newSingleThreadExecutor()
+    private val screenshotDecodeGeneration = AtomicInteger(0)
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallbackRegistered = false
+    private var activeNetworkHandle: Long? = null
 
+    // Cabecera
     private lateinit var tvPairBadge: TextView
-    private lateinit var etSetupPayload: EditText
-    private lateinit var btnApplySetup: MaterialButton
-    private lateinit var switchVolumeTrigger: SwitchMaterial
+    private lateinit var tvRealtimeBadge: TextView
+
+    // Contenedores de pestañas
+    private lateinit var tabMando: ScrollView
+    private lateinit var tabVista: ScrollView
+    private lateinit var tabTaller: ScrollView
+    private lateinit var tabAjustes: ScrollView
+
+    // Barra inferior
+    private lateinit var navTabMando: LinearLayout
+    private lateinit var navTabVista: LinearLayout
+    private lateinit var navTabTaller: LinearLayout
+    private lateinit var navTabAjustes: LinearLayout
+    private lateinit var tvNavMandoIcon: TextView
+    private lateinit var tvNavMandoLabel: TextView
+    private lateinit var tvNavVistaIcon: TextView
+    private lateinit var tvNavVistaLabel: TextView
+    private lateinit var tvNavTallerIcon: TextView
+    private lateinit var tvNavTallerLabel: TextView
+    private lateinit var tvNavAjustesIcon: TextView
+    private lateinit var tvNavAjustesLabel: TextView
+
+    // Pestaña 1: Mando
+    private lateinit var cardWatchdogAlert: LinearLayout
+    private lateinit var tvWatchdogTitle: TextView
+    private lateinit var tvWatchdogBody: TextView
+    private lateinit var btnDismissWatchdog: MaterialButton
+    private lateinit var cardActivePrinterSelector: LinearLayout
+    private lateinit var tvActivePrinterName: TextView
+    private lateinit var tvActivePrinterStateBadge: TextView
+    private lateinit var hsvQuickPrinterChips: HorizontalScrollView
+    private lateinit var llQuickPrinterChips: LinearLayout
     private lateinit var btnPauseResume: MaterialButton
     private lateinit var btnPlayPrint: MaterialButton
+    private lateinit var btnCancelPrint: MaterialButton
+    private lateinit var btnPauseAllEmergency: MaterialButton
+    private lateinit var switchVolumeTrigger: SwitchMaterial
+    private lateinit var tvStatus: TextView
+    private lateinit var tvLatencyBadge: TextView
+    private lateinit var tvLastAck: TextView
+
+    // Pestaña 2: Vista y Macros
+    private lateinit var tvScreenshotTarget: TextView
+    private lateinit var btnCaptureScreenshot: MaterialButton
+    private lateinit var progressScreenshot: ProgressBar
+    private lateinit var ivPcScreenshot: ImageView
+    private lateinit var tvScreenshotPlaceholder: TextView
+    private lateinit var tvScreenshotMeta: TextView
+    private lateinit var tvMacrosEmpty: TextView
+    private lateinit var llMacrosContainer: LinearLayout
+    private lateinit var tvSequencesEmpty: TextView
+    private lateinit var llSequencesContainer: LinearLayout
+
+    // Pestaña 3: Taller
+    private lateinit var tvPrintersCount: TextView
+    private lateinit var btnPingPrinters: MaterialButton
+    private lateinit var cardAllPrinters: LinearLayout
+    private lateinit var tvAllPrintersBadge: TextView
+    private lateinit var tvPrintersEmpty: TextView
+    private lateinit var llPrintersContainer: LinearLayout
+    private lateinit var cardTelemetry: LinearLayout
+    private lateinit var tvTelemetryTitle: TextView
+    private lateinit var tvTelemetryJob: TextView
+    private lateinit var progressTelemetry: ProgressBar
+    private lateinit var tvTelemetryEta: TextView
+    private lateinit var tvTelemetryMetrics: TextView
+    private lateinit var cardMaintenance: LinearLayout
+    private lateinit var tvMaintenanceBadge: TextView
+    private lateinit var tvMaintenanceDetail: TextView
+    private lateinit var tvLogEmpty: TextView
+    private lateinit var llLogContainer: LinearLayout
+
+    // Pestaña 4: Ajustes
+    private lateinit var etOperatorName: EditText
+    private lateinit var btnSaveOperator: MaterialButton
+    private lateinit var switchTtsEnabled: SwitchMaterial
+    private lateinit var btnDoubleTapAction: MaterialButton
+    private lateinit var etSetupPayload: EditText
+    private lateinit var btnApplySetup: MaterialButton
     private lateinit var etWebUrl: EditText
     private lateinit var btnOpenWeb: MaterialButton
     private lateinit var tvAppVersion: TextView
     private lateinit var btnCheckUpdate: MaterialButton
     private lateinit var btnInstallUpdate: MaterialButton
-    private lateinit var tvStatus: TextView
+    private lateinit var progressUpdate: ProgressBar
 
+    private var currentTab: MainTab = MainTab.MANDO
     private var suppressSwitchEvents = false
+    private var suppressTtsSwitchEvents = false
     private var availableUpdate: UpdateInfo? = null
     private var updateDownloading = false
+
+    private var realtimeState: RealtimeConnectionState = RealtimeConnectionState.DISCONNECTED
+    private var livePrinters: List<PrinterNode> = emptyList()
+    private var hasReceivedLiveSnapshot = false
+    private var activeWatchdogAlert: WatchdogAlert? = null
+    private var dismissedAlertId: String = ""
+    private var lastScreenshotBitmap: Bitmap? = null
+    private val pendingCommandSentAt = LinkedHashMap<String, Long>()
+    private var lastCommandSentAtMs: Long = 0L
+    private val recentLogs = ArrayDeque<LogEntry>()
+    private val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val handle = network.networkHandle
+            val previous = activeNetworkHandle
+            activeNetworkHandle = handle
+            if (!configStore.isPaired()) return
+
+            val switchedNetwork = previous != null && previous != handle
+            val needsRecovery = realtimeState == RealtimeConnectionState.ERROR ||
+                realtimeState == RealtimeConnectionState.DISCONNECTED
+            if (switchedNetwork || needsRecovery) {
+                val reason = if (switchedNetwork) {
+                    "Cambio de red detectado. Reconectando…"
+                } else {
+                    "Red recuperada. Reconectando…"
+                }
+                realtimeClient.reconnectImmediately(force = switchedNetwork, reason = reason)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            if (activeNetworkHandle == network.networkHandle) {
+                activeNetworkHandle = null
+            }
+        }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (!granted) {
-            setStatus("Permiso de notificaciones denegado. El servicio funcionará sin aviso visible en barra.")
+            setStatus("Permiso de notificaciones denegado. Los avisos visuales estarán limitados.")
         }
     }
 
@@ -60,6 +234,7 @@ class MainActivity : AppCompatActivity() {
             syncSwitchState(running)
             if (!message.isNullOrBlank()) {
                 setStatus(message)
+                appendLog(message, isError = message.contains("Error", ignoreCase = true))
             }
         }
     }
@@ -69,12 +244,22 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         configStore = ConfigStore(applicationContext)
+        voiceAnnouncer = VoiceAnnouncer(applicationContext, configStore)
+        realtimeClient = RealtimePresenceClient(configStore, this)
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
+        createAlertNotificationChannel()
         bindViews()
         setupListeners()
+        selectTab(MainTab.MANDO)
+
+        // Mostrar impresoras cacheadas mientras conecta el WebSocket
+        livePrinters = configStore.loadCachedPrinters()
         refreshConfigUi()
+        renderAllPrinterViews()
         syncSwitchState(VolumeTriggerService.isRunning)
         requestNotificationsPermissionIfNeeded()
+
         tvAppVersion.text = getString(R.string.app_version_label, AppUpdater.getInstalledVersion(this))
         checkForUpdates(silent = true)
     }
@@ -89,63 +274,158 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         syncSwitchState(VolumeTriggerService.isRunning)
+        registerNetworkCallback()
+        if (configStore.isPaired()) {
+            realtimeClient.connect()
+        }
     }
 
     override fun onStop() {
+        unregisterNetworkCallback()
         try {
             unregisterReceiver(serviceStatusReceiver)
         } catch (_: IllegalArgumentException) {
         }
+        realtimeClient.disconnect()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterNetworkCallback()
+        mainHandler.removeCallbacksAndMessages(null)
+        screenshotDecodeGeneration.incrementAndGet()
+        imageDecodeExecutor.shutdownNow()
+        if (::ivPcScreenshot.isInitialized) {
+            ivPcScreenshot.setImageDrawable(null)
+        }
+        lastScreenshotBitmap = null
+        realtimeClient.disconnect()
+        realtimeClient.shutdown()
+        voiceAnnouncer.shutdown()
+        super.onDestroy()
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val cm = connectivityManager ?: return
+        try {
+            activeNetworkHandle = cm.activeNetwork?.networkHandle
+            cm.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        } catch (_: Exception) {
+            networkCallbackRegistered = false
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        val cm = connectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        } finally {
+            networkCallbackRegistered = false
+            activeNetworkHandle = null
+        }
     }
 
     private fun bindViews() {
         tvPairBadge = findViewById(R.id.tvPairBadge)
-        etSetupPayload = findViewById(R.id.etSetupPayload)
-        btnApplySetup = findViewById(R.id.btnApplySetup)
-        switchVolumeTrigger = findViewById(R.id.switchVolumeTrigger)
+        tvRealtimeBadge = findViewById(R.id.tvRealtimeBadge)
+
+        tabMando = findViewById(R.id.tabMando)
+        tabVista = findViewById(R.id.tabVista)
+        tabTaller = findViewById(R.id.tabTaller)
+        tabAjustes = findViewById(R.id.tabAjustes)
+
+        navTabMando = findViewById(R.id.navTabMando)
+        navTabVista = findViewById(R.id.navTabVista)
+        navTabTaller = findViewById(R.id.navTabTaller)
+        navTabAjustes = findViewById(R.id.navTabAjustes)
+        tvNavMandoIcon = findViewById(R.id.tvNavMandoIcon)
+        tvNavMandoLabel = findViewById(R.id.tvNavMandoLabel)
+        tvNavVistaIcon = findViewById(R.id.tvNavVistaIcon)
+        tvNavVistaLabel = findViewById(R.id.tvNavVistaLabel)
+        tvNavTallerIcon = findViewById(R.id.tvNavTallerIcon)
+        tvNavTallerLabel = findViewById(R.id.tvNavTallerLabel)
+        tvNavAjustesIcon = findViewById(R.id.tvNavAjustesIcon)
+        tvNavAjustesLabel = findViewById(R.id.tvNavAjustesLabel)
+
+        cardWatchdogAlert = findViewById(R.id.cardWatchdogAlert)
+        tvWatchdogTitle = findViewById(R.id.tvWatchdogTitle)
+        tvWatchdogBody = findViewById(R.id.tvWatchdogBody)
+        btnDismissWatchdog = findViewById(R.id.btnDismissWatchdog)
+        cardActivePrinterSelector = findViewById(R.id.cardActivePrinterSelector)
+        tvActivePrinterName = findViewById(R.id.tvActivePrinterName)
+        tvActivePrinterStateBadge = findViewById(R.id.tvActivePrinterStateBadge)
+        hsvQuickPrinterChips = findViewById(R.id.hsvQuickPrinterChips)
+        llQuickPrinterChips = findViewById(R.id.llQuickPrinterChips)
         btnPauseResume = findViewById(R.id.btnPauseResume)
         btnPlayPrint = findViewById(R.id.btnPlayPrint)
+        btnCancelPrint = findViewById(R.id.btnCancelPrint)
+        btnPauseAllEmergency = findViewById(R.id.btnPauseAllEmergency)
+        switchVolumeTrigger = findViewById(R.id.switchVolumeTrigger)
+        tvStatus = findViewById(R.id.tvStatus)
+        tvLatencyBadge = findViewById(R.id.tvLatencyBadge)
+        tvLastAck = findViewById(R.id.tvLastAck)
+
+        tvScreenshotTarget = findViewById(R.id.tvScreenshotTarget)
+        btnCaptureScreenshot = findViewById(R.id.btnCaptureScreenshot)
+        progressScreenshot = findViewById(R.id.progressScreenshot)
+        ivPcScreenshot = findViewById(R.id.ivPcScreenshot)
+        tvScreenshotPlaceholder = findViewById(R.id.tvScreenshotPlaceholder)
+        tvScreenshotMeta = findViewById(R.id.tvScreenshotMeta)
+        tvMacrosEmpty = findViewById(R.id.tvMacrosEmpty)
+        llMacrosContainer = findViewById(R.id.llMacrosContainer)
+        tvSequencesEmpty = findViewById(R.id.tvSequencesEmpty)
+        llSequencesContainer = findViewById(R.id.llSequencesContainer)
+
+        tvPrintersCount = findViewById(R.id.tvPrintersCount)
+        btnPingPrinters = findViewById(R.id.btnPingPrinters)
+        cardAllPrinters = findViewById(R.id.cardAllPrinters)
+        tvAllPrintersBadge = findViewById(R.id.tvAllPrintersBadge)
+        tvPrintersEmpty = findViewById(R.id.tvPrintersEmpty)
+        llPrintersContainer = findViewById(R.id.llPrintersContainer)
+        cardTelemetry = findViewById(R.id.cardTelemetry)
+        tvTelemetryTitle = findViewById(R.id.tvTelemetryTitle)
+        tvTelemetryJob = findViewById(R.id.tvTelemetryJob)
+        progressTelemetry = findViewById(R.id.progressTelemetry)
+        tvTelemetryEta = findViewById(R.id.tvTelemetryEta)
+        tvTelemetryMetrics = findViewById(R.id.tvTelemetryMetrics)
+        cardMaintenance = findViewById(R.id.cardMaintenance)
+        tvMaintenanceBadge = findViewById(R.id.tvMaintenanceBadge)
+        tvMaintenanceDetail = findViewById(R.id.tvMaintenanceDetail)
+        tvLogEmpty = findViewById(R.id.tvLogEmpty)
+        llLogContainer = findViewById(R.id.llLogContainer)
+
+        etOperatorName = findViewById(R.id.etOperatorName)
+        btnSaveOperator = findViewById(R.id.btnSaveOperator)
+        switchTtsEnabled = findViewById(R.id.switchTtsEnabled)
+        btnDoubleTapAction = findViewById(R.id.btnDoubleTapAction)
+        etSetupPayload = findViewById(R.id.etSetupPayload)
+        btnApplySetup = findViewById(R.id.btnApplySetup)
         etWebUrl = findViewById(R.id.etWebUrl)
         btnOpenWeb = findViewById(R.id.btnOpenWeb)
         tvAppVersion = findViewById(R.id.tvAppVersion)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
         btnInstallUpdate = findViewById(R.id.btnInstallUpdate)
-        tvStatus = findViewById(R.id.tvStatus)
+        progressUpdate = findViewById(R.id.progressUpdate)
     }
 
     private fun setupListeners() {
-        btnApplySetup.setOnClickListener {
-            val rawPayload = etSetupPayload.text.toString()
-            val imported = configStore.importSetupPayload(rawPayload)
-            if (imported) {
-                etSetupPayload.setText("")
-                refreshConfigUi()
-                setStatus("Clave aplicada. Emparejado al canal letop-bridge:${configStore.pairCode}.")
-            } else {
-                setStatus("Clave inválida. Verifica que comience por vc-letop://setup?d=... y esté completa.")
-            }
-        }
+        // Navegación inferior
+        navTabMando.setOnClickListener { selectTab(MainTab.MANDO) }
+        navTabVista.setOnClickListener { selectTab(MainTab.VISTA) }
+        navTabTaller.setOnClickListener { selectTab(MainTab.TALLER) }
+        navTabAjustes.setOnClickListener { selectTab(MainTab.AJUSTES) }
 
-        switchVolumeTrigger.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressSwitchEvents) {
-                return@setOnCheckedChangeListener
-            }
+        // Pestaña 1: Mando
+        cardActivePrinterSelector.setOnClickListener { showQuickPrinterPickerDialog() }
 
-            if (isChecked) {
-                if (!configStore.isPaired()) {
-                    syncSwitchState(false)
-                    setStatus("Primero aplica tu clave rápida vc-letop://setup?... antes de activar el botón de volumen.")
-                    return@setOnCheckedChangeListener
-                }
-                requestNotificationsPermissionIfNeeded()
-                val serviceIntent = Intent(this, VolumeTriggerService::class.java)
-                ContextCompat.startForegroundService(this, serviceIntent)
-                setStatus("Activando control de volumen con pantalla bloqueada...")
-            } else {
-                stopService(Intent(this, VolumeTriggerService::class.java))
-                setStatus("Desactivando servicio de botón de volumen...")
-            }
+        btnDismissWatchdog.setOnClickListener {
+            dismissedAlertId = activeWatchdogAlert?.id.orEmpty()
+            activeWatchdogAlert = null
+            renderWatchdogBanner()
         }
 
         btnPauseResume.setOnClickListener {
@@ -153,7 +433,106 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnPlayPrint.setOnClickListener {
-            triggerManualCommand("play", "Iniciar impresión (Play)")
+            triggerManualCommand("play", "Play / Imprimir")
+        }
+
+        btnCancelPrint.setOnClickListener {
+            confirmAndCancelPrint()
+        }
+
+        btnPauseAllEmergency.setOnClickListener {
+            confirmAndPauseAll()
+        }
+
+        switchVolumeTrigger.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSwitchEvents) return@setOnCheckedChangeListener
+
+            if (isChecked) {
+                if (!configStore.isPaired()) {
+                    syncSwitchState(false)
+                    setStatus("Primero aplica tu clave rápida en Ajustes antes de activar el botón de volumen.")
+                    return@setOnCheckedChangeListener
+                }
+                requestNotificationsPermissionIfNeeded()
+                val serviceIntent = Intent(this, VolumeTriggerService::class.java)
+                ContextCompat.startForegroundService(this, serviceIntent)
+                setStatus("Activando control de volumen para \"${configStore.selectedPrinterName}\"…")
+            } else {
+                stopService(Intent(this, VolumeTriggerService::class.java))
+                setStatus("Desactivando servicio de botón de volumen…")
+            }
+        }
+
+        // Pestaña 2: Vista y Macros
+        btnCaptureScreenshot.setOnClickListener {
+            requestPcScreenshot()
+        }
+
+        ivPcScreenshot.setOnClickListener {
+            showScreenshotFullDialog()
+        }
+
+        // Pestaña 3: Taller
+        btnPingPrinters.setOnClickListener {
+            if (!configStore.isPaired()) {
+                setStatus("Primero aplica tu clave rápida en Ajustes para descubrir impresoras.")
+                return@setOnClickListener
+            }
+            if (realtimeState != RealtimeConnectionState.CONNECTED) {
+                realtimeClient.connect()
+            }
+            triggerManualCommand("ping", "Actualizar estado", targetIdOverride = ConfigStore.ALL_PRINTERS_ID)
+        }
+
+        cardAllPrinters.setOnClickListener {
+            selectTargetPrinter(
+                ConfigStore.ALL_PRINTERS_ID,
+                getString(R.string.all_printers_name)
+            )
+        }
+
+        // Pestaña 4: Ajustes
+        btnSaveOperator.setOnClickListener {
+            val name = etOperatorName.text.toString().trim()
+            configStore.operatorName = name
+            val msg = if (name.isNotEmpty()) {
+                "Operador guardado: $name"
+            } else {
+                "Nombre de operador limpiado."
+            }
+            setStatus(msg)
+            appendLog(msg, isError = false)
+        }
+
+        switchTtsEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressTtsSwitchEvents) return@setOnCheckedChangeListener
+            configStore.ttsEnabled = isChecked
+            if (isChecked) {
+                voiceAnnouncer.speakPreview("Confirmación por voz activada")
+                setStatus("Confirmación por voz (TTS) activada.")
+            } else {
+                setStatus("Confirmación por voz (TTS) desactivada.")
+            }
+        }
+
+        btnDoubleTapAction.setOnClickListener {
+            showDoubleTapPickerDialog()
+        }
+
+        btnApplySetup.setOnClickListener {
+            val rawPayload = etSetupPayload.text.toString()
+            val imported = configStore.importSetupPayload(rawPayload)
+            if (imported) {
+                etSetupPayload.setText("")
+                hasReceivedLiveSnapshot = false
+                refreshConfigUi()
+                realtimeClient.connect()
+                ImpresorasWidgetProvider.refreshAllWidgets(this)
+                setStatus("Clave aplicada. Conectando al canal letop-bridge:${configStore.pairCode}…")
+                appendLog("Emparejamiento actualizado (${configStore.pairCode})", isError = false)
+            } else {
+                setStatus("Clave inválida. Verifica que comience por vc-impresoras://setup?d=... o vc-letop://setup?d=...")
+            }
         }
 
         btnOpenWeb.setOnClickListener {
@@ -165,23 +544,1088 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnInstallUpdate.setOnClickListener {
-            installAvailableUpdate()
+            showUpdateConfirmDialog()
         }
     }
 
-    private fun triggerManualCommand(action: String, label: String) {
-        if (!configStore.isPaired()) {
-            setStatus("Primero aplica la clave rápida de Visual Corp para enviar \"$label\".")
+    private fun selectTab(tab: MainTab) {
+        currentTab = tab
+        tabMando.visibility = if (tab == MainTab.MANDO) View.VISIBLE else View.GONE
+        tabVista.visibility = if (tab == MainTab.VISTA) View.VISIBLE else View.GONE
+        tabTaller.visibility = if (tab == MainTab.TALLER) View.VISIBLE else View.GONE
+        tabAjustes.visibility = if (tab == MainTab.AJUSTES) View.VISIBLE else View.GONE
+
+        updateNavItemStyle(navTabMando, tvNavMandoIcon, tvNavMandoLabel, tab == MainTab.MANDO)
+        updateNavItemStyle(navTabVista, tvNavVistaIcon, tvNavVistaLabel, tab == MainTab.VISTA)
+        updateNavItemStyle(navTabTaller, tvNavTallerIcon, tvNavTallerLabel, tab == MainTab.TALLER)
+        updateNavItemStyle(navTabAjustes, tvNavAjustesIcon, tvNavAjustesLabel, tab == MainTab.AJUSTES)
+    }
+
+    private fun updateNavItemStyle(
+        container: LinearLayout,
+        icon: TextView,
+        label: TextView,
+        selected: Boolean
+    ) {
+        if (selected) {
+            container.setBackgroundResource(R.drawable.bg_nav_item_active)
+            icon.setTextColor(ContextCompat.getColor(this, R.color.brand_cyan_soft))
+            label.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        } else {
+            container.background = null
+            icon.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            label.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        }
+    }
+
+    private fun showQuickPrinterPickerDialog() {
+        val labels = mutableListOf<String>()
+        val ids = mutableListOf<String>()
+        val names = mutableListOf<String>()
+
+        val allName = getString(R.string.all_printers_name)
+        labels.add("● $allName (Todas)")
+        ids.add(ConfigStore.ALL_PRINTERS_ID)
+        names.add(allName)
+
+        for (printer in livePrinters) {
+            val statusSuffix = when {
+                !printer.online -> " · Última vista"
+                printer.uipiBlocked -> " · Requiere Admin"
+                printer.appRunning -> " · En vivo"
+                else -> " · App cerrada"
+            }
+            labels.add("${printer.printerName}$statusSuffix")
+            ids.add(printer.printerId)
+            names.add(printer.printerName)
+        }
+
+        val currentIndex = ids.indexOf(configStore.selectedPrinterId).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.selector_active_label)
+            .setSingleChoiceItems(labels.toTypedArray(), currentIndex) { dialog, which ->
+                selectTargetPrinter(ids[which], names[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
+    }
+
+    private fun showDoubleTapPickerDialog() {
+        val options = mutableListOf(
+            DoubleTapOption(
+                action = ConfigStore.DOUBLE_TAP_PLAY,
+                targetId = "",
+                targetLabel = "",
+                displayLabel = "Play / Imprimir"
+            ),
+            DoubleTapOption(
+                action = ConfigStore.DOUBLE_TAP_FIRST_MACRO,
+                targetId = "",
+                targetLabel = "",
+                displayLabel = "Primera macro personalizada"
+            ),
+            DoubleTapOption(
+                action = ConfigStore.DOUBLE_TAP_SCREENSHOT,
+                targetId = "",
+                targetLabel = "",
+                displayLabel = "Capturar pantalla de PC"
+            ),
+            DoubleTapOption(
+                action = ConfigStore.DOUBLE_TAP_NONE,
+                targetId = "",
+                targetLabel = "",
+                displayLabel = "Desactivado"
+            )
+        )
+
+        val selectedId = configStore.selectedPrinterId
+        val sourcePrinters = if (selectedId == ConfigStore.ALL_PRINTERS_ID) {
+            livePrinters
+        } else {
+            val active = livePrinters.firstOrNull { it.printerId == selectedId }
+            if (active != null) listOf(active) else livePrinters
+        }
+
+        val seenMacroIds = HashSet<String>()
+        for (printer in sourcePrinters) {
+            for (macro in printer.customMacros) {
+                if (seenMacroIds.add(macro.id)) {
+                    options.add(
+                        DoubleTapOption(
+                            action = ConfigStore.DOUBLE_TAP_CUSTOM_MACRO,
+                            targetId = macro.id,
+                            targetLabel = macro.label,
+                            displayLabel = "Macro: ${macro.label}"
+                        )
+                    )
+                }
+            }
+        }
+
+        val seenSequenceIds = HashSet<String>()
+        for (printer in sourcePrinters) {
+            for (seq in printer.macroSequences) {
+                if (seenSequenceIds.add(seq.id)) {
+                    val stepsHint = if (seq.stepsCount > 0) " (${seq.stepsCount} pasos)" else ""
+                    options.add(
+                        DoubleTapOption(
+                            action = ConfigStore.DOUBLE_TAP_SEQUENCE,
+                            targetId = seq.id,
+                            targetLabel = seq.name,
+                            displayLabel = "Secuencia: ${seq.name}$stepsHint"
+                        )
+                    )
+                }
+            }
+        }
+
+        val savedAction = configStore.volumeDoubleTapAction
+        val savedTargetId = configStore.volumeDoubleTapTargetId
+        val currentIdx = options.indexOfFirst { opt ->
+            opt.action == savedAction &&
+                (opt.targetId.isEmpty() || opt.targetId == savedTargetId)
+        }.coerceAtLeast(0)
+
+        val labels = options.map { it.displayLabel }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.label_double_tap_action)
+            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
+                val chosen = options[which]
+                configStore.setVolumeDoubleTapConfig(
+                    action = chosen.action,
+                    targetId = chosen.targetId,
+                    targetLabel = chosen.targetLabel
+                )
+                refreshDoubleTapButtonLabel()
+                setStatus("Gesto 2x configurado: ${chosen.displayLabel}")
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
+    }
+
+    private fun refreshDoubleTapButtonLabel() {
+        val targetLabel = configStore.volumeDoubleTapTargetLabel
+            .ifBlank { configStore.volumeDoubleTapTargetId }
+        val label = when (configStore.volumeDoubleTapAction) {
+            ConfigStore.DOUBLE_TAP_FIRST_MACRO -> "2x: Primera macro personalizada ▾"
+            ConfigStore.DOUBLE_TAP_CUSTOM_MACRO ->
+                "2x: Macro · ${targetLabel.ifBlank { "Personalizada" }} ▾"
+            ConfigStore.DOUBLE_TAP_SEQUENCE ->
+                "2x: Secuencia · ${targetLabel.ifBlank { "Multi-paso" }} ▾"
+            ConfigStore.DOUBLE_TAP_SCREENSHOT -> "2x: Capturar pantalla de PC ▾"
+            ConfigStore.DOUBLE_TAP_NONE -> "2x: Desactivado ▾"
+            else -> "2x: Play / Imprimir ▾"
+        }
+        btnDoubleTapAction.text = label
+    }
+
+    override fun onConnectionStateChanged(state: RealtimeConnectionState, detail: String) {
+        if (isFinishing || isDestroyed) return
+        realtimeState = state
+        when (state) {
+            RealtimeConnectionState.CONNECTED -> {
+                tvRealtimeBadge.text = getString(R.string.realtime_connected)
+                tvRealtimeBadge.setBackgroundResource(R.drawable.bg_pill_connected)
+                tvRealtimeBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            }
+            RealtimeConnectionState.CONNECTING -> {
+                tvRealtimeBadge.text = getString(R.string.realtime_connecting)
+                tvRealtimeBadge.setBackgroundResource(R.drawable.bg_pill_amber)
+                tvRealtimeBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_amber_text))
+            }
+            RealtimeConnectionState.ERROR -> {
+                tvRealtimeBadge.text = getString(R.string.realtime_disconnected)
+                tvRealtimeBadge.setBackgroundResource(R.drawable.bg_pill_red)
+                tvRealtimeBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_red_text))
+            }
+            RealtimeConnectionState.DISCONNECTED -> {
+                tvRealtimeBadge.text = getString(R.string.realtime_disconnected)
+                tvRealtimeBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
+                tvRealtimeBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            }
+        }
+        if (state == RealtimeConnectionState.ERROR && configStore.isPaired()) {
+            setStatus(detail)
+        }
+    }
+
+    override fun onPrintersUpdated(printers: List<PrinterNode>) {
+        if (isFinishing || isDestroyed) return
+        hasReceivedLiveSnapshot = true
+        livePrinters = printers
+
+        val currentId = configStore.selectedPrinterId
+        if (currentId != ConfigStore.ALL_PRINTERS_ID) {
+            val match = printers.firstOrNull { it.printerId == currentId }
+            if (match != null && match.printerName != configStore.selectedPrinterName) {
+                configStore.selectPrinter(match.printerId, match.printerName)
+                notifyServiceTargetChanged()
+                ImpresorasWidgetProvider.refreshAllWidgets(this)
+            }
+        }
+
+        // Revisar si alguna impresora trae una activeAlert en presence
+        val presenceAlert = printers.firstOrNull { it.activeAlert != null && it.activeAlert.hasContent() }?.activeAlert
+        if (presenceAlert != null && presenceAlert.id != dismissedAlertId && activeWatchdogAlert?.id != presenceAlert.id) {
+            activeWatchdogAlert = presenceAlert
+        }
+
+        renderAllPrinterViews()
+    }
+
+    override fun onAckReceived(ack: AckEvent) {
+        if (isFinishing || isDestroyed) return
+        val origin = ack.printerName.ifBlank { ack.machineName }.ifBlank { "PC" }
+        val actionText = ack.action.ifBlank { "comando" }
+        val detail = ack.message.ifBlank { if (ack.ok) "Ejecutado" else "Error al ejecutar" }
+
+        // Calcular latencia real (ms) desde el envío del comando hasta el ACK
+        val nowMs = SystemClock.elapsedRealtime()
+        val matchedSentAt = if (ack.commandId.isNotBlank()) {
+            pendingCommandSentAt.remove(ack.commandId)
+        } else {
+            null
+        } ?: lastCommandSentAtMs.takeIf { it > 0L && (nowMs - it) in 1L..15000L }
+        val latencyMs = matchedSentAt?.let { (nowMs - it).coerceAtLeast(1L) }
+        if (latencyMs != null) {
+            updateLatencyBadge(latencyMs, isAck = true)
+        }
+        val latencySuffix = if (latencyMs != null) " · ${latencyMs} ms" else ""
+
+        // Si trae screenshotDataUrl, decodificar de forma asíncrona y segura en segundo plano
+        if (ack.screenshotDataUrl.isNotBlank()) {
+            decodeScreenshotAsync(ack.screenshotDataUrl, origin)
+        } else if (actionText.equals("capture_screenshot", ignoreCase = true)) {
+            progressScreenshot.visibility = View.GONE
+            btnCaptureScreenshot.isEnabled = true
+            if (!ack.ok) {
+                tvScreenshotPlaceholder.text = "No se pudo capturar pantalla: $detail"
+                tvScreenshotPlaceholder.visibility = View.VISIBLE
+            }
+        }
+
+        tvLastAck.visibility = View.VISIBLE
+        if (ack.ok) {
+            vibrateFeedback(FeedbackVibration.SUCCESS)
+            val line = "✓ [$origin] $actionText: $detail$latencySuffix"
+            tvLastAck.text = line
+            tvLastAck.setBackgroundResource(R.drawable.bg_pill_connected)
+            tvLastAck.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            setStatus("Confirmado por $origin: $detail")
+            appendLog(line, isError = false)
+            announceAckIfRelevant(origin, actionText, ok = true)
+        } else {
+            vibrateFeedback(FeedbackVibration.ERROR)
+            val line = "✕ [$origin] $actionText: $detail$latencySuffix"
+            tvLastAck.text = line
+            tvLastAck.setBackgroundResource(R.drawable.bg_pill_red)
+            tvLastAck.setTextColor(ContextCompat.getColor(this, R.color.pill_red_text))
+            setStatus("Error en $origin: $detail")
+            appendLog(line, isError = true)
+            voiceAnnouncer.speakIfEnabled("Error en $origin")
+        }
+    }
+
+    override fun onAlertReceived(alert: WatchdogAlert) {
+        if (isFinishing || isDestroyed) return
+        activeWatchdogAlert = alert
+        dismissedAlertId = ""
+        renderWatchdogBanner()
+
+        // Vibración fuerte patrón triple + TTS + notificación de alta prioridad
+        vibrateFeedback(FeedbackVibration.ALERT_TRIPLE)
+        val origin = alert.printerName.ifBlank { alert.machineName }.ifBlank { "impresora" }
+        voiceAnnouncer.speakIfEnabled("Alerta en $origin. ${alert.title.ifBlank { alert.message }}")
+        showWatchdogNotification(alert)
+
+        val logText = "⚠ ALERTA [$origin]: ${alert.displayBody()}"
+        setStatus(logText)
+        appendLog(logText, isError = true)
+    }
+
+    private fun announceAckIfRelevant(origin: String, action: String, ok: Boolean) {
+        if (!ok) return
+        val spoken = when (action.lowercase()) {
+            "pause_resume" -> "$origin pausada o reanudada"
+            "play" -> "Play confirmado en $origin"
+            "cancel" -> "Impresión cancelada en $origin"
+            "run_sequence" -> "Secuencia ejecutada en $origin"
+            "custom_macro" -> "Macro ejecutada en $origin"
+            "capture_screenshot" -> "Captura lista de $origin"
+            else -> ""
+        }
+        if (spoken.isNotBlank()) {
+            voiceAnnouncer.speakIfEnabled(spoken)
+        }
+    }
+
+    private fun selectTargetPrinter(printerId: String, printerName: String) {
+        configStore.selectPrinter(printerId, printerName)
+        renderAllPrinterViews()
+        notifyServiceTargetChanged()
+        ImpresorasWidgetProvider.refreshAllWidgets(this)
+        setStatus("Impresora activa: $printerName")
+    }
+
+    private fun notifyServiceTargetChanged() {
+        if (!VolumeTriggerService.isRunning) return
+        try {
+            val intent = Intent(this, VolumeTriggerService::class.java).apply {
+                action = VolumeTriggerService.ACTION_REFRESH_NOTIFICATION
+            }
+            startService(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun renderAllPrinterViews() {
+        val selectedId = configStore.selectedPrinterId
+        val selectedName = configStore.selectedPrinterName
+        val isAllSelected = selectedId == ConfigStore.ALL_PRINTERS_ID
+        val activePrinter = if (isAllSelected) null else livePrinters.firstOrNull { it.printerId == selectedId }
+
+        // 1) Selector compacto en Pestaña Mando
+        tvActivePrinterName.text = selectedName
+        when {
+            isAllSelected -> {
+                tvActivePrinterStateBadge.text = getString(R.string.selector_change_hint)
+                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_cyan)
+                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_cyan_text))
+            }
+            activePrinter == null || !activePrinter.online -> {
+                tvActivePrinterStateBadge.text = "Offline ▾"
+                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
+                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            }
+            activePrinter.uipiBlocked -> {
+                tvActivePrinterStateBadge.text = "Admin ▾"
+                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_red)
+                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_red_text))
+            }
+            activePrinter.appRunning -> {
+                val st = activePrinter.telemetry?.state?.takeIf { it.isNotBlank() } ?: "En vivo"
+                tvActivePrinterStateBadge.text = "$st ▾"
+                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_connected)
+                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            }
+            else -> {
+                tvActivePrinterStateBadge.text = "App cerrada ▾"
+                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_amber)
+                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_amber_text))
+            }
+        }
+
+        // Botón "Pausar TODAS" en Mando solo si hay 2+ PCs conectadas
+        val onlinePrintersCount = livePrinters.count { it.online }
+        if (onlinePrintersCount >= 2 && !isAllSelected) {
+            btnPauseAllEmergency.visibility = View.VISIBLE
+            btnPauseAllEmergency.text = getString(R.string.btn_pause_all_emergency, onlinePrintersCount)
+        } else {
+            btnPauseAllEmergency.visibility = View.GONE
+        }
+
+        renderQuickPrinterChips(selectedId)
+        renderWatchdogBanner()
+
+        // 2) Vista y Macros
+        tvScreenshotTarget.text = if (isAllSelected) {
+            getString(R.string.screenshot_select_single)
+        } else {
+            "PC: $selectedName"
+        }
+        renderCustomMacros(activePrinter)
+        renderMacroSequences(activePrinter)
+
+        // 3) Taller: lista completa de PCs
+        cardAllPrinters.setBackgroundResource(
+            if (isAllSelected) R.drawable.bg_printer_card_selected else R.drawable.bg_printer_card
+        )
+        tvAllPrintersBadge.visibility = if (isAllSelected) View.VISIBLE else View.GONE
+
+        tvPrintersCount.text = when {
+            !configStore.isPaired() -> "Empareja la app en Ajustes para ver tus PCs"
+            onlinePrintersCount > 0 -> "$onlinePrintersCount en línea en tiempo real"
+            livePrinters.isNotEmpty() -> "${livePrinters.size} guardadas (esperando conexión en vivo)"
+            hasReceivedLiveSnapshot -> "0 computadoras conectadas ahora"
+            else -> "Buscando computadoras conectadas…"
+        }
+
+        llPrintersContainer.removeAllViews()
+        tvPrintersEmpty.visibility = if (livePrinters.isEmpty()) View.VISIBLE else View.GONE
+
+        val inflater = LayoutInflater.from(this)
+        for (printer in livePrinters) {
+            val card = inflater.inflate(R.layout.item_printer_card, llPrintersContainer, false)
+            val root = card.findViewById<LinearLayout>(R.id.printerCardRoot)
+            val tvName = card.findViewById<TextView>(R.id.tvPrinterName)
+            val tvBadge = card.findViewById<TextView>(R.id.tvPrinterStateBadge)
+            val tvMeta = card.findViewById<TextView>(R.id.tvPrinterMeta)
+            val tvAlert = card.findViewById<TextView>(R.id.tvPrinterAlert)
+
+            val isSelected = selectedId == printer.printerId
+            root.setBackgroundResource(
+                if (isSelected) R.drawable.bg_printer_card_selected else R.drawable.bg_printer_card
+            )
+            tvName.text = if (isSelected) "● ${printer.printerName}" else printer.printerName
+
+            when {
+                !printer.online -> {
+                    tvBadge.text = "Última vista"
+                    tvBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
+                    tvBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+                }
+                printer.uipiBlocked -> {
+                    tvBadge.text = "Requiere Admin"
+                    tvBadge.setBackgroundResource(R.drawable.bg_pill_red)
+                    tvBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_red_text))
+                }
+                printer.appRunning -> {
+                    val stateLabel = printer.telemetry?.state?.takeIf { it.isNotBlank() } ?: "Conectada"
+                    tvBadge.text = stateLabel
+                    tvBadge.setBackgroundResource(R.drawable.bg_pill_connected)
+                    tvBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+                }
+                else -> {
+                    tvBadge.text = "App cerrada"
+                    tvBadge.setBackgroundResource(R.drawable.bg_pill_amber)
+                    tvBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_amber_text))
+                }
+            }
+
+            val metaParts = mutableListOf<String>()
+            if (printer.machineName.isNotBlank()) metaParts.add("PC: ${printer.machineName}")
+            val appInfo = printer.targetWindowTitle.ifBlank { printer.targetProcessName }
+            if (appInfo.isNotBlank()) metaParts.add("App: $appInfo")
+            if (printer.progressPercent != null) metaParts.add("${printer.progressPercent}%")
+            if (printer.etaMinutes != null) metaParts.add("ETA ${printer.etaMinutes} min")
+            if (printer.metersToday != null) metaParts.add(String.format(Locale.US, "%.1f m hoy", printer.metersToday))
+            if (printer.customMacros.isNotEmpty()) metaParts.add("${printer.customMacros.size} macros")
+            if (printer.macroSequences.isNotEmpty()) metaParts.add("${printer.macroSequences.size} sec.")
+            tvMeta.text = metaParts.joinToString(" · ")
+
+            val alertText = when {
+                printer.activeAlert != null && printer.activeAlert.hasContent() ->
+                    "⚠ Watchdog: ${printer.activeAlert.displayBody()}"
+                printer.uipiBlocked ->
+                    "⚠ Ventana protegida (UIPI): ejecuta Visual Corp Impresoras como Administrador."
+                printer.needsMaintenance ->
+                    "⚠ Mantenimiento preventivo pendiente en esta impresora."
+                printer.online && !printer.allCalibrated ->
+                    "⚠ Faltan botones por calibrar en esta PC."
+                else -> ""
+            }
+            if (alertText.isNotBlank()) {
+                tvAlert.text = alertText
+                tvAlert.visibility = View.VISIBLE
+            } else {
+                tvAlert.visibility = View.GONE
+            }
+
+            root.setOnClickListener {
+                selectTargetPrinter(printer.printerId, printer.printerName)
+            }
+            llPrintersContainer.addView(card)
+        }
+
+        renderTelemetryAndMaintenance(activePrinter)
+    }
+
+    private fun renderQuickPrinterChips(selectedId: String) {
+        llQuickPrinterChips.removeAllViews()
+        if (livePrinters.size < 2) {
+            hsvQuickPrinterChips.visibility = View.GONE
             return
         }
 
-        setStatus("Enviando \"$label\"...")
+        hsvQuickPrinterChips.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        val padH = (14 * density).toInt()
+        val padV = (8 * density).toInt()
+        val gapPx = (8 * density).toInt()
+
+        fun addChip(id: String, displayText: String, targetName: String, isSelected: Boolean, isLast: Boolean) {
+            val chip = TextView(this).apply {
+                text = displayText
+                textSize = 12f
+                typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (isSelected) R.color.text_primary else R.color.text_secondary
+                    )
+                )
+                setBackgroundResource(
+                    if (isSelected) R.drawable.bg_chip_glass_selected else R.drawable.bg_chip_glass
+                )
+                setPadding(padH, padV, padH, padV)
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (!isLast) marginEnd = gapPx
+                }
+                setOnClickListener {
+                    if (configStore.selectedPrinterId != id) {
+                        selectTargetPrinter(id, targetName)
+                    }
+                }
+            }
+            llQuickPrinterChips.addView(chip)
+        }
+
+        val allName = getString(R.string.all_printers_name)
+        addChip(
+            id = ConfigStore.ALL_PRINTERS_ID,
+            displayText = "Todas (${livePrinters.size})",
+            targetName = allName,
+            isSelected = selectedId == ConfigStore.ALL_PRINTERS_ID,
+            isLast = false
+        )
+
+        livePrinters.forEachIndexed { index, printer ->
+            val dot = when {
+                !printer.online -> "○"
+                printer.uipiBlocked -> "⚠"
+                printer.appRunning -> "●"
+                else -> "◐"
+            }
+            addChip(
+                id = printer.printerId,
+                displayText = "$dot ${printer.printerName}",
+                targetName = printer.printerName,
+                isSelected = selectedId == printer.printerId,
+                isLast = index == livePrinters.lastIndex
+            )
+        }
+    }
+
+    private fun renderWatchdogBanner() {
+        val alert = activeWatchdogAlert
+        if (alert == null || !alert.hasContent()) {
+            cardWatchdogAlert.visibility = View.GONE
+            return
+        }
+        cardWatchdogAlert.visibility = View.VISIBLE
+        tvWatchdogTitle.text = "⚠ ${alert.displayHeadline()}"
+        tvWatchdogBody.text = alert.displayBody()
+    }
+
+    private fun renderTelemetryAndMaintenance(printer: PrinterNode?) {
+        val telemetry = printer?.telemetry
+        if (printer == null || telemetry == null || !telemetry.hasVisibleData()) {
+            cardTelemetry.visibility = View.GONE
+        } else {
+            cardTelemetry.visibility = View.VISIBLE
+            tvTelemetryTitle.text = "Producción · ${printer.printerName}"
+
+            val jobHeadline = buildString {
+                if (telemetry.state.isNotBlank()) append(telemetry.state)
+                if (telemetry.jobName.isNotBlank()) {
+                    if (isNotEmpty()) append(" — ")
+                    append(telemetry.jobName)
+                }
+            }.ifBlank { "Actividad reportada" }
+            tvTelemetryJob.text = jobHeadline
+
+            if (telemetry.progressPercent != null) {
+                progressTelemetry.visibility = View.VISIBLE
+                progressTelemetry.progress = telemetry.progressPercent
+            } else {
+                progressTelemetry.visibility = View.GONE
+            }
+
+            val etaParts = mutableListOf<String>()
+            if (telemetry.progressPercent != null) etaParts.add("Progreso: ${telemetry.progressPercent}%")
+            if (telemetry.etaMinutes != null) etaParts.add("ETA: ~${telemetry.etaMinutes} min")
+            if (telemetry.metersToday != null) {
+                etaParts.add(String.format(Locale.US, "Hoy: %.1f m", telemetry.metersToday))
+            }
+            if (etaParts.isNotEmpty()) {
+                tvTelemetryEta.text = etaParts.joinToString(" · ")
+                tvTelemetryEta.visibility = View.VISIBLE
+            } else {
+                tvTelemetryEta.visibility = View.GONE
+            }
+
+            val metrics = mutableListOf<String>()
+            if (telemetry.copies.isNotBlank()) metrics.add("Copias: ${telemetry.copies}")
+            if (telemetry.speed.isNotBlank()) metrics.add("Velocidad: ${telemetry.speed}")
+            if (telemetry.inkSummary.isNotBlank()) metrics.add("Tinta: ${telemetry.inkSummary}")
+            if (telemetry.summary.isNotBlank()) metrics.add(telemetry.summary)
+
+            if (metrics.isNotEmpty()) {
+                tvTelemetryMetrics.text = metrics.joinToString(" · ")
+                tvTelemetryMetrics.visibility = View.VISIBLE
+            } else {
+                tvTelemetryMetrics.visibility = View.GONE
+            }
+        }
+
+        if (printer == null) {
+            cardMaintenance.visibility = View.GONE
+        } else {
+            cardMaintenance.visibility = View.VISIBLE
+            if (printer.needsMaintenance) {
+                tvMaintenanceBadge.text = "Pendiente"
+                tvMaintenanceBadge.setBackgroundResource(R.drawable.bg_pill_amber)
+                tvMaintenanceBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_amber_text))
+                tvMaintenanceDetail.text = telemetry?.maintenanceMessage?.takeIf { it.isNotBlank() }
+                    ?: getString(R.string.maintenance_needed)
+            } else {
+                tvMaintenanceBadge.text = "Al día"
+                tvMaintenanceBadge.setBackgroundResource(R.drawable.bg_pill_connected)
+                tvMaintenanceBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+                tvMaintenanceDetail.text = getString(R.string.maintenance_ok)
+            }
+        }
+    }
+
+    private fun renderCustomMacros(printer: PrinterNode?) {
+        val macros = printer?.customMacros.orEmpty()
+        llMacrosContainer.removeAllViews()
+        if (printer == null || macros.isEmpty()) {
+            tvMacrosEmpty.visibility = View.VISIBLE
+            return
+        }
+
+        tvMacrosEmpty.visibility = View.GONE
+        val density = resources.displayMetrics.density
+        val topMarginPx = (8 * density).toInt()
+        val heightPx = (48 * density).toInt()
+        val cornerRadiusPx = (14 * density).toInt()
+
+        for (macro in macros) {
+            val btn = MaterialButton(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    heightPx
+                ).apply { topMargin = topMarginPx }
+                text = macro.label
+                isAllCaps = false
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 14f
+                cornerRadius = cornerRadiusPx
+                val parsedColor = parseOptionalColor(macro.color)
+                    ?: ContextCompat.getColor(this@MainActivity, R.color.brand_magenta)
+                backgroundTintList = ColorStateList.valueOf(parsedColor)
+                setOnClickListener {
+                    triggerManualCommand(
+                        action = macro.action.ifBlank { "custom_macro" },
+                        label = macro.label,
+                        macroId = macro.id,
+                        macroLabel = macro.label
+                    )
+                }
+            }
+            llMacrosContainer.addView(btn)
+        }
+    }
+
+    private fun renderMacroSequences(printer: PrinterNode?) {
+        val sequences = printer?.macroSequences.orEmpty()
+        llSequencesContainer.removeAllViews()
+        if (printer == null || sequences.isEmpty()) {
+            tvSequencesEmpty.visibility = View.VISIBLE
+            return
+        }
+
+        tvSequencesEmpty.visibility = View.GONE
+        val density = resources.displayMetrics.density
+        val topMarginPx = (8 * density).toInt()
+        val heightPx = (52 * density).toInt()
+        val cornerRadiusPx = (14 * density).toInt()
+
+        for (seq in sequences) {
+            val stepsBadge = if (seq.stepsCount > 0) " (${seq.stepsCount} pasos)" else ""
+            val btn = MaterialButton(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    heightPx
+                ).apply { topMargin = topMarginPx }
+                text = "▶ ${seq.name}$stepsBadge"
+                isAllCaps = false
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 14f
+                cornerRadius = cornerRadiusPx
+                val parsedColor = parseOptionalColor(seq.color)
+                    ?: ContextCompat.getColor(this@MainActivity, R.color.brand_blue)
+                backgroundTintList = ColorStateList.valueOf(parsedColor)
+                setOnClickListener {
+                    triggerManualCommand(
+                        action = "run_sequence",
+                        label = seq.name,
+                        sequenceId = seq.id,
+                        sequenceLabel = seq.name
+                    )
+                }
+            }
+            llSequencesContainer.addView(btn)
+        }
+    }
+
+    private fun requestPcScreenshot() {
+        if (!configStore.isPaired()) {
+            setStatus("Primero aplica tu clave rápida en Ajustes.")
+            return
+        }
+        val selectedId = configStore.selectedPrinterId
+        if (selectedId == ConfigStore.ALL_PRINTERS_ID) {
+            setStatus(getString(R.string.screenshot_select_single))
+            showQuickPrinterPickerDialog()
+            return
+        }
+
+        progressScreenshot.visibility = View.VISIBLE
+        btnCaptureScreenshot.isEnabled = false
+        tvScreenshotPlaceholder.text = "Solicitando captura en vivo a ${configStore.selectedPrinterName}…"
+
+        triggerManualCommand(
+            action = "capture_screenshot",
+            label = "Ver pantalla de PC",
+            targetIdOverride = selectedId
+        )
+    }
+
+    private fun decodeScreenshotAsync(dataUrl: String, origin: String) {
+        val generation = screenshotDecodeGeneration.incrementAndGet()
+        if (imageDecodeExecutor.isShutdown) return
+        try {
+            imageDecodeExecutor.execute {
+                val decoded = decodeDataUrlSafe(dataUrl)
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (generation != screenshotDecodeGeneration.get()) return@post
+                    progressScreenshot.visibility = View.GONE
+                    btnCaptureScreenshot.isEnabled = true
+                    if (decoded != null) {
+                        ivPcScreenshot.setImageBitmap(decoded)
+                        lastScreenshotBitmap = decoded
+                        ivPcScreenshot.visibility = View.VISIBLE
+                        tvScreenshotPlaceholder.visibility = View.GONE
+                        tvScreenshotMeta.text = "Captura de $origin · ${timeFormatter.format(Date())} (toca para ampliar)"
+                        tvScreenshotMeta.visibility = View.VISIBLE
+                    } else {
+                        tvScreenshotPlaceholder.text = "Se recibió captura pero no se pudo decodificar la imagen."
+                        tvScreenshotPlaceholder.visibility = View.VISIBLE
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            progressScreenshot.visibility = View.GONE
+            btnCaptureScreenshot.isEnabled = true
+        }
+    }
+
+    private fun decodeDataUrlSafe(dataUrl: String): Bitmap? {
+        return try {
+            val base64Part = if (dataUrl.contains(",")) {
+                dataUrl.substringAfter(",")
+            } else {
+                dataUrl
+            }.trim()
+            if (base64Part.isEmpty()) return null
+
+            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            if (bytes.isEmpty()) return null
+
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 0 || rawH <= 0) return null
+
+            var sampleSize = 1
+            while ((rawW / sampleSize) > MAX_SCREENSHOT_DIMENSION ||
+                (rawH / sampleSize) > MAX_SCREENSHOT_DIMENSION
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            } catch (_: OutOfMemoryError) {
+                decodeOpts.inSampleSize = sampleSize * 2
+                try {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                } catch (_: OutOfMemoryError) {
+                    null
+                }
+            }
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun showScreenshotFullDialog() {
+        val bmp = lastScreenshotBitmap ?: return
+        if (bmp.isRecycled) return
+        val preview = ImageView(this).apply {
+            setImageBitmap(bmp)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(16, 16, 16, 16)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tvScreenshotTarget.text)
+            .setView(preview)
+            .setPositiveButton("Cerrar", null)
+            .show()
+    }
+
+    private fun appendLog(text: String, isError: Boolean) {
+        val entry = LogEntry(
+            time = timeFormatter.format(Date()),
+            text = text,
+            isError = isError
+        )
+        recentLogs.addFirst(entry)
+        while (recentLogs.size > MAX_LOG_ENTRIES) {
+            recentLogs.removeLast()
+        }
+        renderLogs()
+    }
+
+    private fun renderLogs() {
+        llLogContainer.removeAllViews()
+        if (recentLogs.isEmpty()) {
+            tvLogEmpty.visibility = View.VISIBLE
+            return
+        }
+        tvLogEmpty.visibility = View.GONE
+        val density = resources.displayMetrics.density
+        val padV = (6 * density).toInt()
+        for (entry in recentLogs) {
+            val tv = TextView(this).apply {
+                text = "[${entry.time}] ${entry.text}"
+                textSize = 12f
+                setPadding(0, padV, 0, padV)
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (entry.isError) R.color.pill_red_text else R.color.text_secondary
+                    )
+                )
+            }
+            llLogContainer.addView(tv)
+        }
+    }
+
+    private fun parseOptionalColor(hex: String): Int? {
+        if (hex.isBlank()) return null
+        return try {
+            Color.parseColor(hex)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun confirmAndCancelPrint() {
+        if (!configStore.isPaired()) {
+            setStatus("Primero aplica la clave rápida en Ajustes para enviar \"Cancelar\".")
+            return
+        }
+        val targetName = configStore.selectedPrinterName
+        AlertDialog.Builder(this)
+            .setTitle(R.string.confirm_cancel_title)
+            .setMessage(getString(R.string.confirm_cancel_message, targetName))
+            .setPositiveButton(R.string.confirm_cancel_positive) { _, _ ->
+                triggerManualCommand("cancel", "Cancelar")
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
+    }
+
+    private fun confirmAndPauseAll() {
+        if (!configStore.isPaired()) {
+            setStatus("Primero aplica la clave rápida en Ajustes.")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.confirm_pause_all_title)
+            .setMessage(R.string.confirm_pause_all_message)
+            .setPositiveButton(R.string.confirm_pause_all_positive) { _, _ ->
+                triggerManualCommand(
+                    action = "pause_resume",
+                    label = "Pausar TODAS",
+                    targetIdOverride = ConfigStore.ALL_PRINTERS_ID
+                )
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
+    }
+
+    private fun triggerManualCommand(
+        action: String,
+        label: String,
+        targetIdOverride: String? = null,
+        macroId: String? = null,
+        macroLabel: String? = null,
+        sequenceId: String? = null,
+        sequenceLabel: String? = null
+    ) {
+        if (!configStore.isPaired()) {
+            setStatus("Primero aplica la clave rápida en Ajustes para enviar \"$label\".")
+            return
+        }
+
+        val targetId = targetIdOverride ?: configStore.selectedPrinterId
+        val targetName = if (targetId == ConfigStore.ALL_PRINTERS_ID) {
+            getString(R.string.all_printers_name)
+        } else {
+            configStore.selectedPrinterName
+        }
+
+        val commandId = UUID.randomUUID().toString()
+        val sentAtMs = SystemClock.elapsedRealtime()
+        recordCommandSentTime(commandId, sentAtMs)
+
+        setStatus("Enviando \"$label\" a $targetName…")
         SupabaseBroadcaster.sendCommand(
             configStore = configStore,
             action = action,
-            source = "android-button"
+            source = "android-button",
+            targetPrinterId = targetId,
+            macroId = macroId,
+            macroLabel = macroLabel,
+            sequenceId = sequenceId,
+            sequenceLabel = sequenceLabel,
+            commandId = commandId
         ) { ok, _, detail ->
-            setStatus(if (ok) "Comando \"$label\" enviado." else detail)
+            if (isFinishing || isDestroyed) return@sendCommand
+            val httpMs = (SystemClock.elapsedRealtime() - sentAtMs).coerceAtLeast(1L)
+            if (ok) {
+                updateLatencyBadge(httpMs, isAck = false)
+            }
+            val msg = if (ok) {
+                "Comando \"$label\" enviado a $targetName (${httpMs} ms). Esperando confirmación…"
+            } else {
+                pendingCommandSentAt.remove(commandId)
+                if (action == "capture_screenshot") {
+                    progressScreenshot.visibility = View.GONE
+                    btnCaptureScreenshot.isEnabled = true
+                }
+                detail
+            }
+            setStatus(msg)
+            appendLog(msg, isError = !ok)
+        }
+    }
+
+    private fun recordCommandSentTime(commandId: String, sentAtMs: Long) {
+        pendingCommandSentAt[commandId] = sentAtMs
+        lastCommandSentAtMs = sentAtMs
+        while (pendingCommandSentAt.size > MAX_PENDING_LATENCY_ENTRIES) {
+            val oldestKey = pendingCommandSentAt.keys.firstOrNull() ?: break
+            pendingCommandSentAt.remove(oldestKey)
+        }
+    }
+
+    private fun updateLatencyBadge(latencyMs: Long, isAck: Boolean) {
+        tvLatencyBadge.visibility = View.VISIBLE
+        val prefix = if (isAck) "ACK" else "HTTP"
+        tvLatencyBadge.text = "$prefix ${latencyMs} ms"
+        when {
+            latencyMs <= 450L -> {
+                tvLatencyBadge.setBackgroundResource(R.drawable.bg_pill_connected)
+                tvLatencyBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            }
+            latencyMs <= 1200L -> {
+                tvLatencyBadge.setBackgroundResource(R.drawable.bg_pill_amber)
+                tvLatencyBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_amber_text))
+            }
+            else -> {
+                tvLatencyBadge.setBackgroundResource(R.drawable.bg_pill_red)
+                tvLatencyBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_red_text))
+            }
+        }
+    }
+
+    private enum class FeedbackVibration {
+        SUCCESS,
+        ERROR,
+        ALERT_TRIPLE
+    }
+
+    private fun vibrateFeedback(mode: FeedbackVibration) {
+        try {
+            val effect = when (mode) {
+                FeedbackVibration.SUCCESS ->
+                    VibrationEffect.createOneShot(55L, VibrationEffect.DEFAULT_AMPLITUDE)
+                FeedbackVibration.ERROR ->
+                    VibrationEffect.createWaveform(longArrayOf(0L, 90L, 80L, 140L), -1)
+                FeedbackVibration.ALERT_TRIPLE ->
+                    VibrationEffect.createWaveform(longArrayOf(0L, 180L, 100L, 180L, 100L, 260L), -1)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val manager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                manager?.defaultVibrator?.vibrate(effect)
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                vibrator?.vibrate(effect)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun createAlertNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            getString(R.string.notification_alert_channel_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = getString(R.string.notification_alert_channel_desc)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 180L, 100L, 180L, 100L, 260L)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun showWatchdogNotification(alert: WatchdogAlert) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                5100,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_letop)
+                .setContentTitle("⚠ ${alert.displayHeadline()}")
+                .setContentText(alert.displayBody())
+                .setStyle(NotificationCompat.BigTextStyle().bigText(alert.displayBody()))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify(ALERT_NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
         }
     }
 
@@ -207,7 +1651,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl))
             startActivity(browserIntent)
-            setStatus("Abriendo mando visual en el navegador...")
+            setStatus("Abriendo mando visual en el navegador…")
         } catch (_: ActivityNotFoundException) {
             setStatus("No se encontró un navegador instalado para abrir esa URL.")
         } catch (_: Exception) {
@@ -218,14 +1662,12 @@ class MainActivity : AppCompatActivity() {
     private fun refreshConfigUi() {
         if (configStore.isPaired()) {
             tvPairBadge.text = getString(R.string.pair_status_connected, configStore.pairCode)
-            tvPairBadge.setBackgroundResource(R.drawable.bg_pill_connected)
-            tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.brand_cyan_soft))
             if (!VolumeTriggerService.isRunning) {
                 setStatus(getString(R.string.status_paired_idle, "letop-bridge:${configStore.pairCode}"))
             }
         } else {
             tvPairBadge.text = getString(R.string.pair_status_empty)
-            tvPairBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
             tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             setStatus(getString(R.string.status_ready))
         }
@@ -233,6 +1675,14 @@ class MainActivity : AppCompatActivity() {
         if (configStore.webUrl.isNotEmpty() && etWebUrl.text.isNullOrBlank()) {
             etWebUrl.setText(configStore.webUrl)
         }
+        if (configStore.operatorName.isNotEmpty() && etOperatorName.text.isNullOrBlank()) {
+            etOperatorName.setText(configStore.operatorName)
+        }
+
+        suppressTtsSwitchEvents = true
+        switchTtsEnabled.isChecked = configStore.ttsEnabled
+        suppressTtsSwitchEvents = false
+        refreshDoubleTapButtonLabel()
     }
 
     private fun syncSwitchState(running: Boolean) {
@@ -247,16 +1697,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkForUpdates(silent: Boolean) {
         if (!silent) {
-            setStatus("Buscando actualizaciones en GitHub Releases...")
+            setStatus("Buscando actualizaciones en GitHub Releases…")
         }
         btnCheckUpdate.isEnabled = false
         AppUpdater.checkForUpdate(this) { info, error ->
+            if (isFinishing || isDestroyed) return@checkForUpdate
             btnCheckUpdate.isEnabled = true
             if (info != null) {
                 availableUpdate = info
                 btnInstallUpdate.text = getString(R.string.btn_install_update, info.latestVersion)
                 btnInstallUpdate.visibility = View.VISIBLE
-                setStatus("Nueva versión disponible: v${info.latestVersion}. Toca \"Descargar e instalar\".")
+                setStatus("Nueva versión disponible: v${info.latestVersion}. Ve a Ajustes para instalar.")
             } else {
                 availableUpdate = null
                 btnInstallUpdate.visibility = View.GONE
@@ -267,12 +1718,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun installAvailableUpdate() {
+    private fun showUpdateConfirmDialog() {
         val update = availableUpdate ?: return
         if (updateDownloading) return
 
+        val sizeText = if (update.assetSizeBytes > 0L) {
+            val mb = update.assetSizeBytes / (1024.0 * 1024.0)
+            String.format("Tamaño aproximado: %.1f MB\n\n", mb)
+        } else {
+            ""
+        }
+        val notes = update.releaseNotes.ifBlank { "Mejoras de estabilidad y nuevas funciones para Visual Corp Impresoras." }
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.confirm_update_title, update.latestVersion))
+            .setMessage("${sizeText}$notes")
+            .setPositiveButton(R.string.confirm_update_positive) { _, _ ->
+                installAvailableUpdate(update)
+            }
+            .setNegativeButton(R.string.confirm_update_negative, null)
+            .show()
+    }
+
+    private fun installAvailableUpdate(update: UpdateInfo) {
+        if (updateDownloading) return
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            setStatus("Autoriza \"Instalar apps desconocidas\" para Visual Corp LETOP Remote y vuelve a tocar Descargar e instalar.")
+            setStatus("Autoriza \"Instalar apps desconocidas\" para Impresoras y vuelve a tocar Descargar e instalar.")
             try {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -287,23 +1759,36 @@ class MainActivity : AppCompatActivity() {
         updateDownloading = true
         btnInstallUpdate.isEnabled = false
         btnCheckUpdate.isEnabled = false
-        setStatus("Descargando v${update.latestVersion} (0%)...")
+        progressUpdate.visibility = View.VISIBLE
+        progressUpdate.progress = 0
+        setStatus("Descargando v${update.latestVersion} (0%)…")
 
         AppUpdater.downloadAndInstall(
             context = this,
             downloadUrl = update.downloadUrl,
             onProgress = { pct ->
-                setStatus(if (pct < 100) "Descargando actualización v${update.latestVersion} ($pct%)..." else "Abriendo instalador de Android...")
+                if (isFinishing || isDestroyed) return@downloadAndInstall
+                progressUpdate.progress = pct
+                setStatus(
+                    if (pct < 100) {
+                        "Descargando actualización v${update.latestVersion} ($pct%)…"
+                    } else {
+                        "Descarga completa. Abriendo instalador de Android…"
+                    }
+                )
                 if (pct >= 100) {
                     updateDownloading = false
                     btnInstallUpdate.isEnabled = true
                     btnCheckUpdate.isEnabled = true
+                    progressUpdate.visibility = View.GONE
                 }
             },
             onError = { err ->
+                if (isFinishing || isDestroyed) return@downloadAndInstall
                 updateDownloading = false
                 btnInstallUpdate.isEnabled = true
                 btnCheckUpdate.isEnabled = true
+                progressUpdate.visibility = View.GONE
                 setStatus(err)
             }
         )
@@ -319,5 +1804,13 @@ class MainActivity : AppCompatActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    companion object {
+        private const val ALERT_CHANNEL_ID = "letop_watchdog_alert_channel"
+        private const val ALERT_NOTIFICATION_ID = 4199
+        private const val MAX_LOG_ENTRIES = 15
+        private const val MAX_SCREENSHOT_DIMENSION = 1920
+        private const val MAX_PENDING_LATENCY_ENTRIES = 32
     }
 }

@@ -6,19 +6,117 @@
   };
 
   const els = {
+    // Sidebar & navigation
     versionPill: document.getElementById('versionPill'),
-    machineSubtitle: document.getElementById('machineSubtitle'),
+    sidebarPrinterName: document.getElementById('sidebarPrinterName'),
+    navItems: Array.from(document.querySelectorAll('.nav-item')),
+    viewPanes: Array.from(document.querySelectorAll('.view-pane')),
+    navAlertDot: document.getElementById('navAlertDot'),
+    navMaintDot: document.getElementById('navMaintDot'),
     supabaseBadge: document.getElementById('supabaseBadge'),
     supabaseBadgeText: document.getElementById('supabaseBadgeText'),
     letopBadge: document.getElementById('letopBadge'),
     letopBadgeText: document.getElementById('letopBadgeText'),
-    checkUpdatesBtn: document.getElementById('checkUpdatesBtn'),
-    installUpdateBtn: document.getElementById('installUpdateBtn'),
-    updateBanner: document.getElementById('updateBanner'),
-    updateBannerText: document.getElementById('updateBannerText'),
-    updateProgressTrack: document.getElementById('updateProgressTrack'),
-    updateProgressBar: document.getElementById('updateProgressBar'),
+    privilegePill: document.getElementById('privilegePill'),
+    machineSubtitle: document.getElementById('machineSubtitle'),
     toastBanner: document.getElementById('toastBanner'),
+
+    // View 1: Control
+    controlTitle: document.getElementById('controlTitle'),
+    controlSubtitle: document.getElementById('controlSubtitle'),
+    controlTargetPill: document.getElementById('controlTargetPill'),
+    refreshStatusBtn: document.getElementById('refreshStatusBtn'),
+    focusAppBtn: document.getElementById('focusAppBtn'),
+    uipiAlertBanner: document.getElementById('uipiAlertBanner'),
+    restartAdminBtn: document.getElementById('restartAdminBtn'),
+    watchdogAlertBanner: document.getElementById('watchdogAlertBanner'),
+    watchdogAlertTitle: document.getElementById('watchdogAlertTitle'),
+    watchdogAlertMessage: document.getElementById('watchdogAlertMessage'),
+    dismissAlertBtn: document.getElementById('dismissAlertBtn'),
+    ctrlPlayBtn: document.getElementById('ctrlPlayBtn'),
+    ctrlPauseBtn: document.getElementById('ctrlPauseBtn'),
+    ctrlCancelBtn: document.getElementById('ctrlCancelBtn'),
+    ctrlFocusBtn: document.getElementById('ctrlFocusBtn'),
+    captureScreenshotBtn: document.getElementById('captureScreenshotBtn'),
+    screenshotImg: document.getElementById('screenshotImg'),
+    screenshotEmpty: document.getElementById('screenshotEmpty'),
+    screenshotMeta: document.getElementById('screenshotMeta'),
+    ctrlJobTitle: document.getElementById('ctrlJobTitle'),
+    ctrlLastAction: document.getElementById('ctrlLastAction'),
+
+    // View 2: Macros & Sequences
+    clickAnchorSelect: document.getElementById('clickAnchorSelect'),
+    calibCards: Array.from(document.querySelectorAll('.calib-card')),
+    addMacroForm: document.getElementById('addMacroForm'),
+    macroLabelInput: document.getElementById('macroLabelInput'),
+    macroTypeSelect: document.getElementById('macroTypeSelect'),
+    macroHotkeyGroup: document.getElementById('macroHotkeyGroup'),
+    macroHotkeyInput: document.getElementById('macroHotkeyInput'),
+    macrosList: document.getElementById('macrosList'),
+    seqLabelInput: document.getElementById('seqLabelInput'),
+    seqStepTypeSelect: document.getElementById('seqStepTypeSelect'),
+    seqStepTargetWrap: document.getElementById('seqStepTargetWrap'),
+    seqStepTargetSelect: document.getElementById('seqStepTargetSelect'),
+    seqStepTargetInput: document.getElementById('seqStepTargetInput'),
+    seqStepDelayInput: document.getElementById('seqStepDelayInput'),
+    addSeqStepBtn: document.getElementById('addSeqStepBtn'),
+    seqDraftSteps: document.getElementById('seqDraftSteps'),
+    clearSeqDraftBtn: document.getElementById('clearSeqDraftBtn'),
+    saveSequenceBtn: document.getElementById('saveSequenceBtn'),
+    sequencesList: document.getElementById('sequencesList'),
+
+    // View 3: Telemetry & Watchdog
+    refreshTelemetryBtn: document.getElementById('refreshTelemetryBtn'),
+    exportReaBtn: document.getElementById('exportReaBtn'),
+    teleJobLabel: document.getElementById('teleJobLabel'),
+    teleStatusPill: document.getElementById('teleStatusPill'),
+    teleProgressText: document.getElementById('teleProgressText'),
+    teleProgressBar: document.getElementById('teleProgressBar'),
+    inkBreakdownGrid: document.getElementById('inkBreakdownGrid'),
+    telemetrySummary: document.getElementById('telemetrySummary'),
+    telemetryEnabledCheckbox: document.getElementById('telemetryEnabledCheckbox'),
+    logFolderInput: document.getElementById('logFolderInput'),
+    pickLogFolderBtn: document.getElementById('pickLogFolderBtn'),
+    clearLogFolderBtn: document.getElementById('clearLogFolderBtn'),
+    telemetryRulesForm: document.getElementById('telemetryRulesForm'),
+    inkRegexInput: document.getElementById('inkRegexInput'),
+    metersRegexInput: document.getElementById('metersRegexInput'),
+    progressRegexInput: document.getElementById('progressRegexInput'),
+    resetTelemetryRulesBtn: document.getElementById('resetTelemetryRulesBtn'),
+    watchdogEnabledCheckbox: document.getElementById('watchdogEnabledCheckbox'),
+    watchdogForm: document.getElementById('watchdogForm'),
+    watchdogKeywordsInput: document.getElementById('watchdogKeywordsInput'),
+    checkPopupsBtn: document.getElementById('checkPopupsBtn'),
+    webcamForm: document.getElementById('webcamForm'),
+    webcamUrlInput: document.getElementById('webcamUrlInput'),
+
+    // View 4: Maintenance & Audit
+    maintLastCleanText: document.getElementById('maintLastCleanText'),
+    maintStatusPill: document.getElementById('maintStatusPill'),
+    kpiMetersToday: document.getElementById('kpiMetersToday'),
+    kpiMetersTotal: document.getElementById('kpiMetersTotal'),
+    kpiHoursToday: document.getElementById('kpiHoursToday'),
+    kpiIdleMins: document.getElementById('kpiIdleMins'),
+    runCleaningBtn: document.getElementById('runCleaningBtn'),
+    registerCleaningBtn: document.getElementById('registerCleaningBtn'),
+    maintenanceConfigForm: document.getElementById('maintenanceConfigForm'),
+    maintMacroSelect: document.getElementById('maintMacroSelect'),
+    maintIntervalInput: document.getElementById('maintIntervalInput'),
+    logMetersForm: document.getElementById('logMetersForm'),
+    addMetersInput: document.getElementById('addMetersInput'),
+    voiceTtsCheckbox: document.getElementById('voiceTtsCheckbox'),
+    testTtsBtn: document.getElementById('testTtsBtn'),
+    auditCountPill: document.getElementById('auditCountPill'),
+    clearAuditBtn: document.getElementById('clearAuditBtn'),
+    auditTableBody: document.getElementById('auditTableBody'),
+    logsCountPill: document.getElementById('logsCountPill'),
+    clearLogsBtn: document.getElementById('clearLogsBtn'),
+    logsContainer: document.getElementById('logsContainer'),
+
+    // View 5: Settings
+    printerIdPill: document.getElementById('printerIdPill'),
+    identityForm: document.getElementById('identityForm'),
+    printerNameInput: document.getElementById('printerNameInput'),
     quickSetupForm: document.getElementById('quickSetupForm'),
     quickSetupInput: document.getElementById('quickSetupInput'),
     applySetupBtn: document.getElementById('applySetupBtn'),
@@ -27,39 +125,66 @@
     supabaseUrlInput: document.getElementById('supabaseUrlInput'),
     supabaseKeyInput: document.getElementById('supabaseKeyInput'),
     toggleKeyVisibilityBtn: document.getElementById('toggleKeyVisibilityBtn'),
+    detectWindowsBtn: document.getElementById('detectWindowsBtn'),
+    ripPresetForm: document.getElementById('ripPresetForm'),
+    ripPresetSelect: document.getElementById('ripPresetSelect'),
+    applyRipPresetBtn: document.getElementById('applyRipPresetBtn'),
+    targetProfileSummary: document.getElementById('targetProfileSummary'),
+    windowsPickerPanel: document.getElementById('windowsPickerPanel'),
+    closeWindowsPickerBtn: document.getElementById('closeWindowsPickerBtn'),
+    windowsList: document.getElementById('windowsList'),
     letopSettingsForm: document.getElementById('letopSettingsForm'),
-    refreshStatusBtn: document.getElementById('refreshStatusBtn'),
+    processNameInput: document.getElementById('processNameInput'),
     windowMatchInput: document.getElementById('windowMatchInput'),
+    classNameInput: document.getElementById('classNameInput'),
     exePathInput: document.getElementById('exePathInput'),
     browseExeBtn: document.getElementById('browseExeBtn'),
     autoLaunchCheckbox: document.getElementById('autoLaunchCheckbox'),
-    logsContainer: document.getElementById('logsContainer'),
-    logsCountPill: document.getElementById('logsCountPill'),
-    clearLogsBtn: document.getElementById('clearLogsBtn'),
-    calibCards: Array.from(document.querySelectorAll('.calib-card')),
+    soundOnCommandCheckbox: document.getElementById('soundOnCommandCheckbox'),
+    checkUpdatesBtn: document.getElementById('checkUpdatesBtn'),
+    installUpdateBtn: document.getElementById('installUpdateBtn'),
+    updateBanner: document.getElementById('updateBanner'),
+    updateBannerText: document.getElementById('updateBannerText'),
+    updateProgressTrack: document.getElementById('updateProgressTrack'),
+    updateProgressBar: document.getElementById('updateProgressBar'),
+    exportProfileBtn: document.getElementById('exportProfileBtn'),
+    importProfileBtn: document.getElementById('importProfileBtn'),
+    runDiagnosticsBtn: document.getElementById('runDiagnosticsBtn'),
+    diagnosticsOutput: document.getElementById('diagnosticsOutput'),
   };
 
   let appState = null;
-  let activeCalibrationKey = null;
+  let activeCalibrationTarget = null;
   let countdownTimerId = null;
   let toastTimeoutId = null;
   let formDirty = false;
+  let draftSequenceSteps = [];
 
   function showToast(message, kind = 'info') {
-    if (!message) {
-      return;
-    }
-    if (toastTimeoutId) {
-      clearTimeout(toastTimeoutId);
-    }
+    if (!message) return;
+    if (toastTimeoutId) clearTimeout(toastTimeoutId);
     els.toastBanner.textContent = message;
     els.toastBanner.className = `toast-banner toast-${kind}`;
     toastTimeoutId = setTimeout(() => {
       els.toastBanner.classList.add('hidden');
-    }, 5500);
+    }, 5000);
+  }
+
+  function speakText(text) {
+    if (!text || typeof window.speechSynthesis === 'undefined') return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(String(text));
+      utter.lang = 'es-ES';
+      utter.rate = 1.05;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore TTS runtime errors
+    }
   }
 
   function formatTime(isoString) {
+    if (!isoString) return '--:--:--';
     try {
       const d = new Date(isoString);
       return d.toLocaleTimeString('es-EC', {
@@ -73,51 +198,532 @@
     }
   }
 
+  function formatDateTime(isoString) {
+    if (!isoString) return 'Sin registro';
+    try {
+      const d = new Date(isoString);
+      return d.toLocaleString('es-EC', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+    } catch {
+      return String(isoString);
+    }
+  }
+
+  function setActiveView(viewId) {
+    for (const btn of els.navItems) {
+      const isMatch = btn.dataset.view === viewId;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-selected', String(isMatch));
+    }
+    for (const pane of els.viewPanes) {
+      pane.classList.toggle('active', pane.id === `view-${viewId}`);
+    }
+  }
+
   function setStatusChip(el, textEl, tone, text) {
     el.className = `status-chip status-${tone}`;
     textEl.textContent = text;
   }
 
-  function renderHeader(state) {
-    els.versionPill.textContent = `v${state.appVersion || '1.0.0'}`;
-    els.machineSubtitle.textContent = `PC: ${state.machineName || 'Local'} · Puente Galaxy / LETOP`;
+  function renderSidebarAndControl(state) {
+    els.versionPill.textContent = `v${state.appVersion || '2.1.0'}`;
+    const printerName = state.config?.printerName || state.machineName || 'Impresora local';
+    els.sidebarPrinterName.textContent = printerName;
+    els.controlTitle.textContent = printerName;
+    els.machineSubtitle.textContent = state.machineName || 'PC local';
+    els.printerIdPill.textContent = `ID: ${state.config?.printerId || '--'}`;
+
+    const st = state.appStatus || state.letop || {};
+    if (st.bridgeElevated) {
+      els.privilegePill.textContent = 'Admin';
+      els.privilegePill.className = 'pill pill-success';
+    } else {
+      els.privilegePill.textContent = 'Estándar';
+      els.privilegePill.className = 'pill pill-neutral';
+    }
 
     const sb = state.supabase || {};
     if (sb.state === 'connected') {
-      setStatusChip(
-        els.supabaseBadge,
-        els.supabaseBadgeText,
-        'ok',
-        `Supabase conectado (${state.config?.pairCode || ''})`
-      );
+      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'ok', `En línea (${state.config?.pairCode || ''})`);
     } else if (sb.state === 'connecting') {
-      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'warn', 'Conectando a Supabase...');
+      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'warn', 'Conectando...');
     } else if (sb.state === 'error') {
-      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'error', sb.message || 'Error de conexión');
+      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'error', sb.message || 'Error');
     } else if (sb.state === 'disconnected') {
       setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'warn', 'Desconectado');
     } else {
       setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'neutral', 'Sin emparejar');
     }
 
-    const letop = state.letop || {};
-    if (letop.found && letop.minimized) {
-      setStatusChip(
-        els.letopBadge,
-        els.letopBadgeText,
-        'warn',
-        `LETOP minimizado (${letop.title || 'Ventana'})`
-      );
-    } else if (letop.found) {
-      setStatusChip(
-        els.letopBadge,
-        els.letopBadgeText,
-        'ok',
-        `LETOP abierto (${letop.title || 'Detectado'})`
-      );
+    if (st.uipiBlocked) {
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'error', 'Bloqueado UIPI');
+      els.controlTargetPill.textContent = 'Bloqueado por UIPI';
+      els.controlTargetPill.className = 'pill pill-danger';
+    } else if (st.found && st.minimized) {
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'warn', `Minimizado`);
+      els.controlTargetPill.textContent = `${st.title || st.processName} (Minimizado)`;
+      els.controlTargetPill.className = 'pill pill-amber';
+    } else if (st.found) {
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'ok', st.processName || st.title || 'Activo');
+      els.controlTargetPill.textContent = st.title || st.processName || 'Programa activo';
+      els.controlTargetPill.className = 'pill pill-success';
     } else {
-      setStatusChip(els.letopBadge, els.letopBadgeText, 'neutral', 'LETOP no detectado');
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'neutral', 'Sin programa');
+      els.controlTargetPill.textContent = 'Programa no detectado';
+      els.controlTargetPill.className = 'pill pill-neutral';
     }
+
+    // Alerts
+    els.uipiAlertBanner.classList.toggle('hidden', !st.uipiBlocked);
+    const alert = state.activeAlert || null;
+    els.watchdogAlertBanner.classList.toggle('hidden', !alert);
+    if (alert) {
+      els.watchdogAlertTitle.textContent = `Watchdog (${alert.severity === 'critical' ? 'Crítico' : 'Aviso'}): ${alert.title}`;
+      els.watchdogAlertMessage.textContent = alert.message || '';
+    }
+    els.navAlertDot.classList.toggle('hidden', !(st.uipiBlocked || alert));
+
+    // Control deck calibration indicators
+    const points = state.config?.points || {};
+    for (const key of ['play', 'pause_resume', 'cancel']) {
+      const btn = document.querySelector(`[data-ctrl-key="${key}"]`);
+      const meta = document.querySelector(`[data-ctrl-status="${key}"]`);
+      const calibrated = Boolean(points[key]);
+      if (btn) btn.disabled = !calibrated;
+      if (meta) meta.textContent = calibrated ? 'Listo para clic' : 'Sin calibrar';
+    }
+
+    // Screenshot preview
+    const shot = state.lastScreenshot;
+    if (shot && shot.screenshotDataUrl) {
+      els.screenshotImg.src = shot.screenshotDataUrl;
+      els.screenshotImg.classList.remove('hidden');
+      els.screenshotEmpty.classList.add('hidden');
+      const kb = shot.bytes ? `${Math.round(shot.bytes / 1024)} KB` : '';
+      els.screenshotMeta.textContent = `Capturado a las ${formatTime(shot.capturedAt)} · ${shot.width}×${shot.height}px ${kb}`;
+    } else {
+      els.screenshotImg.classList.add('hidden');
+      els.screenshotEmpty.classList.remove('hidden');
+    }
+
+    // Compact summary
+    const tele = state.telemetry || {};
+    const jobText = tele.activeJobTitle || tele.windowTitle || 'Sin actividad detectada';
+    const pctText = typeof tele.progressPercent === 'number' ? ` · ${tele.progressPercent}%` : '';
+    els.ctrlJobTitle.textContent = `${jobText}${pctText}`;
+    if (state.lastAction) {
+      els.ctrlLastAction.textContent = `${state.lastAction.action} · ${state.lastAction.message}`;
+    }
+  }
+
+  function renderCalibrationCards(config) {
+    const points = config?.points || {};
+    const anyCalibrating = Boolean(activeCalibrationTarget);
+
+    for (const card of els.calibCards) {
+      const key = card.dataset.buttonKey;
+      const point = points[key] || null;
+      const statusPill = card.querySelector('[data-role="status"]');
+      const coordsEl = card.querySelector('[data-role="coords"]');
+      const calibrateBtn = card.querySelector('[data-action="calibrate"]');
+      const testBtn = card.querySelector('[data-action="test"]');
+      const clearBtn = card.querySelector('[data-action="clear"]');
+      const isCalibThis = activeCalibrationTarget?.kind === 'button' && activeCalibrationTarget?.key === key;
+
+      if (point) {
+        statusPill.textContent = 'Calibrado';
+        statusPill.className = 'pill pill-success';
+        const pxText = point.offsetX !== null && point.offsetY !== null ? `${point.offsetX},${point.offsetY}px` : '--';
+        coordsEl.textContent = `${pxText} · ${(point.relX * 100).toFixed(1)}%, ${(point.relY * 100).toFixed(1)}%`;
+        clearBtn.classList.remove('hidden');
+      } else {
+        statusPill.textContent = 'Pendiente';
+        statusPill.className = 'pill pill-neutral';
+        coordsEl.textContent = 'Sin calibrar';
+        clearBtn.classList.add('hidden');
+      }
+
+      calibrateBtn.textContent = isCalibThis ? 'Cancelar' : 'Calibrar en 3s';
+      calibrateBtn.disabled = anyCalibrating && !isCalibThis;
+      testBtn.disabled = anyCalibrating || !point;
+      clearBtn.disabled = anyCalibrating || !point;
+    }
+  }
+
+  function renderMacros(config) {
+    const macros = Array.isArray(config?.customMacros) ? config.customMacros : [];
+    const anyCalibrating = Boolean(activeCalibrationTarget);
+
+    if (!macros.length) {
+      els.macrosList.innerHTML = '<div class="empty-box">Aún no hay macros personalizadas.</div>';
+    } else {
+      const frag = document.createDocumentFragment();
+      for (const m of macros) {
+        const row = document.createElement('div');
+        row.className = 'list-row';
+        row.dataset.macroId = m.id;
+
+        const info = document.createElement('div');
+        info.className = 'list-row-info';
+
+        const title = document.createElement('div');
+        title.className = 'list-row-title';
+        title.textContent = m.label;
+
+        const meta = document.createElement('div');
+        meta.className = 'list-row-meta';
+        if (m.type === 'hotkey') {
+          meta.textContent = `Atajo: ${m.hotkey || 'Sin definir'}`;
+        } else if (m.point) {
+          meta.textContent = `Clic · ${m.point.offsetX},${m.point.offsetY}px`;
+        } else {
+          meta.textContent = 'Pendiente de calibrar';
+        }
+
+        const countdown = document.createElement('div');
+        countdown.className = 'calib-countdown hidden';
+        countdown.dataset.role = 'macro-countdown';
+
+        info.append(title, meta, countdown);
+
+        const actions = document.createElement('div');
+        actions.className = 'list-row-actions';
+        const isCalibThis = activeCalibrationTarget?.kind === 'macro' && activeCalibrationTarget?.key === m.id;
+
+        if (m.type === 'click') {
+          const calibBtn = document.createElement('button');
+          calibBtn.type = 'button';
+          calibBtn.className = 'btn btn-blue btn-sm';
+          calibBtn.textContent = isCalibThis ? 'Cancelar' : 'Calibrar 3s';
+          calibBtn.disabled = anyCalibrating && !isCalibThis;
+          calibBtn.addEventListener('click', () => startCalibrationCountdown('macro', m.id, m.label));
+          actions.appendChild(calibBtn);
+        }
+
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button';
+        testBtn.className = 'btn btn-ghost btn-sm';
+        testBtn.textContent = 'Probar';
+        testBtn.disabled = anyCalibrating || (m.type === 'click' ? !m.point : !m.hotkey);
+        testBtn.addEventListener('click', async () => {
+          testBtn.disabled = true;
+          try {
+            const res = await window.letopBridge.testCustomMacro(m.id);
+            if (res?.state) renderState(res.state);
+            showToast(res?.message || 'Macro probada.', res?.ok ? 'success' : 'error');
+          } finally {
+            if (appState) renderMacros(appState.config);
+          }
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-sm';
+        delBtn.textContent = 'Eliminar';
+        delBtn.disabled = anyCalibrating;
+        delBtn.addEventListener('click', async () => {
+          const res = await window.letopBridge.deleteCustomMacro(m.id);
+          if (res?.state) renderState(res.state);
+          showToast(`Macro "${m.label}" eliminada.`, 'info');
+        });
+
+        actions.append(testBtn, delBtn);
+        row.append(info, actions);
+        frag.appendChild(row);
+      }
+      els.macrosList.replaceChildren(frag);
+    }
+
+    // Update maintenance macro select & sequence target select
+    const currentMaint = config?.maintenanceMacroId || '';
+    const maintFrag = document.createDocumentFragment();
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = 'Solo registro manual (sin macro)';
+    maintFrag.appendChild(emptyOpt);
+    for (const m of macros) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.label;
+      maintFrag.appendChild(opt);
+    }
+    els.maintMacroSelect.replaceChildren(maintFrag);
+    els.maintMacroSelect.value = currentMaint;
+
+    syncSequenceTargetInput();
+  }
+
+  function syncSequenceTargetInput() {
+    const type = els.seqStepTypeSelect.value;
+    if (type === 'wait') {
+      els.seqStepTargetWrap.classList.add('hidden');
+      return;
+    }
+    els.seqStepTargetWrap.classList.remove('hidden');
+
+    if (type === 'hotkey') {
+      els.seqStepTargetSelect.classList.add('hidden');
+      els.seqStepTargetInput.classList.remove('hidden');
+      return;
+    }
+
+    els.seqStepTargetSelect.classList.remove('hidden');
+    els.seqStepTargetInput.classList.add('hidden');
+
+    const frag = document.createDocumentFragment();
+    if (type === 'action') {
+      const opts = [
+        { value: 'play', label: 'Play / Print' },
+        { value: 'pause_resume', label: 'Pausa / Continuar' },
+        { value: 'cancel', label: 'Cancelar' },
+        { value: 'focus_app', label: 'Enfocar ventana' },
+      ];
+      for (const o of opts) {
+        const opt = document.createElement('option');
+        opt.value = o.value;
+        opt.textContent = o.label;
+        frag.appendChild(opt);
+      }
+    } else if (type === 'macro') {
+      const macros = Array.isArray(appState?.config?.customMacros) ? appState.config.customMacros : [];
+      if (!macros.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '(Crea una macro primero)';
+        frag.appendChild(opt);
+      } else {
+        for (const m of macros) {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = m.label;
+          frag.appendChild(opt);
+        }
+      }
+    }
+    els.seqStepTargetSelect.replaceChildren(frag);
+  }
+
+  function renderDraftSequenceSteps() {
+    if (!draftSequenceSteps.length) {
+      els.seqDraftSteps.innerHTML = '<div class="empty-box">Agrega uno o más pasos para armar la secuencia.</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    draftSequenceSteps.forEach((step, idx) => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      const info = document.createElement('div');
+      info.className = 'list-row-info';
+      const label =
+        step.type === 'wait'
+          ? `Paso ${idx + 1}: Esperar ${step.delayMs} ms`
+          : `Paso ${idx + 1}: [${step.type.toUpperCase()}] ${step.displayLabel || step.target} (pausa ${step.delayMs} ms)`;
+      info.textContent = label;
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn-ghost btn-sm';
+      rmBtn.textContent = 'Quitar';
+      rmBtn.addEventListener('click', () => {
+        draftSequenceSteps.splice(idx, 1);
+        renderDraftSequenceSteps();
+      });
+      row.append(info, rmBtn);
+      frag.appendChild(row);
+    });
+    els.seqDraftSteps.replaceChildren(frag);
+  }
+
+  function renderSequences(config) {
+    const seqs = Array.isArray(config?.macroSequences) ? config.macroSequences : [];
+    if (!seqs.length) {
+      els.sequencesList.innerHTML = '<div class="empty-box">Aún no hay secuencias multi-paso guardadas.</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const seq of seqs) {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+
+      const info = document.createElement('div');
+      info.className = 'list-row-info';
+      const title = document.createElement('div');
+      title.className = 'list-row-title';
+      title.textContent = seq.label;
+      const meta = document.createElement('div');
+      meta.className = 'list-row-meta';
+      meta.textContent = `${seq.steps.length} pasos · ${seq.steps.map((s) => (s.type === 'wait' ? `${s.delayMs}ms` : s.target)).join(' → ')}`;
+      info.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'list-row-actions';
+
+      const runBtn = document.createElement('button');
+      runBtn.type = 'button';
+      runBtn.className = 'btn btn-primary btn-sm';
+      runBtn.textContent = 'Ejecutar';
+      runBtn.addEventListener('click', async () => {
+        runBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.runSequence(seq.id);
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Secuencia ejecutada.', res?.ok ? 'success' : 'error');
+        } finally {
+          runBtn.disabled = false;
+        }
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-ghost btn-sm';
+      delBtn.textContent = 'Eliminar';
+      delBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.deleteSequence(seq.id);
+        if (res?.state) renderState(res.state);
+        showToast(`Secuencia "${seq.label}" eliminada.`, 'info');
+      });
+
+      actions.append(runBtn, delBtn);
+      row.append(info, actions);
+      frag.appendChild(row);
+    }
+    els.sequencesList.replaceChildren(frag);
+  }
+
+  function renderTelemetry(telemetry) {
+    const tele = telemetry || {};
+    els.teleJobLabel.textContent = tele.activeJobTitle || tele.windowTitle || 'Sin trabajo detectado';
+    els.teleStatusPill.textContent = tele.detectedStatusText || tele.statusHint || 'Sin señal';
+    els.teleStatusPill.className =
+      tele.statusHint === 'printing'
+        ? 'pill pill-success'
+        : tele.statusHint === 'paused'
+          ? 'pill pill-amber'
+          : 'pill pill-neutral';
+
+    if (typeof tele.progressPercent === 'number') {
+      const eta = tele.etaMinutes ? ` · ETA ~${tele.etaMinutes} min` : '';
+      els.teleProgressText.textContent = `${tele.progressPercent}%${eta}`;
+      els.teleProgressBar.style.width = `${Math.max(0, Math.min(100, tele.progressPercent))}%`;
+    } else {
+      els.teleProgressText.textContent = '--';
+      els.teleProgressBar.style.width = '0%';
+    }
+
+    const ink = tele.inkBreakdown || {};
+    for (const ch of ['C', 'M', 'Y', 'K', 'W']) {
+      const el = els.inkBreakdownGrid.querySelector(`[data-ink="${ch}"]`);
+      if (el) el.textContent = typeof ink[ch] === 'number' ? `${ink[ch]}%` : '--';
+    }
+
+    const lines = [];
+    if (tele.windowTitle) lines.push(`Ventana: ${tele.windowTitle}`);
+    if (Array.isArray(tele.inkReadings) && tele.inkReadings.length) {
+      lines.push(`Tinta: ${tele.inkReadings.slice(0, 4).join(' | ')}`);
+    }
+    if (Array.isArray(tele.metersReadings) && tele.metersReadings.length) {
+      lines.push(`Metros: ${tele.metersReadings.slice(0, 4).join(' | ')}`);
+    }
+    if (tele.logFile) {
+      lines.push(`Log RIP: ${tele.logFile}${tele.lastLogLine ? ` — ${tele.lastLogLine}` : ''}`);
+    }
+    els.telemetrySummary.textContent = lines.length ? lines.join('\n') : 'Sin lecturas detectadas todavía.';
+  }
+
+  function renderMaintenanceAndAudit(state) {
+    const m = state.maintenance || {};
+    els.maintLastCleanText.textContent = `Última limpieza: ${formatDateTime(m.lastCleaningAt)}`;
+    if (m.needsMaintenance) {
+      els.maintStatusPill.textContent = 'Limpieza recomendada';
+      els.maintStatusPill.className = 'pill pill-amber';
+      els.navMaintDot.classList.remove('hidden');
+    } else {
+      els.maintStatusPill.textContent = 'Al día';
+      els.maintStatusPill.className = 'pill pill-success';
+      els.navMaintDot.classList.add('hidden');
+    }
+
+    els.kpiMetersToday.textContent = `${Number(m.metersToday || 0).toFixed(1)} m²`;
+    els.kpiMetersTotal.textContent = `${Number(m.metersTotal || 0).toFixed(1)} m²`;
+    els.kpiHoursToday.textContent = `${Number(m.hoursActiveToday || 0).toFixed(1)} h`;
+    els.kpiIdleMins.textContent =
+      m.idleMinutesSincePrint !== null && m.idleMinutesSincePrint !== undefined ? `${m.idleMinutesSincePrint} min` : '--';
+
+    // Audit table
+    const entries = Array.isArray(state.auditLog) ? state.auditLog : [];
+    els.auditCountPill.textContent = `${entries.length} ${entries.length === 1 ? 'registro' : 'registros'}`;
+    if (!entries.length) {
+      els.auditTableBody.innerHTML =
+        '<tr><td colspan="6" class="empty-cell">Aún no hay comandos registrados en la bitácora.</td></tr>';
+    } else {
+      const frag = document.createDocumentFragment();
+      for (const item of entries) {
+        const tr = document.createElement('tr');
+        const tdTime = document.createElement('td');
+        tdTime.textContent = formatTime(item.timestamp);
+        const tdOp = document.createElement('td');
+        tdOp.textContent = item.operatorName || 'Operador';
+        const tdSrc = document.createElement('td');
+        tdSrc.textContent = item.source || 'pc';
+        const tdAct = document.createElement('td');
+        tdAct.textContent = item.label || item.action || '';
+        const tdOk = document.createElement('td');
+        const pill = document.createElement('span');
+        pill.className = item.ok ? 'pill pill-success' : 'pill pill-danger';
+        pill.textContent = item.ok ? 'OK' : 'Error';
+        tdOk.appendChild(pill);
+        const tdMsg = document.createElement('td');
+        tdMsg.textContent = item.message || '';
+        tr.append(tdTime, tdOp, tdSrc, tdAct, tdOk, tdMsg);
+        frag.appendChild(tr);
+      }
+      els.auditTableBody.replaceChildren(frag);
+    }
+  }
+
+  function renderLogs(logs) {
+    const entries = Array.isArray(logs) ? logs : [];
+    els.logsCountPill.textContent = `${entries.length} ${entries.length === 1 ? 'evento' : 'eventos'}`;
+    if (!entries.length) {
+      els.logsContainer.innerHTML = '<div class="empty-box">Esperando actividad del puente...</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const item of entries) {
+      const row = document.createElement('div');
+      row.className = 'log-item';
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'log-time';
+      timeSpan.textContent = formatTime(item.timestamp);
+      const level = ['success', 'info', 'warn', 'error'].includes(item.level) ? item.level : 'info';
+      const tagSpan = document.createElement('span');
+      tagSpan.className = `log-tag tag-${level}`;
+      tagSpan.textContent = level === 'success' ? 'OK' : level === 'warn' ? 'AVISO' : level === 'error' ? 'ERROR' : 'INFO';
+      const msgSpan = document.createElement('span');
+      msgSpan.className = 'log-msg';
+      msgSpan.textContent = item.message || '';
+      row.append(timeSpan, tagSpan, msgSpan);
+      frag.appendChild(row);
+    }
+    els.logsContainer.replaceChildren(frag);
+  }
+
+  function renderTargetSummary(state) {
+    const prof = state.config?.targetProfile || {};
+    const st = state.appStatus || state.letop || {};
+    const parts = [];
+    if (prof.processName) parts.push(`Proceso: ${prof.processName}`);
+    if (prof.windowMatch) parts.push(`Título: "${prof.windowMatch}"`);
+    if (prof.className) parts.push(`Clase: ${prof.className}`);
+    if (st.found && st.clientWidth > 0) parts.push(`Área: ${st.clientWidth}×${st.clientHeight}px`);
+    if (st.isElevated) parts.push('Administrador');
+    els.targetProfileSummary.textContent = parts.length
+      ? parts.join(' · ')
+      : 'Sin programa vinculado todavía. Pulsa «Detectar ventanas abiertas».';
   }
 
   function renderUpdateStatus(update) {
@@ -127,17 +733,11 @@
       els.checkUpdatesBtn.disabled = false;
       return;
     }
-
-    const isChecking = update.state === 'checking';
-    const isProgress = update.state === 'progress' || update.state === 'available';
-    const isDownloaded = update.state === 'downloaded';
-
-    els.checkUpdatesBtn.disabled = isChecking || isProgress;
-    els.installUpdateBtn.classList.toggle('hidden', !isDownloaded);
-
+    const isBusy = update.state === 'checking' || update.state === 'progress' || update.state === 'available';
+    els.checkUpdatesBtn.disabled = isBusy;
+    els.installUpdateBtn.classList.toggle('hidden', update.state !== 'downloaded');
     els.updateBanner.classList.remove('hidden');
     els.updateBannerText.textContent = update.message || '';
-
     if (update.state === 'progress') {
       els.updateProgressTrack.classList.remove('hidden');
       els.updateProgressBar.style.width = `${Math.max(0, Math.min(100, Number(update.percent || 0)))}%`;
@@ -148,125 +748,66 @@
   }
 
   function populateForms(config, force = false) {
-    if (!config) {
-      return;
-    }
-    if (formDirty && !force) {
-      return;
-    }
+    if (!config) return;
+    if (formDirty && !force) return;
     const active = document.activeElement;
-    const isEditingInput =
-      active &&
-      [
-        els.pairCodeInput,
-        els.supabaseUrlInput,
-        els.supabaseKeyInput,
-        els.windowMatchInput,
-        els.exePathInput,
-      ].includes(active);
+    const editableInputs = [
+      els.printerNameInput,
+      els.pairCodeInput,
+      els.supabaseUrlInput,
+      els.supabaseKeyInput,
+      els.processNameInput,
+      els.windowMatchInput,
+      els.classNameInput,
+      els.exePathInput,
+      els.watchdogKeywordsInput,
+      els.webcamUrlInput,
+      els.maintIntervalInput,
+      els.inkRegexInput,
+      els.metersRegexInput,
+      els.progressRegexInput,
+    ];
+    if (active && editableInputs.includes(active) && !force) return;
 
-    if (isEditingInput && !force) {
-      return;
-    }
-
+    const prof = config.targetProfile || {};
+    const rules = config.telemetryRules || {};
+    els.printerNameInput.value = config.printerName || '';
     els.pairCodeInput.value = config.pairCode || '';
     els.supabaseUrlInput.value = config.supabaseUrl || '';
     els.supabaseKeyInput.value = config.supabaseKey || '';
-    els.windowMatchInput.value = config.letopWindowMatch || 'LETOP';
-    els.exePathInput.value = config.letopExePath || '';
+    els.ripPresetSelect.value = config.ripPresetId || 'custom';
+    els.processNameInput.value = prof.processName || '';
+    els.windowMatchInput.value = prof.windowMatch || config.letopWindowMatch || '';
+    els.classNameInput.value = prof.className || '';
+    els.exePathInput.value = prof.exePath || config.letopExePath || '';
     els.autoLaunchCheckbox.checked = Boolean(config.autoLaunch);
+    els.soundOnCommandCheckbox.checked = Boolean(config.soundOnCommand);
+    els.voiceTtsCheckbox.checked = Boolean(config.voiceTtsEnabled);
+    els.clickAnchorSelect.value = config.clickAnchor === 'relative' ? 'relative' : 'offset';
+    els.telemetryEnabledCheckbox.checked = Boolean(config.telemetryEnabled);
+    els.inkRegexInput.value = rules.inkRegex || '';
+    els.metersRegexInput.value = rules.metersRegex || '';
+    els.progressRegexInput.value = rules.progressRegex || '';
+    els.logFolderInput.value = config.logFolderPath || '';
+    els.watchdogEnabledCheckbox.checked = Boolean(config.watchdogEnabled);
+    els.watchdogKeywordsInput.value = Array.isArray(config.watchdogKeywords) ? config.watchdogKeywords.join(', ') : '';
+    els.webcamUrlInput.value = config.webcamUrl || '';
+    els.maintIntervalInput.value = String(config.maintenanceIntervalHours || 6);
     formDirty = false;
   }
 
-  function renderCalibrationCards(config) {
-    const points = config?.points || {};
-
-    for (const card of els.calibCards) {
-      const key = card.dataset.buttonKey;
-      const point = points[key] || null;
-      const statusPill = card.querySelector('[data-role="status"]');
-      const coordsEl = card.querySelector('[data-role="coords"]');
-      const calibrateBtn = card.querySelector('[data-action="calibrate"]');
-      const testBtn = card.querySelector('[data-action="test"]');
-      const clearBtn = card.querySelector('[data-action="clear"]');
-
-      const isCalibratingThis = activeCalibrationKey === key;
-      const anyCalibrating = Boolean(activeCalibrationKey);
-
-      if (point) {
-        statusPill.textContent = 'Calibrado';
-        statusPill.className = 'pill pill-success calib-status-pill';
-        const pctX = (Number(point.relX) * 100).toFixed(1);
-        const pctY = (Number(point.relY) * 100).toFixed(1);
-        const pxInfo =
-          point.offsetX !== null && point.width
-            ? ` · ${point.offsetX},${point.offsetY} px (ventana ${point.width}×${point.height})`
-            : '';
-        coordsEl.textContent = `Rel: ${pctX}%, ${pctY}%${pxInfo}`;
-        clearBtn.classList.remove('hidden');
-      } else {
-        statusPill.textContent = 'Pendiente';
-        statusPill.className = 'pill pill-neutral calib-status-pill';
-        coordsEl.textContent = 'Sin calibrar todavía';
-        clearBtn.classList.add('hidden');
-      }
-
-      if (isCalibratingThis) {
-        calibrateBtn.textContent = 'Cancelar cuenta';
-      } else {
-        calibrateBtn.textContent = 'Calibrar en 3s';
-      }
-
-      calibrateBtn.disabled = anyCalibrating && !isCalibratingThis;
-      testBtn.disabled = anyCalibrating || !point;
-      clearBtn.disabled = anyCalibrating || !point;
-    }
-  }
-
-  function renderLogs(logs) {
-    const entries = Array.isArray(logs) ? logs : [];
-    els.logsCountPill.textContent = `${entries.length} ${entries.length === 1 ? 'evento' : 'eventos'}`;
-
-    if (entries.length === 0) {
-      els.logsContainer.innerHTML = '<div class="logs-empty">Esperando actividad del puente...</div>';
-      return;
-    }
-
-    const fragment = document.createDocumentFragment();
-    for (const item of entries) {
-      const row = document.createElement('div');
-      row.className = 'log-item';
-
-      const timeSpan = document.createElement('span');
-      timeSpan.className = 'log-time';
-      timeSpan.textContent = formatTime(item.timestamp);
-
-      const tagSpan = document.createElement('span');
-      const level = ['success', 'info', 'warn', 'error'].includes(item.level) ? item.level : 'info';
-      tagSpan.className = `log-tag tag-${level}`;
-      tagSpan.textContent =
-        level === 'success' ? 'OK' : level === 'warn' ? 'AVISO' : level === 'error' ? 'ERROR' : 'INFO';
-
-      const msgSpan = document.createElement('span');
-      msgSpan.className = 'log-msg';
-      msgSpan.textContent = item.message || '';
-
-      row.append(timeSpan, tagSpan, msgSpan);
-      fragment.appendChild(row);
-    }
-
-    els.logsContainer.replaceChildren(fragment);
-  }
-
   function renderState(nextState, { forceForms = false } = {}) {
-    if (!nextState) {
-      return;
-    }
+    if (!nextState) return;
     appState = nextState;
-    renderHeader(nextState);
+    renderSidebarAndControl(nextState);
+    renderTargetSummary(nextState);
     renderUpdateStatus(nextState.updateStatus);
     populateForms(nextState.config, forceForms);
     renderCalibrationCards(nextState.config);
+    renderMacros(nextState.config);
+    renderSequences(nextState.config);
+    renderTelemetry(nextState.telemetry);
+    renderMaintenanceAndAudit(nextState);
     renderLogs(nextState.logs);
   }
 
@@ -276,43 +817,50 @@
       countdownTimerId = null;
     }
     for (const card of els.calibCards) {
-      const countdownEl = card.querySelector('[data-role="countdown"]');
-      countdownEl.classList.add('hidden');
-      countdownEl.textContent = '';
+      const el = card.querySelector('[data-role="countdown"]');
+      if (el) {
+        el.classList.add('hidden');
+        el.textContent = '';
+      }
     }
-    activeCalibrationKey = null;
+    activeCalibrationTarget = null;
     if (appState) {
       renderCalibrationCards(appState.config);
+      renderMacros(appState.config);
     }
   }
 
-  function startCalibrationCountdown(buttonKey) {
-    if (activeCalibrationKey === buttonKey) {
+  function startCalibrationCountdown(kind, key, labelOverride = '') {
+    if (activeCalibrationTarget && activeCalibrationTarget.kind === kind && activeCalibrationTarget.key === key) {
       stopCalibrationCountdown();
       showToast('Calibración cancelada.', 'info');
       return;
     }
-    if (activeCalibrationKey) {
-      return;
-    }
+    if (activeCalibrationTarget) return;
 
-    activeCalibrationKey = buttonKey;
-    const card = els.calibCards.find((el) => el.dataset.buttonKey === buttonKey);
-    if (!card) {
-      activeCalibrationKey = null;
-      return;
-    }
+    activeCalibrationTarget = { kind, key };
+    const displayLabel = labelOverride || BUTTON_LABELS[key] || key;
 
-    const countdownEl = card.querySelector('[data-role="countdown"]');
-    let remaining = 3;
-
-    const updateText = () => {
-      countdownEl.textContent = `Pon el mouse sobre "${BUTTON_LABELS[buttonKey]}" en LETOP · Captura en ${remaining}...`;
-    };
-
-    countdownEl.classList.remove('hidden');
-    updateText();
     renderCalibrationCards(appState?.config);
+    renderMacros(appState?.config);
+
+    let countdownEl = null;
+    if (kind === 'button') {
+      const card = els.calibCards.find((el) => el.dataset.buttonKey === key);
+      countdownEl = card ? card.querySelector('[data-role="countdown"]') : null;
+    } else {
+      const row = els.macrosList.querySelector(`[data-macro-id="${key}"]`);
+      countdownEl = row ? row.querySelector('[data-role="macro-countdown"]') : null;
+    }
+
+    let remaining = 3;
+    const updateText = () => {
+      if (countdownEl) {
+        countdownEl.classList.remove('hidden');
+        countdownEl.textContent = `Coloca el mouse sobre "${displayLabel}" · Captura en ${remaining}...`;
+      }
+    };
+    updateText();
 
     countdownTimerId = setInterval(async () => {
       remaining -= 1;
@@ -320,99 +868,458 @@
         updateText();
         return;
       }
-
       clearInterval(countdownTimerId);
       countdownTimerId = null;
-      countdownEl.textContent = 'Capturando posición...';
+      if (countdownEl) countdownEl.textContent = 'Capturando posición...';
 
-      const result = await window.letopBridge.captureButtonPoint(buttonKey);
+      const result =
+        kind === 'button'
+          ? await window.letopBridge.captureButtonPoint(key)
+          : await window.letopBridge.captureMacroPoint(key);
+
       stopCalibrationCountdown();
-
-      if (result?.state) {
-        renderState(result.state);
-      }
-
-      if (result?.ok) {
-        showToast(`Botón "${BUTTON_LABELS[buttonKey]}" calibrado correctamente.`, 'success');
-      } else {
-        showToast(result?.message || 'No se pudo calibrar el botón.', 'error');
-      }
+      if (result?.state) renderState(result.state);
+      showToast(
+        result?.ok ? `"${displayLabel}" calibrado.` : result?.message || 'No se pudo calibrar.',
+        result?.ok ? 'success' : 'error'
+      );
     }, 1000);
   }
 
+  function renderWindowsPicker(windows) {
+    if (!Array.isArray(windows) || !windows.length) {
+      els.windowsList.innerHTML = '<div class="empty-box">No se detectaron ventanas abiertas.</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const w of windows) {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      const info = document.createElement('div');
+      info.className = 'list-row-info';
+      const title = document.createElement('div');
+      title.className = 'list-row-title';
+      title.textContent = w.title || '(Sin título)';
+      const meta = document.createElement('div');
+      meta.className = 'list-row-meta';
+      meta.textContent = `${w.processName || '?'} · ${w.width}×${w.height}px${w.isElevated ? ' · ADMIN' : ''}`;
+      info.append(title, meta);
+
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'btn btn-blue btn-sm';
+      selectBtn.textContent = 'Seleccionar';
+      selectBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.selectTargetWindow(w);
+        if (res?.state) renderState(res.state, { forceForms: true });
+        els.windowsPickerPanel.classList.add('hidden');
+        showToast(res?.message || 'Ventana seleccionada.', res?.ok ? 'success' : 'error');
+      });
+
+      row.append(info, selectBtn);
+      frag.appendChild(row);
+    }
+    els.windowsList.replaceChildren(frag);
+  }
+
   function bindEvents() {
+    // Sidebar view switching
+    for (const btn of els.navItems) {
+      btn.addEventListener('click', () => setActiveView(btn.dataset.view));
+    }
+
     for (const input of [
+      els.printerNameInput,
       els.pairCodeInput,
       els.supabaseUrlInput,
       els.supabaseKeyInput,
+      els.processNameInput,
       els.windowMatchInput,
+      els.classNameInput,
       els.exePathInput,
+      els.watchdogKeywordsInput,
+      els.webcamUrlInput,
+      els.maintIntervalInput,
+      els.inkRegexInput,
+      els.metersRegexInput,
+      els.progressRegexInput,
     ]) {
       input.addEventListener('input', () => {
         formDirty = true;
       });
     }
 
-    els.autoLaunchCheckbox.addEventListener('change', () => {
-      formDirty = true;
+    // View 1: Control
+    els.refreshStatusBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.refreshLetopStatus();
+      if (res?.state) renderState(res.state);
+      showToast(res?.appStatus?.found ? `Detectado: ${res.appStatus.title}` : 'Programa no detectado.', 'info');
     });
 
+    const handleFocus = async () => {
+      const res = await window.letopBridge.focusTargetApp();
+      showToast(res?.message || (res?.ok ? 'Ventana enfocada.' : 'No se pudo enfocar.'), res?.ok ? 'success' : 'error');
+    };
+    els.focusAppBtn.addEventListener('click', handleFocus);
+    els.ctrlFocusBtn.addEventListener('click', handleFocus);
+
+    for (const btn of [els.ctrlPlayBtn, els.ctrlPauseBtn, els.ctrlCancelBtn]) {
+      btn.addEventListener('click', async () => {
+        const key = btn.dataset.ctrlKey;
+        btn.disabled = true;
+        try {
+          const res = await window.letopBridge.testButtonPoint(key);
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Acción ejecutada.', res?.ok ? 'success' : 'error');
+        } finally {
+          if (appState) renderSidebarAndControl(appState);
+        }
+      });
+    }
+
+    els.captureScreenshotBtn.addEventListener('click', async () => {
+      els.captureScreenshotBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.captureScreenshot();
+        if (res?.state) renderState(res.state);
+        showToast(res?.ok ? 'Vista previa actualizada.' : res?.message || 'No se pudo capturar.', res?.ok ? 'success' : 'error');
+      } finally {
+        els.captureScreenshotBtn.disabled = false;
+      }
+    });
+
+    els.restartAdminBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.restartAsAdmin();
+      showToast(res?.message || 'Reiniciando como Administrador...', res?.ok ? 'info' : 'error');
+    });
+
+    els.dismissAlertBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.dismissAlert();
+      if (res?.state) renderState(res.state);
+      showToast('Alerta descartada.', 'info');
+    });
+
+    // View 2: Calibration, Macros & Sequences
+    els.clickAnchorSelect.addEventListener('change', async () => {
+      const res = await window.letopBridge.saveConfig({ clickAnchor: els.clickAnchorSelect.value });
+      if (res?.state) renderState(res.state);
+    });
+
+    for (const card of els.calibCards) {
+      const buttonKey = card.dataset.buttonKey;
+      card.querySelector('[data-action="calibrate"]').addEventListener('click', () => startCalibrationCountdown('button', buttonKey));
+      card.querySelector('[data-action="test"]').addEventListener('click', async () => {
+        const res = await window.letopBridge.testButtonPoint(buttonKey);
+        if (res?.state) renderState(res.state);
+        showToast(res?.message || 'Prueba ejecutada.', res?.ok ? 'success' : 'error');
+      });
+      card.querySelector('[data-action="clear"]').addEventListener('click', async () => {
+        const res = await window.letopBridge.clearButtonPoint(buttonKey);
+        if (res?.state) renderState(res.state);
+        showToast(`Calibración de "${BUTTON_LABELS[buttonKey]}" borrada.`, 'info');
+      });
+    }
+
+    els.macroTypeSelect.addEventListener('change', () => {
+      els.macroHotkeyGroup.classList.toggle('hidden', els.macroTypeSelect.value !== 'hotkey');
+    });
+
+    els.addMacroForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const label = els.macroLabelInput.value.trim();
+      const type = els.macroTypeSelect.value;
+      const hotkey = els.macroHotkeyInput.value.trim();
+      const res = await window.letopBridge.saveCustomMacro({ label, type, hotkey });
+      if (res?.state) renderState(res.state);
+      if (res?.ok) {
+        els.macroLabelInput.value = '';
+        els.macroHotkeyInput.value = '';
+        showToast(`Macro "${label}" agregada.`, 'success');
+      } else {
+        showToast(res?.message || 'No se pudo agregar la macro.', 'error');
+      }
+    });
+
+    els.seqStepTypeSelect.addEventListener('change', syncSequenceTargetInput);
+
+    els.addSeqStepBtn.addEventListener('click', () => {
+      const type = els.seqStepTypeSelect.value;
+      const delayMs = Math.max(0, Math.min(60000, Number(els.seqStepDelayInput.value) || 0));
+      let target = '';
+      let displayLabel = '';
+
+      if (type === 'wait') {
+        target = 'wait';
+        displayLabel = `Esperar ${delayMs}ms`;
+      } else if (type === 'hotkey') {
+        target = els.seqStepTargetInput.value.trim();
+        displayLabel = target;
+      } else {
+        target = els.seqStepTargetSelect.value;
+        const opt = els.seqStepTargetSelect.selectedOptions[0];
+        displayLabel = opt ? opt.textContent : target;
+      }
+
+      if (type !== 'wait' && !target) {
+        showToast('Selecciona o escribe un objetivo válido para el paso.', 'error');
+        return;
+      }
+
+      draftSequenceSteps.push({ type, target, delayMs, displayLabel });
+      if (type === 'hotkey') els.seqStepTargetInput.value = '';
+      renderDraftSequenceSteps();
+    });
+
+    els.clearSeqDraftBtn.addEventListener('click', () => {
+      draftSequenceSteps = [];
+      els.seqLabelInput.value = '';
+      renderDraftSequenceSteps();
+    });
+
+    els.saveSequenceBtn.addEventListener('click', async () => {
+      const label = els.seqLabelInput.value.trim();
+      if (!label || !draftSequenceSteps.length) {
+        showToast('Ingresa un nombre y agrega al menos un paso.', 'error');
+        return;
+      }
+      const steps = draftSequenceSteps.map(({ type, target, delayMs }) => ({ type, target, delayMs }));
+      const res = await window.letopBridge.saveSequence({ label, steps });
+      if (res?.state) renderState(res.state);
+      if (res?.ok) {
+        draftSequenceSteps = [];
+        els.seqLabelInput.value = '';
+        renderDraftSequenceSteps();
+        showToast(`Secuencia "${label}" guardada.`, 'success');
+      } else {
+        showToast(res?.message || 'No se pudo guardar la secuencia.', 'error');
+      }
+    });
+
+    // View 3: Telemetry & Watchdog
+    els.refreshTelemetryBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.refreshTelemetry();
+      if (res?.state) renderState(res.state);
+      showToast('Telemetría actualizada.', 'info');
+    });
+
+    els.exportReaBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.exportReaDiagnostics();
+      if (!res?.canceled) showToast(res?.message || 'Diagnóstico exportado.', res?.ok ? 'success' : 'error');
+    });
+
+    els.telemetryEnabledCheckbox.addEventListener('change', async () => {
+      const res = await window.letopBridge.saveConfig({ telemetryEnabled: els.telemetryEnabledCheckbox.checked });
+      if (res?.state) renderState(res.state);
+    });
+
+    els.pickLogFolderBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.pickLogFolder();
+      if (!res?.canceled && res?.state) {
+        renderState(res.state, { forceForms: true });
+        showToast('Carpeta de logs vinculada.', 'success');
+      }
+    });
+
+    els.clearLogFolderBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.saveConfig({ logFolderPath: '' });
+      if (res?.state) renderState(res.state, { forceForms: true });
+    });
+
+    els.telemetryRulesForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await window.letopBridge.saveConfig({
+        telemetryRules: {
+          inkRegex: els.inkRegexInput.value.trim(),
+          metersRegex: els.metersRegexInput.value.trim(),
+          progressRegex: els.progressRegexInput.value.trim(),
+        },
+      });
+      if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
+      showToast(
+        res?.ok ? 'Reglas regex de telemetría guardadas.' : res?.message || 'Error en reglas regex.',
+        res?.ok ? 'success' : 'error'
+      );
+    });
+
+    els.resetTelemetryRulesBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.saveConfig({
+        telemetryRules: { inkRegex: '', metersRegex: '', progressRegex: '' },
+      });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast('Reglas regex restauradas a valores por defecto.', 'info');
+    });
+
+    els.watchdogEnabledCheckbox.addEventListener('change', async () => {
+      const res = await window.letopBridge.saveConfig({ watchdogEnabled: els.watchdogEnabledCheckbox.checked });
+      if (res?.state) renderState(res.state);
+    });
+
+    els.watchdogForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await window.letopBridge.saveConfig({ watchdogKeywords: els.watchdogKeywordsInput.value });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast('Palabras clave del Watchdog guardadas.', 'success');
+    });
+
+    els.checkPopupsBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.checkPopupsNow();
+      if (res?.state) renderState(res.state);
+      const count = Array.isArray(res?.alerts) ? res.alerts.length : 0;
+      showToast(count ? `Watchdog detectó ${count} alerta(s).` : 'Sin popups de error detectados.', count ? 'error' : 'success');
+    });
+
+    els.webcamForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await window.letopBridge.saveConfig({ webcamUrl: els.webcamUrlInput.value.trim() });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast('URL de cámara guardada.', 'success');
+    });
+
+    // View 4: Maintenance & Audit
+    els.runCleaningBtn.addEventListener('click', async () => {
+      els.runCleaningBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.registerCleaning({ runMacro: true });
+        if (res?.state) renderState(res.state);
+        showToast(res?.message || 'Limpieza ejecutada.', res?.ok ? 'success' : 'error');
+      } finally {
+        els.runCleaningBtn.disabled = false;
+      }
+    });
+
+    els.registerCleaningBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.registerCleaning({ runMacro: false });
+      if (res?.state) renderState(res.state);
+      showToast(res?.message || 'Limpieza registrada.', 'success');
+    });
+
+    els.maintenanceConfigForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await window.letopBridge.saveConfig({
+        maintenanceMacroId: els.maintMacroSelect.value,
+        maintenanceIntervalHours: Number(els.maintIntervalInput.value) || 6,
+      });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast('Configuración de mantenimiento guardada.', 'success');
+    });
+
+    els.logMetersForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const val = Number(els.addMetersInput.value);
+      const res = await window.letopBridge.logMeters(val);
+      if (res?.state) renderState(res.state);
+      if (res?.ok) {
+        els.addMetersInput.value = '';
+        showToast(res.message, 'success');
+      } else {
+        showToast(res?.message || 'Cantidad inválida.', 'error');
+      }
+    });
+
+    els.voiceTtsCheckbox.addEventListener('change', async () => {
+      const res = await window.letopBridge.saveConfig({ voiceTtsEnabled: els.voiceTtsCheckbox.checked });
+      if (res?.state) renderState(res.state);
+      if (els.voiceTtsCheckbox.checked) speakText('Confirmación por voz activada.');
+    });
+
+    els.testTtsBtn.addEventListener('click', () => {
+      speakText(`Visual Corp Impresoras conectado en ${appState?.config?.printerName || 'este equipo'}.`);
+    });
+
+    els.clearAuditBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.clearAuditLog();
+      if (res?.state) renderState(res.state);
+    });
+
+    els.clearLogsBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.clearLogs();
+      if (res?.state) renderState(res.state);
+    });
+
+    // View 5: Settings
     els.toggleKeyVisibilityBtn.addEventListener('click', () => {
-      const isPassword = els.supabaseKeyInput.type === 'password';
-      els.supabaseKeyInput.type = isPassword ? 'text' : 'password';
-      els.toggleKeyVisibilityBtn.textContent = isPassword ? 'Ocultar' : 'Mostrar';
+      const isPwd = els.supabaseKeyInput.type === 'password';
+      els.supabaseKeyInput.type = isPwd ? 'text' : 'password';
+      els.toggleKeyVisibilityBtn.textContent = isPwd ? 'Ocultar' : 'Mostrar';
     });
 
-    els.quickSetupForm.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const raw = els.quickSetupInput.value.trim();
+    els.identityForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = els.printerNameInput.value.trim();
+      if (!name) return showToast('Escribe un nombre para la impresora.', 'error');
+      const res = await window.letopBridge.saveConfig({ printerName: name });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast(res?.ok ? `Nombre guardado: "${name}".` : res?.message, res?.ok ? 'success' : 'error');
+    });
+
+    els.quickSetupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
       els.applySetupBtn.disabled = true;
       try {
-        const res = await window.letopBridge.applySetupString(raw);
-        if (res?.state) {
-          renderState(res.state, { forceForms: Boolean(res.ok) });
-        }
+        const res = await window.letopBridge.applySetupString(els.quickSetupInput.value.trim());
+        if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
         if (res?.ok) {
           els.quickSetupInput.value = '';
           showToast(res.message || 'Emparejado correctamente.', 'success');
         } else {
-          showToast(res?.message || 'No se pudo leer la clave rápida.', 'error');
+          showToast(res?.message || 'Clave rápida inválida.', 'error');
         }
       } finally {
         els.applySetupBtn.disabled = false;
       }
     });
 
-    els.manualConfigForm.addEventListener('submit', async (event) => {
-      event.preventDefault();
+    els.manualConfigForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
       const res = await window.letopBridge.saveConfig({
         pairCode: els.pairCodeInput.value.trim(),
         supabaseUrl: els.supabaseUrlInput.value.trim(),
         supabaseKey: els.supabaseKeyInput.value.trim(),
       });
-      if (res?.state) {
-        renderState(res.state, { forceForms: Boolean(res.ok) });
-      }
-      showToast(
-        res?.message || (res?.ok ? 'Configuración guardada.' : 'No se pudo guardar.'),
-        res?.ok ? 'success' : 'error'
-      );
+      if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
+      showToast(res?.message || 'Conexión guardada.', res?.ok ? 'success' : 'error');
     });
 
-    els.letopSettingsForm.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const res = await window.letopBridge.saveConfig({
-        letopWindowMatch: els.windowMatchInput.value.trim() || 'LETOP',
-        letopExePath: els.exePathInput.value.trim(),
-        autoLaunch: els.autoLaunchCheckbox.checked,
-      });
-      if (res?.state) {
-        renderState(res.state, { forceForms: Boolean(res.ok) });
+    els.detectWindowsBtn.addEventListener('click', async () => {
+      els.detectWindowsBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.listOpenWindows();
+        els.windowsPickerPanel.classList.remove('hidden');
+        renderWindowsPicker(res?.windows || []);
+      } finally {
+        els.detectWindowsBtn.disabled = false;
       }
-      showToast(
-        res?.message || (res?.ok ? 'Ajustes de LETOP guardados.' : 'No se pudo guardar.'),
-        res?.ok ? 'success' : 'error'
-      );
+    });
+
+    els.ripPresetForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      els.applyRipPresetBtn.disabled = true;
+      try {
+        const presetId = els.ripPresetSelect.value;
+        const res = await window.letopBridge.applyRipPreset(presetId);
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.message || 'Preset RIP aplicado.', res?.ok ? 'success' : 'error');
+      } finally {
+        els.applyRipPresetBtn.disabled = false;
+      }
+    });
+
+    els.closeWindowsPickerBtn.addEventListener('click', () => {
+      els.windowsPickerPanel.classList.add('hidden');
+    });
+
+    els.letopSettingsForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await window.letopBridge.saveConfig({
+        targetProfile: {
+          processName: els.processNameInput.value.trim(),
+          windowMatch: els.windowMatchInput.value.trim(),
+          className: els.classNameInput.value.trim(),
+          exePath: els.exePathInput.value.trim(),
+        },
+      });
+      if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
+      showToast(res?.message || 'Perfil guardado.', res?.ok ? 'success' : 'error');
     });
 
     els.browseExeBtn.addEventListener('click', async () => {
@@ -423,109 +1330,99 @@
       }
     });
 
-    els.refreshStatusBtn.addEventListener('click', async () => {
-      els.refreshStatusBtn.disabled = true;
-      try {
-        const res = await window.letopBridge.refreshLetopStatus();
-        if (res?.state) {
-          renderState(res.state);
-        }
-        if (res?.letop?.found) {
-          showToast(`Ventana detectada: ${res.letop.title}`, 'success');
-        } else {
-          showToast('No se encontró una ventana abierta que coincida con el filtro.', 'info');
-        }
-      } finally {
-        els.refreshStatusBtn.disabled = false;
-      }
+    els.autoLaunchCheckbox.addEventListener('change', async () => {
+      const res = await window.letopBridge.saveConfig({ autoLaunch: els.autoLaunchCheckbox.checked });
+      if (res?.state) renderState(res.state);
     });
 
-    for (const card of els.calibCards) {
-      const buttonKey = card.dataset.buttonKey;
-      const calibrateBtn = card.querySelector('[data-action="calibrate"]');
-      const testBtn = card.querySelector('[data-action="test"]');
-      const clearBtn = card.querySelector('[data-action="clear"]');
-
-      calibrateBtn.addEventListener('click', () => {
-        startCalibrationCountdown(buttonKey);
-      });
-
-      testBtn.addEventListener('click', async () => {
-        testBtn.disabled = true;
-        try {
-          const res = await window.letopBridge.testButtonPoint(buttonKey);
-          if (res?.state) {
-            renderState(res.state);
-          }
-          showToast(
-            res?.message || (res?.ok ? 'Prueba ejecutada.' : 'No se pudo probar el clic.'),
-            res?.ok ? 'success' : 'error'
-          );
-        } finally {
-          if (appState) {
-            renderCalibrationCards(appState.config);
-          }
-        }
-      });
-
-      clearBtn.addEventListener('click', async () => {
-        const res = await window.letopBridge.clearButtonPoint(buttonKey);
-        if (res?.state) {
-          renderState(res.state);
-        }
-        showToast(`Calibración de "${BUTTON_LABELS[buttonKey]}" borrada.`, 'info');
-      });
-    }
+    els.soundOnCommandCheckbox.addEventListener('change', async () => {
+      const res = await window.letopBridge.saveConfig({ soundOnCommand: els.soundOnCommandCheckbox.checked });
+      if (res?.state) renderState(res.state);
+    });
 
     els.checkUpdatesBtn.addEventListener('click', async () => {
       const res = await window.letopBridge.checkForUpdates();
-      if (res?.message) {
-        showToast(res.message, res.ok ? 'info' : 'error');
-      }
+      if (res?.message) showToast(res.message, res.ok ? 'info' : 'error');
     });
 
     els.installUpdateBtn.addEventListener('click', async () => {
       const res = await window.letopBridge.installUpdate();
-      if (!res?.ok && res?.message) {
-        showToast(res.message, 'error');
+      if (!res?.ok) showToast(res?.message || 'No hay actualización lista.', 'error');
+    });
+
+    els.exportProfileBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.exportPrinterProfile();
+      if (!res?.canceled) {
+        showToast(res?.message || 'Perfil exportado.', res?.ok ? 'success' : 'error');
       }
     });
 
-    els.clearLogsBtn.addEventListener('click', async () => {
-      const res = await window.letopBridge.clearLogs();
-      if (res?.state) {
-        renderState(res.state);
+    els.importProfileBtn.addEventListener('click', async () => {
+      const res = await window.letopBridge.importPrinterProfile();
+      if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
+      if (!res?.canceled) {
+        showToast(res?.message || 'Perfil importado.', res?.ok ? 'success' : 'error');
       }
     });
 
-    window.letopBridge.onStateChange((nextState) => {
-      renderState(nextState);
-    });
-
-    window.letopBridge.onLog((entry) => {
-      if (!appState || !entry) {
-        return;
+    els.runDiagnosticsBtn.addEventListener('click', async () => {
+      els.runDiagnosticsBtn.disabled = true;
+      els.diagnosticsOutput.classList.remove('hidden');
+      els.diagnosticsOutput.textContent = 'Ejecutando auto-diagnóstico y midiendo latencia Win32...';
+      try {
+        const res = await window.letopBridge.runDiagnostics();
+        if (res?.state) renderState(res.state);
+        const r = res?.report;
+        if (!r) {
+          els.diagnosticsOutput.textContent = 'No se pudo completar el diagnóstico.';
+          showToast('Error ejecutando diagnóstico.', 'error');
+          return;
+        }
+        const vs = r.display?.virtualScreen;
+        const vsText = vs
+          ? `${vs.width}×${vs.height}px (origen ${vs.left},${vs.top}${r.display.multiMonitorNegativeOrigin ? ' · multi-monitor negativo OK' : ''})`
+          : 'No disponible';
+        const lines = [
+          `Motor Win32: ${r.worker.active ? `ACTIVO (PID ${r.worker.pid})` : 'INACTIVO'} · Latencia: ${
+            r.worker.avgLatencyMs !== null ? `${r.worker.avgLatencyMs} ms promedio (${r.worker.minLatencyMs}-${r.worker.maxLatencyMs} ms)` : '--'
+          }`,
+          `Permisos: Puente=${r.permissions.bridgeElevated ? 'Administrador' : 'Estándar'} · Programa=${
+            r.permissions.targetElevated ? 'Administrador' : 'Estándar'
+          } · UIPI=${r.permissions.uipiBlocked ? 'BLOQUEADO' : 'OK'}`,
+          `Pantalla / DPI: DPI V2=${r.display.dpiAware ? 'Activo' : 'No'} · Escritorio virtual=${vsText}`,
+          `Objetivo: ${r.target.found ? `${r.target.title} (${r.target.processName || '?'})` : 'No detectado'} · Botones calibrados: ${r.target.calibratedCount}/3`,
+          `Conexión Supabase: ${r.supabase.state}${r.supabase.pairCode ? ` (${r.supabase.pairCode})` : ''} · Regex telemetría: ${r.telemetryRulesValid ? 'Válidas' : 'Inválidas'}`,
+        ];
+        els.diagnosticsOutput.textContent = lines.join('\n');
+        showToast(r.ok ? `Diagnóstico OK (${r.worker.avgLatencyMs} ms)` : 'Diagnóstico con advertencias.', r.ok ? 'success' : 'error');
+      } finally {
+        els.runDiagnosticsBtn.disabled = false;
       }
-      const existing = Array.isArray(appState.logs) ? appState.logs : [];
-      if (existing.some((item) => item.id === entry.id)) {
-        return;
-      }
-      appState.logs = [entry, ...existing].slice(0, 60);
-      renderLogs(appState.logs);
-    });
-
-    window.letopBridge.onUpdateStatus((nextUpdate) => {
-      renderUpdateStatus(nextUpdate);
     });
   }
 
   async function init() {
     bindEvents();
-    const initialState = await window.letopBridge.getState();
-    renderState(initialState, { forceForms: true });
+    syncSequenceTargetInput();
+
+    window.letopBridge.onStateChange((state) => renderState(state));
+    window.letopBridge.onUpdateStatus((status) => renderUpdateStatus(status));
+    window.letopBridge.onLog((entry) => {
+      if (!appState) return;
+      appState.logs = [entry, ...(appState.logs || [])].slice(0, 80);
+      renderLogs(appState.logs);
+    });
+    window.letopBridge.onTtsAnnounce((payload) => {
+      if (payload?.text) speakText(payload.text);
+    });
+
+    try {
+      const initialState = await window.letopBridge.getState();
+      renderState(initialState, { forceForms: true });
+    } catch (error) {
+      showToast(`Error iniciando interfaz: ${error.message}`, 'error');
+    }
   }
 
-  init().catch((error) => {
-    showToast(`Error iniciando interfaz: ${error.message}`, 'error');
-  });
+  init();
 })();

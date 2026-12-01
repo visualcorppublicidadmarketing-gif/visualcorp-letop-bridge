@@ -7,20 +7,21 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self';"
     />
-    <title>Visual Corp LETOP Bridge</title>
+    <title>Visual Corp Impresoras</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <div class="ambient-bg" aria-hidden="true">
-      <div class="ambient-orb orb-blue"></div>
+      <div class="ambient-orb orb-cyan"></div>
       <div class="ambient-orb orb-magenta"></div>
     </div>
 
-    <div class="app-shell">
-      <header class="glass-card topbar">
-        <div class="brand-cluster">
+    <div class="workspace-shell">
+      <!-- Glassmorphism Sidebar -->
+      <aside class="sidebar glass-panel" aria-label="Navegación principal">
+        <div class="sidebar-brand">
           <div class="brand-badge" aria-hidden="true">
-            <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
               <path
                 d="M7.5 8.5L16 24.5L24.5 8.5"
                 stroke="#ffffff"
@@ -30,352 +31,825 @@
               />
             </svg>
           </div>
-          <div class="brand-copy">
-            <div class="brand-title-row">
-              <h1>Visual Corp LETOP Bridge</h1>
-              <span id="versionPill" class="pill pill-neutral">v1.0.0</span>
+          <div class="brand-text">
+            <div class="brand-title-line">
+              <span class="brand-name">Visual Corp</span>
+              <span id="versionPill" class="pill pill-mono">v2.1.0</span>
             </div>
-            <p id="machineSubtitle" class="brand-subtitle">Equipo local · Puente Galaxy / LETOP</p>
+            <span id="sidebarPrinterName" class="brand-sub">Impresoras</span>
           </div>
         </div>
 
-        <div class="topbar-status">
+        <nav class="sidebar-nav" role="tablist" aria-label="Vistas">
+          <button type="button" class="nav-item active" data-view="control" role="tab" aria-selected="true">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="2" />
+              <rect x="14" y="3" width="7" height="7" rx="2" />
+              <rect x="3" y="14" width="7" height="7" rx="2" />
+              <rect x="14" y="14" width="7" height="7" rx="2" />
+            </svg>
+            <span>Control</span>
+            <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="macros" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span>Macros y Secuencias</span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="telemetry" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+            </svg>
+            <span>Telemetría y Watchdog</span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="maintenance" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+            </svg>
+            <span>Mantenimiento</span>
+            <span id="navMaintDot" class="nav-dot dot-amber hidden" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="settings" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>Ajustes</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
           <div id="supabaseBadge" class="status-chip status-neutral" role="status" aria-live="polite">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="supabaseBadgeText">Sin emparejar</span>
           </div>
-
           <div id="letopBadge" class="status-chip status-neutral" role="status" aria-live="polite">
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="letopBadgeText">LETOP no detectado</span>
+            <span id="letopBadgeText">Programa no detectado</span>
           </div>
-
-          <div class="update-controls">
-            <button id="checkUpdatesBtn" type="button" class="duo-btn duo-btn-ghost duo-btn-sm">
-              Buscar actualizaciones
-            </button>
-            <button
-              id="installUpdateBtn"
-              type="button"
-              class="duo-btn duo-btn-success duo-btn-sm hidden"
-            >
-              Reiniciar e instalar
-            </button>
+          <div class="sidebar-meta-row">
+            <span id="privilegePill" class="pill pill-neutral">Estándar</span>
+            <span id="machineSubtitle" class="meta-muted">PC local</span>
           </div>
         </div>
+      </aside>
 
-        <div id="updateBanner" class="update-banner hidden" role="status" aria-live="polite">
-          <span id="updateBannerText"></span>
-          <div id="updateProgressTrack" class="progress-track hidden" aria-hidden="true">
-            <div id="updateProgressBar" class="progress-bar"></div>
-          </div>
-        </div>
-      </header>
-
-      <main class="main-stack">
+      <!-- Main Content Stage -->
+      <main class="content-stage">
         <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-        <!-- 1. Emparejar con Visual Corp Web -->
-        <section class="glass-card section-card" aria-labelledby="section-pair-title">
-          <div class="section-head">
-            <span class="step-badge step-magenta" aria-hidden="true">1</span>
-            <div class="section-title-wrap">
-              <h2 id="section-pair-title">1. Emparejar con Visual Corp Web</h2>
-              <p class="section-desc">
-                Pega la clave rápida generada en Visual Corp Suite para vincular esta PC con tu celular y la web.
+        <!-- VIEW 1: CONTROL -->
+        <section id="view-control" class="view-pane active" role="tabpanel">
+          <header class="view-header">
+            <div>
+              <h1 id="controlTitle">Control de Impresora</h1>
+              <p id="controlSubtitle" class="view-subtitle">Estado en vivo y acciones rápidas del puente</p>
+            </div>
+            <div class="header-actions">
+              <button id="refreshStatusBtn" type="button" class="btn btn-ghost btn-sm">Verificar estado</button>
+              <button id="focusAppBtn" type="button" class="btn btn-ghost btn-sm">Enfocar ventana</button>
+            </div>
+          </header>
+
+          <!-- Conditional UIPI Alert -->
+          <div id="uipiAlertBanner" class="alert-banner alert-amber hidden" role="alert">
+            <div class="alert-copy">
+              <strong>Permisos requeridos (Windows UIPI)</strong>
+              <p>
+                El programa de impresión corre como Administrador. Reinicia Visual Corp Impresoras como Administrador para permitir clics remotos.
               </p>
+            </div>
+            <button id="restartAdminBtn" type="button" class="btn btn-amber btn-sm">Reiniciar como Admin</button>
+          </div>
+
+          <!-- Conditional Watchdog Popup Alert -->
+          <div id="watchdogAlertBanner" class="alert-banner alert-danger hidden" role="alert">
+            <div class="alert-copy">
+              <strong id="watchdogAlertTitle">Alerta del Watchdog</strong>
+              <p id="watchdogAlertMessage">Se detectó una ventana de error o atasco.</p>
+            </div>
+            <button id="dismissAlertBtn" type="button" class="btn btn-danger btn-sm">Descartar alerta</button>
+          </div>
+
+          <!-- Primary Controls Deck -->
+          <div class="glass-card">
+            <div class="card-head">
+              <h2>Acciones principales</h2>
+              <span id="controlTargetPill" class="pill pill-neutral">Sin programa</span>
+            </div>
+            <div class="control-deck">
+              <button id="ctrlPlayBtn" type="button" class="control-tile tile-play" data-ctrl-key="play">
+                <span class="tile-icon">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                    <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.8-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z" />
+                  </svg>
+                </span>
+                <span class="tile-label">Play / Print</span>
+                <span class="tile-meta" data-ctrl-status="play">Pendiente</span>
+              </button>
+
+              <button id="ctrlPauseBtn" type="button" class="control-tile tile-pause" data-ctrl-key="pause_resume">
+                <span class="tile-icon">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                    <rect x="6" y="5" width="4.5" height="14" rx="1.4" />
+                    <rect x="13.5" y="5" width="4.5" height="14" rx="1.4" />
+                  </svg>
+                </span>
+                <span class="tile-label">Pausa / Continuar</span>
+                <span class="tile-meta" data-ctrl-status="pause_resume">Pendiente</span>
+              </button>
+
+              <button id="ctrlCancelBtn" type="button" class="control-tile tile-cancel" data-ctrl-key="cancel">
+                <span class="tile-icon">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                    <rect x="6" y="6" width="12" height="12" rx="2.4" />
+                  </svg>
+                </span>
+                <span class="tile-label">Cancelar</span>
+                <span class="tile-meta" data-ctrl-status="cancel">Pendiente</span>
+              </button>
+
+              <button id="ctrlFocusBtn" type="button" class="control-tile tile-focus">
+                <span class="tile-icon">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <path d="M8 12h8M12 8v8" />
+                  </svg>
+                </span>
+                <span class="tile-label">Enfocar</span>
+                <span class="tile-meta">Traer al frente</span>
+              </button>
             </div>
           </div>
 
-          <form id="quickSetupForm" class="quick-setup-row" novalidate>
-            <div class="field-grow">
-              <label class="sr-only" for="quickSetupInput">Clave rápida de emparejamiento</label>
-              <input
-                id="quickSetupInput"
-                type="text"
-                class="glass-input mono-input"
-                placeholder="vc-letop://setup?d=..."
-                autocomplete="off"
-                spellcheck="false"
-              />
+          <!-- Quick Live Preview + Snapshot -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Vista previa rápida de ventana</h2>
+                <p id="screenshotMeta" class="card-desc">Captura ligera JPEG (máx. 720px) del software de impresión.</p>
+              </div>
+              <button id="captureScreenshotBtn" type="button" class="btn btn-primary btn-sm">
+                Capturar vista previa
+              </button>
             </div>
-            <button id="applySetupBtn" type="submit" class="duo-btn duo-btn-primary">
-              Conectar con clave
-            </button>
-          </form>
 
-          <details id="manualSetupDetails" class="manual-details">
-            <summary class="manual-summary">
-              <span>Configuración manual (Código, URL Supabase y Key)</span>
-              <span class="summary-hint">Abrir o editar</span>
-            </summary>
-
-            <form id="manualConfigForm" class="manual-grid" novalidate>
-              <div class="field-group">
-                <label for="pairCodeInput">Código de emparejamiento</label>
-                <input
-                  id="pairCodeInput"
-                  type="text"
-                  class="glass-input mono-input"
-                  placeholder="Ej: TALLER-GALAXY-01"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
+            <div class="preview-stage">
+              <img id="screenshotImg" class="preview-image hidden" alt="Vista previa de la ventana objetivo" />
+              <div id="screenshotEmpty" class="preview-empty">
+                Pulsa <strong>Capturar vista previa</strong> para ver la ventana del programa en vivo.
               </div>
+            </div>
+          </div>
 
-              <div class="field-group">
-                <label for="supabaseUrlInput">URL de Supabase</label>
-                <input
-                  id="supabaseUrlInput"
-                  type="url"
-                  class="glass-input mono-input"
-                  placeholder="https://tu-proyecto.supabase.co"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
+          <!-- Compact Live Summary -->
+          <div class="summary-strip">
+            <div class="glass-stat">
+              <span class="stat-label">Trabajo / Estado</span>
+              <strong id="ctrlJobTitle" class="stat-value">Sin actividad detectada</strong>
+            </div>
+            <div class="glass-stat">
+              <span class="stat-label">Última acción</span>
+              <strong id="ctrlLastAction" class="stat-value">Esperando comandos...</strong>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: MACROS Y SECUENCIAS -->
+        <section id="view-macros" class="view-pane" role="tabpanel">
+          <header class="view-header">
+            <div>
+              <h1>Macros y Secuencias</h1>
+              <p class="view-subtitle">Calibra botones principales, crea macros y automatiza secuencias multi-paso</p>
+            </div>
+            <div class="anchor-inline">
+              <label for="clickAnchorSelect" class="field-label">Precisión</label>
+              <select id="clickAnchorSelect" class="input select-input input-compact">
+                <option value="offset">Píxeles fijos (recomendado)</option>
+                <option value="relative">Proporcional %</option>
+              </select>
+            </div>
+          </header>
+
+          <!-- Main Calibration -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Calibración de botones principales</h2>
+                <p class="card-desc">Pulsa <strong>Calibrar en 3s</strong> y coloca el cursor sobre el botón del programa.</p>
               </div>
+            </div>
 
-              <div class="field-group field-span-2">
-                <label for="supabaseKeyInput">Key pública (anon) de Supabase</label>
-                <div class="input-with-action">
-                  <input
-                    id="supabaseKeyInput"
-                    type="password"
-                    class="glass-input mono-input"
-                    placeholder="Pega aquí la anon key del proyecto"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button
-                    id="toggleKeyVisibilityBtn"
-                    type="button"
-                    class="duo-btn duo-btn-ghost duo-btn-sm"
-                    aria-label="Mostrar u ocultar key"
-                  >
-                    Mostrar
-                  </button>
+            <div class="calibration-grid">
+              <article class="calib-card" data-button-key="play">
+                <div class="calib-top">
+                  <strong>Play / Print</strong>
+                  <span class="pill pill-neutral" data-role="status">Pendiente</span>
+                </div>
+                <div class="calib-coords" data-role="coords">Sin calibrar</div>
+                <div class="calib-countdown hidden" data-role="countdown" aria-live="assertive"></div>
+                <div class="calib-actions">
+                  <button type="button" class="btn btn-success btn-sm" data-action="calibrate">Calibrar en 3s</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-action="test" disabled>Probar</button>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" data-action="clear">Borrar</button>
+                </div>
+              </article>
+
+              <article class="calib-card" data-button-key="pause_resume">
+                <div class="calib-top">
+                  <strong>Pausa / Continuar</strong>
+                  <span class="pill pill-neutral" data-role="status">Pendiente</span>
+                </div>
+                <div class="calib-coords" data-role="coords">Sin calibrar</div>
+                <div class="calib-countdown hidden" data-role="countdown" aria-live="assertive"></div>
+                <div class="calib-actions">
+                  <button type="button" class="btn btn-blue btn-sm" data-action="calibrate">Calibrar en 3s</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-action="test" disabled>Probar</button>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" data-action="clear">Borrar</button>
+                </div>
+              </article>
+
+              <article class="calib-card" data-button-key="cancel">
+                <div class="calib-top">
+                  <strong>Cancelar</strong>
+                  <span class="pill pill-neutral" data-role="status">Pendiente</span>
+                </div>
+                <div class="calib-coords" data-role="coords">Sin calibrar</div>
+                <div class="calib-countdown hidden" data-role="countdown" aria-live="assertive"></div>
+                <div class="calib-actions">
+                  <button type="button" class="btn btn-danger btn-sm" data-action="calibrate">Calibrar en 3s</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-action="test" disabled>Probar</button>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" data-action="clear">Borrar</button>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- Custom Macros -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Macros personalizadas</h2>
+                <p class="card-desc">Botones extra como Limpieza, Test Print o Avanzar material (clic o atajo).</p>
+              </div>
+            </div>
+
+            <form id="addMacroForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="macroLabelInput" class="field-label">Nombre</label>
+                <input id="macroLabelInput" type="text" class="input" placeholder="Ej: Limpieza cabezal" autocomplete="off" />
+              </div>
+              <div class="field-fixed">
+                <label for="macroTypeSelect" class="field-label">Tipo</label>
+                <select id="macroTypeSelect" class="input select-input">
+                  <option value="click">Clic calibrado</option>
+                  <option value="hotkey">Atajo de teclado</option>
+                </select>
+              </div>
+              <div id="macroHotkeyGroup" class="field-fixed hidden">
+                <label for="macroHotkeyInput" class="field-label">Atajo</label>
+                <input id="macroHotkeyInput" type="text" class="input mono-input" placeholder="Ctrl+L" autocomplete="off" />
+              </div>
+              <button id="addMacroBtn" type="submit" class="btn btn-primary align-end">Agregar</button>
+            </form>
+
+            <div id="macrosList" class="item-list">
+              <div class="empty-box">Aún no hay macros personalizadas.</div>
+            </div>
+          </div>
+
+          <!-- Multi-Step Sequences -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Secuencias Multi-Paso</h2>
+                <p class="card-desc">Encadena acciones, macros, atajos y pausas con ejecución automática paso a paso.</p>
+              </div>
+            </div>
+
+            <div class="sequence-builder">
+              <div class="form-row-wrap">
+                <div class="field-grow">
+                  <label for="seqLabelInput" class="field-label">Nombre de la secuencia</label>
+                  <input id="seqLabelInput" type="text" class="input" placeholder="Ej: Limpieza + Test Print" autocomplete="off" />
                 </div>
               </div>
 
-              <div class="form-actions field-span-2">
-                <button id="saveManualConfigBtn" type="submit" class="duo-btn duo-btn-blue">
-                  Guardar
-                </button>
+              <div class="step-adder-row">
+                <div class="field-fixed">
+                  <label for="seqStepTypeSelect" class="field-label">Tipo de paso</label>
+                  <select id="seqStepTypeSelect" class="input select-input">
+                    <option value="action">Acción principal</option>
+                    <option value="macro">Macro personalizada</option>
+                    <option value="hotkey">Atajo de teclado</option>
+                    <option value="wait">Pausa (espera)</option>
+                  </select>
+                </div>
+                <div id="seqStepTargetWrap" class="field-grow">
+                  <label for="seqStepTargetSelect" class="field-label">Objetivo</label>
+                  <select id="seqStepTargetSelect" class="input select-input"></select>
+                  <input id="seqStepTargetInput" type="text" class="input mono-input hidden" placeholder="Ej: Ctrl+P o Enter" autocomplete="off" />
+                </div>
+                <div class="field-sm">
+                  <label for="seqStepDelayInput" class="field-label">Espera (ms)</label>
+                  <input id="seqStepDelayInput" type="number" min="0" max="60000" step="100" value="800" class="input mono-input" />
+                </div>
+                <button id="addSeqStepBtn" type="button" class="btn btn-ghost align-end">+ Paso</button>
               </div>
-            </form>
-          </details>
+
+              <div id="seqDraftSteps" class="draft-steps">
+                <div class="empty-box">Agrega uno o más pasos para armar la secuencia.</div>
+              </div>
+
+              <div class="form-actions">
+                <button id="clearSeqDraftBtn" type="button" class="btn btn-ghost btn-sm">Limpiar borrador</button>
+                <button id="saveSequenceBtn" type="button" class="btn btn-primary btn-sm">Guardar secuencia</button>
+              </div>
+            </div>
+
+            <div id="sequencesList" class="item-list">
+              <div class="empty-box">Aún no hay secuencias multi-paso guardadas.</div>
+            </div>
+          </div>
         </section>
 
-        <!-- 2. Programa LETOP en esta PC -->
-        <section class="glass-card section-card" aria-labelledby="section-letop-title">
-          <div class="section-head">
-            <span class="step-badge step-blue" aria-hidden="true">2</span>
-            <div class="section-title-wrap">
-              <h2 id="section-letop-title">2. Programa LETOP en esta PC</h2>
-              <p class="section-desc">
-                Indica cómo identificar la ventana de LETOP y su archivo .exe para abrirlo si está cerrado al enviar órdenes.
-              </p>
+        <!-- VIEW 3: TELEMETRÍA Y WATCHDOG -->
+        <section id="view-telemetry" class="view-pane" role="tabpanel">
+          <header class="view-header">
+            <div>
+              <h1>Telemetría y Watchdog</h1>
+              <p class="view-subtitle">Progreso en vivo, lecturas de tinta, vigilancia de popups y cámara web</p>
             </div>
-            <button id="refreshStatusBtn" type="button" class="duo-btn duo-btn-ghost duo-btn-sm">
-              Detectar ventana
-            </button>
-          </div>
+            <div class="header-actions">
+              <button id="refreshTelemetryBtn" type="button" class="btn btn-ghost btn-sm">Leer telemetría</button>
+              <button id="exportReaBtn" type="button" class="btn btn-blue btn-sm">Exportar REA (JSON)</button>
+            </div>
+          </header>
 
-          <form id="letopSettingsForm" class="letop-grid" novalidate>
-            <div class="field-group">
-              <label for="windowMatchInput">Filtro de título de ventana</label>
-              <input
-                id="windowMatchInput"
-                type="text"
-                class="glass-input"
-                placeholder="LETOP"
-                autocomplete="off"
-                spellcheck="false"
-              />
+          <!-- Live Telemetry Card -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Lectura en vivo del RIP</h2>
+                <p id="teleJobLabel" class="card-desc">Sin trabajo detectado</p>
+              </div>
+              <span id="teleStatusPill" class="pill pill-neutral">Sin señal</span>
             </div>
 
-            <div class="field-group field-span-2-lg">
-              <label for="exePathInput">Ejecutable de LETOP (.exe)</label>
-              <div class="input-with-action">
-                <input
-                  id="exePathInput"
-                  type="text"
-                  class="glass-input mono-input"
-                  placeholder="C:\Program Files\LETOP\LETOP.exe (opcional)"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <button id="browseExeBtn" type="button" class="duo-btn duo-btn-ghost">
-                  Examinar...
-                </button>
+            <div class="progress-block">
+              <div class="progress-meta">
+                <span>Progreso de impresión</span>
+                <strong id="teleProgressText">--</strong>
+              </div>
+              <div class="progress-track">
+                <div id="teleProgressBar" class="progress-bar"></div>
               </div>
             </div>
 
-            <div class="letop-footer">
+            <div class="ink-grid" id="inkBreakdownGrid">
+              <div class="ink-chip ink-c"><span>C</span><strong data-ink="C">--</strong></div>
+              <div class="ink-chip ink-m"><span>M</span><strong data-ink="M">--</strong></div>
+              <div class="ink-chip ink-y"><span>Y</span><strong data-ink="Y">--</strong></div>
+              <div class="ink-chip ink-k"><span>K</span><strong data-ink="K">--</strong></div>
+              <div class="ink-chip ink-w"><span>W</span><strong data-ink="W">--</strong></div>
+            </div>
+
+            <div id="telemetrySummary" class="mono-box">Sin datos de telemetría todavía.</div>
+
+            <div class="divider"></div>
+
+            <div class="form-stack">
+              <label class="toggle-row" for="telemetryEnabledCheckbox">
+                <input id="telemetryEnabledCheckbox" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label">Leer métricas desde la ventana del programa</span>
+              </label>
+
+              <div class="field-group">
+                <label for="logFolderInput" class="field-label">Carpeta de logs del RIP (.log / .txt / .csv)</label>
+                <div class="input-with-action">
+                  <input id="logFolderInput" type="text" class="input mono-input" placeholder="Opcional" readonly />
+                  <button id="pickLogFolderBtn" type="button" class="btn btn-ghost btn-sm">Elegir...</button>
+                  <button id="clearLogFolderBtn" type="button" class="btn btn-ghost btn-sm">Limpiar</button>
+                </div>
+              </div>
+
+              <details id="telemetryRulesDetails" class="collapsible">
+                <summary class="collapsible-summary">
+                  <span>Reglas Regex de telemetría (adaptable a cualquier RIP / REA)</span>
+                  <span class="summary-hint">Personalizar</span>
+                </summary>
+                <form id="telemetryRulesForm" class="form-stack rules-form" novalidate>
+                  <div class="field-group">
+                    <label for="inkRegexInput" class="field-label">Regex de tinta (<code>inkRegex</code>)</label>
+                    <input
+                      id="inkRegexInput"
+                      type="text"
+                      class="input mono-input"
+                      placeholder="Vacío = patrón por defecto (C/M/Y/K/W, ml, ink, tinta)"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="field-group">
+                    <label for="metersRegexInput" class="field-label">Regex de metros / área (<code>metersRegex</code>)</label>
+                    <input
+                      id="metersRegexInput"
+                      type="text"
+                      class="input mono-input"
+                      placeholder="Vacío = patrón por defecto (m², m2, sqm, metros)"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="field-group">
+                    <label for="progressRegexInput" class="field-label">Regex de progreso % (<code>progressRegex</code>)</label>
+                    <input
+                      id="progressRegexInput"
+                      type="text"
+                      class="input mono-input"
+                      placeholder="Vacío = patrón por defecto (grupo 1 = número 0-100)"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="form-actions">
+                    <button id="resetTelemetryRulesBtn" type="button" class="btn btn-ghost btn-sm">Restaurar defecto</button>
+                    <button id="saveTelemetryRulesBtn" type="submit" class="btn btn-blue btn-sm">Guardar reglas</button>
+                  </div>
+                </form>
+              </details>
+            </div>
+          </div>
+
+          <!-- Watchdog Card -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Watchdog de popups de error</h2>
+                <p class="card-desc">Detecta cada 8s diálogos de error, atasco o falta de tinta y avisa en Android y Web.</p>
+              </div>
+              <button id="checkPopupsBtn" type="button" class="btn btn-ghost btn-sm">Probar ahora</button>
+            </div>
+
+            <label class="toggle-row" for="watchdogEnabledCheckbox">
+              <input id="watchdogEnabledCheckbox" type="checkbox" class="toggle-input" />
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+              <span class="toggle-label">Activar vigilancia automática de errores (cada 8 s)</span>
+            </label>
+
+            <form id="watchdogForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="watchdogKeywordsInput" class="field-label">Palabras clave (separadas por coma)</label>
+                <input
+                  id="watchdogKeywordsInput"
+                  type="text"
+                  class="input mono-input"
+                  placeholder="error, jam, atasco, ink low, falta tinta, communication, head temp"
+                  autocomplete="off"
+                />
+              </div>
+              <button type="submit" class="btn btn-blue align-end">Guardar filtro</button>
+            </form>
+          </div>
+
+          <!-- Webcam URL Card -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Cámara web opcional (IP / MJPEG)</h2>
+                <p class="card-desc">URL compartida en presencia para monitorear físicamente la impresora desde Suite o Android.</p>
+              </div>
+            </div>
+            <form id="webcamForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="webcamUrlInput" class="field-label">URL de cámara</label>
+                <input
+                  id="webcamUrlInput"
+                  type="url"
+                  class="input mono-input"
+                  placeholder="Ej: http://192.168.1.50:8080/video"
+                  autocomplete="off"
+                />
+              </div>
+              <button type="submit" class="btn btn-blue align-end">Guardar URL</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- VIEW 4: MANTENIMIENTO Y BITÁCORA -->
+        <section id="view-maintenance" class="view-pane" role="tabpanel">
+          <header class="view-header">
+            <div>
+              <h1>Mantenimiento y Bitácora</h1>
+              <p class="view-subtitle">Limpieza preventiva de cabezal, m² impresos, voz TTS y registro multi-operador</p>
+            </div>
+          </header>
+
+          <!-- Maintenance Card -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Estado de cabezal y limpieza preventiva</h2>
+                <p id="maintLastCleanText" class="card-desc">Última limpieza: sin registro</p>
+              </div>
+              <span id="maintStatusPill" class="pill pill-success">Al día</span>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-box">
+                <span class="stat-label">Metros hoy</span>
+                <strong id="kpiMetersToday">0 m²</strong>
+              </div>
+              <div class="kpi-box">
+                <span class="stat-label">Metros totales</span>
+                <strong id="kpiMetersTotal">0 m²</strong>
+              </div>
+              <div class="kpi-box">
+                <span class="stat-label">Horas activas hoy</span>
+                <strong id="kpiHoursToday">0.0 h</strong>
+              </div>
+              <div class="kpi-box">
+                <span class="stat-label">Inactivo desde impresión</span>
+                <strong id="kpiIdleMins">--</strong>
+              </div>
+            </div>
+
+            <div class="maint-actions-row">
+              <button id="runCleaningBtn" type="button" class="btn btn-primary">Ejecutar limpieza</button>
+              <button id="registerCleaningBtn" type="button" class="btn btn-ghost">Registrar limpieza manual</button>
+            </div>
+
+            <div class="divider"></div>
+
+            <form id="maintenanceConfigForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="maintMacroSelect" class="field-label">Macro de limpieza de cabezal</label>
+                <select id="maintMacroSelect" class="input select-input">
+                  <option value="">Solo registro manual (sin macro)</option>
+                </select>
+              </div>
+              <div class="field-sm">
+                <label for="maintIntervalInput" class="field-label">Cada (horas)</label>
+                <input id="maintIntervalInput" type="number" min="1" max="72" value="6" class="input mono-input" />
+              </div>
+              <button type="submit" class="btn btn-blue align-end">Guardar</button>
+            </form>
+
+            <form id="logMetersForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="addMetersInput" class="field-label">Registrar m² impresos manualmente</label>
+                <input id="addMetersInput" type="number" step="0.1" min="0.1" max="500" placeholder="Ej: 4.5" class="input mono-input" />
+              </div>
+              <button type="submit" class="btn btn-success align-end">+ Sumar m²</button>
+            </form>
+          </div>
+
+          <!-- Voice TTS Card -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Confirmación por Voz (TTS)</h2>
+                <p class="card-desc">Anuncia en voz alta los comandos remotos recibidos desde Android o Visual Corp Suite.</p>
+              </div>
+              <button id="testTtsBtn" type="button" class="btn btn-ghost btn-sm">Probar voz</button>
+            </div>
+            <label class="toggle-row" for="voiceTtsCheckbox">
+              <input id="voiceTtsCheckbox" type="checkbox" class="toggle-input" />
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+              <span class="toggle-label">Hablar al recibir comandos remotos y alertas críticas</span>
+            </label>
+          </div>
+
+          <!-- Multi-Operator Audit Log -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div class="title-inline">
+                <h2>Bitácora de operadores</h2>
+                <span id="auditCountPill" class="pill pill-neutral">0 registros</span>
+              </div>
+              <button id="clearAuditBtn" type="button" class="btn btn-ghost btn-sm">Limpiar bitácora</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="audit-table">
+                <thead>
+                  <tr>
+                    <th>Hora</th>
+                    <th>Operador</th>
+                    <th>Origen</th>
+                    <th>Acción</th>
+                    <th>Estado</th>
+                    <th>Detalle</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody">
+                  <tr>
+                    <td colspan="6" class="empty-cell">Aún no hay comandos registrados en la bitácora.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <details class="collapsible">
+              <summary class="collapsible-summary">
+                <span>Registro técnico del puente (<span id="logsCountPill">0 eventos</span>)</span>
+                <span class="summary-hint">Ver / ocultar</span>
+              </summary>
+              <div class="tech-logs-bar">
+                <button id="clearLogsBtn" type="button" class="btn btn-ghost btn-sm">Limpiar log técnico</button>
+              </div>
+              <div id="logsContainer" class="logs-list" role="log" aria-live="polite">
+                <div class="empty-box">Esperando actividad del puente...</div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- VIEW 5: AJUSTES -->
+        <section id="view-settings" class="view-pane" role="tabpanel">
+          <header class="view-header">
+            <div>
+              <h1>Ajustes</h1>
+              <p class="view-subtitle">Identidad, emparejamiento rápido, ventana objetivo y actualizaciones</p>
+            </div>
+            <span id="printerIdPill" class="pill pill-mono">ID: --</span>
+          </header>
+
+          <!-- Identity & Pairing -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Identidad y emparejamiento</h2>
+                <p class="card-desc">Conecta este equipo con tu clave rápida <code>vc-letop://</code> o <code>vc-impresoras://</code>.</p>
+              </div>
+            </div>
+
+            <form id="identityForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="printerNameInput" class="field-label">Nombre de esta impresora</label>
+                <input id="printerNameInput" type="text" class="input" placeholder="Ej: Galaxy DX5 - Taller" autocomplete="off" />
+              </div>
+              <button id="saveIdentityBtn" type="submit" class="btn btn-blue align-end">Guardar nombre</button>
+            </form>
+
+            <form id="quickSetupForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="quickSetupInput" class="field-label">Clave rápida</label>
+                <input id="quickSetupInput" type="text" class="input mono-input" placeholder="vc-letop://setup?d=... o vc-impresoras://setup?d=..." autocomplete="off" />
+              </div>
+              <button id="applySetupBtn" type="submit" class="btn btn-primary align-end">Conectar</button>
+            </form>
+
+            <details id="manualSetupDetails" class="collapsible">
+              <summary class="collapsible-summary">
+                <span>Configuración manual de Supabase</span>
+                <span class="summary-hint">Mostrar / editar</span>
+              </summary>
+              <form id="manualConfigForm" class="grid-2" novalidate>
+                <div class="field-group">
+                  <label for="pairCodeInput" class="field-label">Código de emparejamiento</label>
+                  <input id="pairCodeInput" type="text" class="input mono-input" autocomplete="off" />
+                </div>
+                <div class="field-group">
+                  <label for="supabaseUrlInput" class="field-label">URL de Supabase</label>
+                  <input id="supabaseUrlInput" type="url" class="input mono-input" autocomplete="off" />
+                </div>
+                <div class="field-group span-2">
+                  <label for="supabaseKeyInput" class="field-label">Key pública (anon)</label>
+                  <div class="input-with-action">
+                    <input id="supabaseKeyInput" type="password" class="input mono-input" autocomplete="off" />
+                    <button id="toggleKeyVisibilityBtn" type="button" class="btn btn-ghost btn-sm">Mostrar</button>
+                  </div>
+                </div>
+                <div class="form-actions span-2">
+                  <button id="saveManualConfigBtn" type="submit" class="btn btn-blue btn-sm">Guardar conexión</button>
+                </div>
+              </form>
+            </details>
+          </div>
+
+          <!-- Target Window Picker -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Ventana del programa de impresión</h2>
+                <p class="card-desc">Elige un preset de fábrica RIP o selecciona la ventana abierta en 1 clic.</p>
+              </div>
+              <button id="detectWindowsBtn" type="button" class="btn btn-primary btn-sm">Detectar ventanas abiertas</button>
+            </div>
+
+            <form id="ripPresetForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="ripPresetSelect" class="field-label">Preset de fábrica del software RIP</label>
+                <select id="ripPresetSelect" class="input select-input">
+                  <option value="letop_galaxy">LETOP / Galaxy</option>
+                  <option value="printexp_hoson">PrintExp / Hoson</option>
+                  <option value="maintop">Maintop</option>
+                  <option value="photoprint_flexi">PhotoPrint / Flexi</option>
+                  <option value="ultraprint_byhx">UltraPrint / BYHX</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+              </div>
+              <button id="applyRipPresetBtn" type="submit" class="btn btn-blue align-end">Aplicar preset</button>
+            </form>
+
+            <div id="targetProfileSummary" class="mono-box">
+              Sin programa vinculado todavía. Pulsa «Detectar ventanas abiertas».
+            </div>
+
+            <div id="windowsPickerPanel" class="windows-picker hidden">
+              <div class="picker-head">
+                <strong>Ventanas abiertas en Windows</strong>
+                <button id="closeWindowsPickerBtn" type="button" class="btn btn-ghost btn-sm">Cerrar</button>
+              </div>
+              <div id="windowsList" class="windows-list"></div>
+            </div>
+
+            <details id="advancedTargetDetails" class="collapsible">
+              <summary class="collapsible-summary">
+                <span>Perfil avanzado (proceso, título, clase y .exe opcional)</span>
+                <span class="summary-hint">Editar</span>
+              </summary>
+              <form id="letopSettingsForm" class="grid-2" novalidate>
+                <div class="field-group">
+                  <label for="processNameInput" class="field-label">Proceso (sin .exe)</label>
+                  <input id="processNameInput" type="text" class="input mono-input" placeholder="Ej: PrintExp, LETOP" autocomplete="off" />
+                </div>
+                <div class="field-group">
+                  <label for="windowMatchInput" class="field-label">Filtro de título</label>
+                  <input id="windowMatchInput" type="text" class="input" placeholder="LETOP" autocomplete="off" />
+                </div>
+                <div class="field-group">
+                  <label for="classNameInput" class="field-label">Clase Win32 (opcional)</label>
+                  <input id="classNameInput" type="text" class="input mono-input" autocomplete="off" />
+                </div>
+                <div class="field-group">
+                  <label for="exePathInput" class="field-label">Ejecutable .exe (opcional)</label>
+                  <div class="input-with-action">
+                    <input id="exePathInput" type="text" class="input mono-input" placeholder="Opcional" autocomplete="off" />
+                    <button id="browseExeBtn" type="button" class="btn btn-ghost btn-sm">Examinar...</button>
+                  </div>
+                </div>
+                <div class="form-actions span-2">
+                  <button id="saveLetopSettingsBtn" type="submit" class="btn btn-blue btn-sm">Guardar perfil</button>
+                </div>
+              </form>
+            </details>
+          </div>
+
+          <!-- System & Updates -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Sistema y auto-actualización</h2>
+                <p class="card-desc">Visual Corp Impresoras v2.1.0 · GitHub Releases</p>
+              </div>
+              <div class="header-actions">
+                <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
+                <button id="installUpdateBtn" type="button" class="btn btn-success btn-sm hidden">Reiniciar e instalar</button>
+              </div>
+            </div>
+
+            <div class="toggles-stack">
               <label class="toggle-row" for="autoLaunchCheckbox">
                 <input id="autoLaunchCheckbox" type="checkbox" class="toggle-input" />
-                <span class="toggle-track" aria-hidden="true">
-                  <span class="toggle-thumb"></span>
-                </span>
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
                 <span class="toggle-label">Iniciar automáticamente con Windows</span>
               </label>
 
-              <button id="saveLetopSettingsBtn" type="submit" class="duo-btn duo-btn-blue">
-                Guardar configuración de LETOP
-              </button>
+              <label class="toggle-row" for="soundOnCommandCheckbox">
+                <input id="soundOnCommandCheckbox" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label">Sonido corto al recibir comando remoto</span>
+              </label>
             </div>
-          </form>
-        </section>
 
-        <!-- 3. Calibrar botones de LETOP -->
-        <section class="glass-card section-card" aria-labelledby="section-calibrate-title">
-          <div class="section-head">
-            <span class="step-badge step-green" aria-hidden="true">3</span>
-            <div class="section-title-wrap">
-              <h2 id="section-calibrate-title">3. Calibrar botones de LETOP</h2>
-              <p class="section-desc">
-                Abre LETOP visible en la pantalla, pulsa <strong>Calibrar en 3s</strong> y coloca el puntero sobre el botón correspondiente antes de que el conteo llegue a cero.
-              </p>
+            <div id="updateBanner" class="update-banner hidden" role="status" aria-live="polite">
+              <span id="updateBannerText"></span>
+              <div id="updateProgressTrack" class="progress-track hidden" aria-hidden="true">
+                <div id="updateProgressBar" class="progress-bar"></div>
+              </div>
             </div>
           </div>
 
-          <div class="calibration-grid">
-            <!-- Play / Print -->
-            <article class="calib-card calib-play" data-button-key="play">
-              <div class="calib-card-top">
-                <div class="calib-title-group">
-                  <span class="calib-icon icon-play" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                      <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.8-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z" />
-                    </svg>
-                  </span>
-                  <div>
-                    <h3>Play / Print</h3>
-                    <span class="calib-sub">Iniciar impresión</span>
-                  </div>
-                </div>
-                <span class="pill pill-neutral calib-status-pill" data-role="status">Pendiente</span>
+          <!-- Profile Portability & Self-Diagnostics -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Perfil portable y auto-diagnóstico</h2>
+                <p class="card-desc">Clona una configuración probada (.vcprinter.json, sin credenciales Supabase) o mide la latencia real Win32.</p>
               </div>
-
-              <div class="calib-coords" data-role="coords">Sin calibrar todavía</div>
-              <div class="calib-countdown hidden" data-role="countdown" aria-live="assertive"></div>
-
-              <div class="calib-actions">
-                <button type="button" class="duo-btn duo-btn-success" data-action="calibrate">
-                  Calibrar en 3s
-                </button>
-                <button type="button" class="duo-btn duo-btn-ghost" data-action="test" disabled>
-                  Probar clic
-                </button>
-                <button
-                  type="button"
-                  class="duo-btn duo-btn-ghost duo-btn-sm hidden"
-                  data-action="clear"
-                  title="Borrar calibración"
-                >
-                  Borrar
-                </button>
+              <div class="header-actions">
+                <button id="exportProfileBtn" type="button" class="btn btn-ghost btn-sm">Exportar perfil</button>
+                <button id="importProfileBtn" type="button" class="btn btn-ghost btn-sm">Importar perfil</button>
+                <button id="runDiagnosticsBtn" type="button" class="btn btn-primary btn-sm">Auto-diagnóstico y latencia</button>
               </div>
-            </article>
-
-            <!-- Pausa / Continuar -->
-            <article class="calib-card calib-pause" data-button-key="pause_resume">
-              <div class="calib-card-top">
-                <div class="calib-title-group">
-                  <span class="calib-icon icon-pause" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                      <rect x="6" y="5" width="4.5" height="14" rx="1.4" />
-                      <rect x="13.5" y="5" width="4.5" height="14" rx="1.4" />
-                    </svg>
-                  </span>
-                  <div>
-                    <h3>Pausa / Continuar</h3>
-                    <span class="calib-sub">Pausar o reanudar trabajo</span>
-                  </div>
-                </div>
-                <span class="pill pill-neutral calib-status-pill" data-role="status">Pendiente</span>
-              </div>
-
-              <div class="calib-coords" data-role="coords">Sin calibrar todavía</div>
-              <div class="calib-countdown hidden" data-role="countdown" aria-live="assertive"></div>
-
-              <div class="calib-actions">
-                <button type="button" class="duo-btn duo-btn-blue" data-action="calibrate">
-                  Calibrar en 3s
-                </button>
-                <button type="button" class="duo-btn duo-btn-ghost" data-action="test" disabled>
-                  Probar clic
-                </button>
-                <button
-                  type="button"
-                  class="duo-btn duo-btn-ghost duo-btn-sm hidden"
-                  data-action="clear"
-                  title="Borrar calibración"
-                >
-                  Borrar
-                </button>
-              </div>
-            </article>
-
-            <!-- Cancelar -->
-            <article class="calib-card calib-cancel" data-button-key="cancel">
-              <div class="calib-card-top">
-                <div class="calib-title-group">
-                  <span class="calib-icon icon-cancel" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                      <rect x="6" y="6" width="12" height="12" rx="2.4" />
-                    </svg>
-                  </span>
-                  <div>
-                    <h3>Cancelar</h3>
-                    <span class="calib-sub">Detener impresión</span>
-                  </div>
-                </div>
-                <span class="pill pill-neutral calib-status-pill" data-role="status">Pendiente</span>
-              </div>
-
-              <div class="calib-coords" data-role="coords">Sin calibrar todavía</div>
-              <div class="calib-countdown hidden" data-role="countdown" aria-live="assertive"></div>
-
-              <div class="calib-actions">
-                <button type="button" class="duo-btn duo-btn-danger" data-action="calibrate">
-                  Calibrar en 3s
-                </button>
-                <button type="button" class="duo-btn duo-btn-ghost" data-action="test" disabled>
-                  Probar clic
-                </button>
-                <button
-                  type="button"
-                  class="duo-btn duo-btn-ghost duo-btn-sm hidden"
-                  data-action="clear"
-                  title="Borrar calibración"
-                >
-                  Borrar
-                </button>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <!-- Registro en vivo -->
-        <section class="glass-card section-card" aria-labelledby="section-logs-title">
-          <div class="section-head">
-            <div class="section-title-wrap">
-              <div class="log-title-row">
-                <h2 id="section-logs-title">Registro en vivo</h2>
-                <span id="logsCountPill" class="pill pill-neutral">0 eventos</span>
-              </div>
-              <p class="section-desc">
-                Comandos recibidos desde el celular o Visual Corp Web, clics ejecutados y estado del puente.
-              </p>
             </div>
-            <button id="clearLogsBtn" type="button" class="duo-btn duo-btn-ghost duo-btn-sm">
-              Limpiar
-            </button>
-          </div>
 
-          <div id="logsContainer" class="logs-list" role="log" aria-live="polite">
-            <div class="logs-empty">Esperando actividad del puente...</div>
+            <div id="diagnosticsOutput" class="mono-box hidden" role="status" aria-live="polite"></div>
           </div>
         </section>
       </main>

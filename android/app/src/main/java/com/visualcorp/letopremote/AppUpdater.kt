@@ -18,7 +18,8 @@ import java.util.concurrent.Executors
 data class UpdateInfo(
     val latestVersion: String,
     val downloadUrl: String,
-    val releaseNotes: String
+    val releaseNotes: String,
+    val assetSizeBytes: Long = 0L
 )
 
 object AppUpdater {
@@ -41,9 +42,9 @@ object AppUpdater {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            info.versionName ?: "1.0.0"
+            info.versionName ?: "2.1.0"
         } catch (_: Exception) {
-            "1.0.0"
+            "2.1.0"
         }
     }
 
@@ -84,7 +85,7 @@ object AppUpdater {
                     connectTimeout = 7000
                     readTimeout = 7000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "VisualCorpLetopRemote/$installed")
+                    setRequestProperty("User-Agent", "VisualCorpImpresoras/$installed")
                 }
 
                 val code = connection.responseCode
@@ -103,17 +104,21 @@ object AppUpdater {
                 val assets = json.optJSONArray("assets")
 
                 var apkUrl = ""
+                var apkSize = 0L
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
                         val name = asset.optString("name", "")
                         val url = asset.optString("browser_download_url", "")
+                        val size = asset.optLong("size", 0L)
                         if (name.equals(PREFERRED_APK_NAME, ignoreCase = true) && url.isNotEmpty()) {
                             apkUrl = url
+                            apkSize = size
                             break
                         }
                         if (apkUrl.isEmpty() && name.endsWith(".apk", ignoreCase = true) && url.isNotEmpty()) {
                             apkUrl = url
+                            apkSize = size
                         }
                     }
                 }
@@ -131,7 +136,8 @@ object AppUpdater {
                             UpdateInfo(
                                 latestVersion = cleanRemote,
                                 downloadUrl = apkUrl,
-                                releaseNotes = notes
+                                releaseNotes = notes,
+                                assetSizeBytes = apkSize
                             ),
                             null
                         )
@@ -235,7 +241,7 @@ object AppUpdater {
                 instanceFollowRedirects = true
                 connectTimeout = 15000
                 readTimeout = 20000
-                setRequestProperty("User-Agent", "VisualCorpLetopRemoteUpdater")
+                setRequestProperty("User-Agent", "VisualCorpImpresorasUpdater")
             }
             val status = conn.responseCode
             if (status in listOf(

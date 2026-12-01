@@ -1,10 +1,11 @@
 {
   "name": "visualcorp-letop-bridge",
-  "version": "1.0.0",
-  "description": "Puente Windows para controlar LETOP (Galaxy) desde Visual Corp Suite y celular Android",
+  "version": "2.1.0",
+  "description": "Puente Windows multi-impresora para controlar programas de impresión desde Visual Corp Suite y celular Android",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node scripts/test-bridge.mjs",
     "dist": "electron-builder --win",
     "publish": "electron-builder --win --publish always"
   },
@@ -19,8 +20,8 @@
   },
   "build": {
     "appId": "com.visualcorp.letopbridge",
-    "productName": "Visual Corp LETOP Bridge",
-    "artifactName": "Visual-Corp-LETOP-Bridge-Setup-${version}.${ext}",
+    "productName": "Visual Corp Impresoras",
+    "artifactName": "Visual-Corp-Impresoras-Setup-${version}.${ext}",
     "publish": [
       {
         "provider": "github",
@@ -31,7 +32,10 @@
     ],
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!**/*.map",
+      "!node_modules/**/*.map",
+      "!node_modules/**/test/**"
     ],
     "extraResources": [
       "scripts/win32-letop.ps1"
