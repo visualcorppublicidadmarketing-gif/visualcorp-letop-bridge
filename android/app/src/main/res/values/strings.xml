@@ -109,4 +109,7 @@
     <string name="widget_btn_pause">Pausar / Continuar</string>
     <string name="widget_btn_open">Abrir</string>
     <string name="widget_status_ready">Listo · 1 toque</string>
+
+    <!-- Crédito discreto -->
+    <string name="developer_credit">Desarrollado por Esteban Nicola · estebanico.com</string>
 </resources>

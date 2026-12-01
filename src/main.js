@@ -28,16 +28,32 @@ const VALID_STEP_TYPES = new Set(['action', 'macro', 'hotkey', 'wait', 'launch_a
 const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
 const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
-  'focus_app', 'inspect_app', 'capture_screenshot', 'run_maintenance', 'dismiss_alert',
+  'focus_app', 'inspect_app', 'capture_screenshot', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
 ]);
 const VALID_REMOTE_SOURCES = new Set([
   'web', 'android-button', 'android-volume-1x', 'android-volume-2x', 'android-volume-3x',
 ]);
 const PRESENCE_INTERVAL_MS = 10000;
 const PRESENCE_HEARTBEAT_MS = 25000;
+const DEVICE_HEARTBEAT_INTERVAL_MS = 60000;
 const STATUS_POLL_INTERVAL_MS = 10000;
 const WATCHDOG_INTERVAL_MS = 8000;
+const DISK_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
+const PC_USAGE_ROLES = {
+  diseno_grafico: 'Diseño Gráfico y Vectorial',
+  diseno_3d_video: 'Diseño 3D / Video / Render',
+  impresion_rip: 'Impresión Gran Formato / RIP',
+  corte_cnc_laser: 'Corte Láser / CNC / Plotter',
+  ventas_atencion: 'Ventas / Atención al Cliente',
+  administracion: 'Administración / Contabilidad',
+  taller_produccion: 'Producción / Taller',
+  general: 'Oficina / Uso General',
+};
+const EXTERNAL_URL_WHITELIST = [
+  'https://estebanico.com',
+  'https://github.com/visualcorppublicidadmarketing-gif/',
+];
 const MAX_PROCESSED_COMMANDS = 250;
 const MAX_LOGS = 150;
 const MAX_AUDIT_LOG = 100;
@@ -409,6 +425,11 @@ const DEFAULT_CONFIG = {
   activePrinterTargetId: '',
   triggerBindings: [],
   auditLog: [],
+  pcUsageRole: 'impresion_rip',
+  pcUsageNotes: '',
+  autoSwitchProfile: false,
+  lastHardwareFingerprint: '',
+  lastHardwareSnapshot: null,
 };
 
 if (electronModule && app) {
@@ -422,8 +443,616 @@ if (electronModule && app) {
   }
 }
 
+function isUuid(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''));
+}
+
+function validateDurableCommandSourceIdentity(row) {
+  const source = String(row?.source || '').trim();
+  if (!VALID_REMOTE_SOURCES.has(source)) {
+    return { ok: false, message: 'El origen de la orden no está permitido.' };
+  }
+  const controllerId = String(row?.controller_device_id || '').trim();
+  const requestedBy = String(row?.requested_by || '').trim();
+  if (source === 'web') {
+    if (controllerId && !isUuid(controllerId)) {
+      return { ok: false, message: 'El dispositivo de control no es válido.' };
+    }
+    if (!isUuid(requestedBy)) {
+      return { ok: false, message: 'El usuario solicitante web no es válido.' };
+    }
+    return { ok: true };
+  }
+  if (!isUuid(controllerId)) {
+    return { ok: false, message: 'El dispositivo de control no es válido.' };
+  }
+  return { ok: true };
+}
+
+function sanitizeUsageRole(role) {
+  const key = String(role || '').trim();
+  return Object.prototype.hasOwnProperty.call(PC_USAGE_ROLES, key) ? key : 'impresion_rip';
+}
+
+function isAllowedExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:') return false;
+    return EXTERNAL_URL_WHITELIST.some((allowed) => {
+      if (allowed.endsWith('/')) {
+        return parsed.href.startsWith(allowed);
+      }
+      return parsed.origin === allowed;
+    });
+  } catch {
+    return false;
+  }
+}
+
+function normalizeHardwareLabel(val) {
+  return String(val || '').trim().replace(/\s+/g, ' ');
+}
+
+function extractPhysicalHardwareParts(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cpu = src.cpu && typeof src.cpu === 'object' ? src.cpu : {};
+  const ram = src.ram && typeof src.ram === 'object' ? src.ram : {};
+  const mb = src.motherboard && typeof src.motherboard === 'object' ? src.motherboard : {};
+  const storage = src.storage && typeof src.storage === 'object' ? src.storage : {};
+  const network = src.network && typeof src.network === 'object' ? src.network : {};
+
+  const gpus = (Array.isArray(src.gpus) ? src.gpus : [])
+    .map((g) => ({
+      name: normalizeHardwareLabel(g?.name || ''),
+      vramGb: Math.round(Number(g?.vramGb || 0) * 10) / 10,
+    }))
+    .filter((g) => g.name.length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.vramGb - b.vramGb);
+
+  const physicalDisks = (Array.isArray(storage.physicalDisks) ? storage.physicalDisks : [])
+    .map((d) => ({
+      friendlyName: normalizeHardwareLabel(d?.friendlyName || ''),
+      mediaType: normalizeHardwareLabel(d?.mediaType || ''),
+      sizeGb: Math.round(Number(d?.sizeGb || 0) * 10) / 10,
+    }))
+    .filter((d) => d.friendlyName.length > 0 || d.sizeGb > 0)
+    .sort((a, b) => a.friendlyName.localeCompare(b.friendlyName) || a.mediaType.localeCompare(b.mediaType) || a.sizeGb - b.sizeGb);
+
+  const networkAdapters = (Array.isArray(network.adapters) ? network.adapters : [])
+    .map((a) => ({
+      name: normalizeHardwareLabel(a?.name || ''),
+      linkSpeedMbps: Math.round(Number(a?.linkSpeedMbps || 0)),
+    }))
+    .filter((a) => a.name.length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.linkSpeedMbps - b.linkSpeedMbps);
+
+  return {
+    cpu: {
+      name: normalizeHardwareLabel(cpu.name || ''),
+      cores: Math.round(Number(cpu.cores || 0)),
+      threads: Math.round(Number(cpu.logicalProcessors || cpu.threads || 0)),
+    },
+    ram: {
+      totalGb: Math.round(Number(ram.totalGb || 0) * 2) / 2,
+      memoryType: normalizeHardwareLabel(ram.memoryType || ''),
+      slotsUsed: Math.round(Number(ram.slotsUsed || 0)),
+    },
+    gpus,
+    motherboard: {
+      manufacturer: normalizeHardwareLabel(mb.manufacturer || ''),
+      product: normalizeHardwareLabel(mb.product || ''),
+    },
+    physicalDisks,
+    networkAdapters,
+  };
+}
+
+function computeHardwareFingerprint(raw) {
+  const parts = extractPhysicalHardwareParts(raw);
+  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function diffItemMultiset(prevItems, nextItems, keyFn) {
+  const prevCounts = new Map();
+  const prevSample = new Map();
+  for (const item of prevItems) {
+    const k = keyFn(item);
+    prevCounts.set(k, (prevCounts.get(k) || 0) + 1);
+    if (!prevSample.has(k)) prevSample.set(k, item);
+  }
+  const nextCounts = new Map();
+  const nextSample = new Map();
+  for (const item of nextItems) {
+    const k = keyFn(item);
+    nextCounts.set(k, (nextCounts.get(k) || 0) + 1);
+    if (!nextSample.has(k)) nextSample.set(k, item);
+  }
+
+  const added = [];
+  const removed = [];
+  for (const [k, count] of nextCounts.entries()) {
+    const delta = count - (prevCounts.get(k) || 0);
+    for (let i = 0; i < delta; i += 1) added.push(nextSample.get(k));
+  }
+  for (const [k, count] of prevCounts.entries()) {
+    const delta = count - (nextCounts.get(k) || 0);
+    for (let i = 0; i < delta; i += 1) removed.push(prevSample.get(k));
+  }
+  return { added, removed };
+}
+
+function computeHardwareDiff(prevRaw, nextRaw) {
+  if (!prevRaw || typeof prevRaw !== 'object') {
+    return ['Primer registro inicial de hardware'];
+  }
+  const prev = extractPhysicalHardwareParts(prevRaw);
+  const next = extractPhysicalHardwareParts(nextRaw);
+  const changes = [];
+
+  if (prev.cpu.name !== next.cpu.name || prev.cpu.cores !== next.cpu.cores || prev.cpu.threads !== next.cpu.threads) {
+    changes.push(
+      `CPU: ${prev.cpu.name || 'Desconocido'} (${prev.cpu.cores}C/${prev.cpu.threads}H) -> ${next.cpu.name || 'Desconocido'} (${next.cpu.cores}C/${next.cpu.threads}H)`
+    );
+  }
+
+  if (prev.ram.totalGb !== next.ram.totalGb) {
+    changes.push(`RAM: ${prev.ram.totalGb} GB -> ${next.ram.totalGb} GB`);
+  } else if (prev.ram.memoryType !== next.ram.memoryType || prev.ram.slotsUsed !== next.ram.slotsUsed) {
+    changes.push(
+      `RAM: ${prev.ram.totalGb} GB ${prev.ram.memoryType || 'Desconocido'} (${prev.ram.slotsUsed} slots) -> ${next.ram.totalGb} GB ${next.ram.memoryType || 'Desconocido'} (${next.ram.slotsUsed} slots)`
+    );
+  }
+
+  const prevMb = `${prev.motherboard.manufacturer} ${prev.motherboard.product}`.trim();
+  const nextMb = `${next.motherboard.manufacturer} ${next.motherboard.product}`.trim();
+  if (prevMb !== nextMb) {
+    changes.push(`Placa madre: ${prevMb || 'Desconocida'} -> ${nextMb || 'Desconocida'}`);
+  }
+
+  const gpuDiff = diffItemMultiset(prev.gpus, next.gpus, (g) => `${g.name}|${g.vramGb}`);
+  for (const g of gpuDiff.removed) {
+    changes.push(`GPU retirada: ${g.name}${g.vramGb ? ` (${g.vramGb} GB)` : ''}`);
+  }
+  for (const g of gpuDiff.added) {
+    changes.push(`Nueva GPU: ${g.name}${g.vramGb ? ` (${g.vramGb} GB)` : ''}`);
+  }
+
+  const diskDiff = diffItemMultiset(
+    prev.physicalDisks,
+    next.physicalDisks,
+    (d) => `${d.friendlyName}|${d.mediaType}|${d.sizeGb}`
+  );
+  for (const d of diskDiff.removed) {
+    const label = [d.friendlyName || 'Disco', d.mediaType, d.sizeGb ? `${d.sizeGb} GB` : ''].filter(Boolean).join(' ');
+    changes.push(`Disco retirado: ${label}`);
+  }
+  for (const d of diskDiff.added) {
+    const label = [d.friendlyName || 'Disco', d.mediaType, d.sizeGb ? `${d.sizeGb} GB` : ''].filter(Boolean).join(' ');
+    changes.push(`Nuevo disco: ${label}`);
+  }
+
+  const prevNetMap = new Map();
+  for (const a of prev.networkAdapters) {
+    if (!prevNetMap.has(a.name)) prevNetMap.set(a.name, a);
+  }
+  const nextNetMap = new Map();
+  for (const a of next.networkAdapters) {
+    if (!nextNetMap.has(a.name)) nextNetMap.set(a.name, a);
+  }
+  for (const [name, pNet] of prevNetMap.entries()) {
+    const nNet = nextNetMap.get(name);
+    if (!nNet) {
+      changes.push(`Adaptador de red retirado: ${name}`);
+    } else if (pNet.linkSpeedMbps !== nNet.linkSpeedMbps) {
+      changes.push(`Red ${name}: ${pNet.linkSpeedMbps} Mbps -> ${nNet.linkSpeedMbps} Mbps`);
+    }
+  }
+  for (const [name, nNet] of nextNetMap.entries()) {
+    if (!prevNetMap.has(name)) {
+      changes.push(`Nuevo adaptador de red: ${name}${nNet.linkSpeedMbps ? ` (${nNet.linkSpeedMbps} Mbps)` : ''}`);
+    }
+  }
+
+  return changes;
+}
+
+function evaluateHardwareAudit(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cpu = src.cpu && typeof src.cpu === 'object' ? src.cpu : {};
+  const ram = src.ram && typeof src.ram === 'object' ? src.ram : {};
+  const gpus = Array.isArray(src.gpus) ? src.gpus : [];
+  const mb = src.motherboard && typeof src.motherboard === 'object' ? src.motherboard : {};
+  const storage = src.storage && typeof src.storage === 'object' ? src.storage : {};
+  const physicalDisks = Array.isArray(storage.physicalDisks) ? storage.physicalDisks : [];
+  const volumes = Array.isArray(storage.volumes) ? storage.volumes : [];
+  const network = src.network && typeof src.network === 'object' ? src.network : {};
+  const adapters = Array.isArray(network.adapters) ? network.adapters : [];
+  const osInfo = src.os && typeof src.os === 'object' ? src.os : {};
+  const collectedAt = src.collectedAt ? String(src.collectedAt) : new Date().toISOString();
+
+  const recommendations = [];
+  const pushRec = (component, severity, title, reason, suggestedPurchase) => {
+    recommendations.push({ component, severity, title, reason, suggestedPurchase });
+  };
+
+  // 1. CPU (20%)
+  const cpuCores = Number(cpu.cores || 0);
+  const cpuLogical = Number(cpu.logicalProcessors || 0);
+  const cpuClock = Number(cpu.maxClockMhz || 0);
+  const cpuName = String(cpu.name || 'Desconocido').trim();
+  const isVeryOldCpu = /(Core\(TM\)\s*2|Pentium|Celeron|Sempron|Athlon\s*(?:II|X2|64|XP)|FX-[468]\d{3}|i[357]-[23]\d{3})/i.test(cpuName);
+  const isOlderPlatformCpu = /(i[357]-[4567]\d{3}|A[468]-\d|A10-\d)/i.test(cpuName);
+  let cpuGrade = 'optimo';
+  let cpuScore = 96;
+  if (cpuCores <= 0) {
+    cpuGrade = 'atencion';
+    cpuScore = 50;
+  } else if (cpuCores < 4 && (isVeryOldCpu || cpuCores <= 2)) {
+    cpuGrade = 'critico';
+    cpuScore = 25;
+    pushRec(
+      'cpu',
+      'alta',
+      `Procesador limitado (${cpuCores} núcleos)`,
+      `${cpuName || 'CPU actual'} tiene pocos núcleos o arquitectura muy antigua para RIP e impresión continua.`,
+      'Actualizar plataforma a procesador de al menos 4-6 núcleos modernos (ej. Intel Core i5 12va+ o AMD Ryzen 5 5500+).'
+    );
+  } else if (isVeryOldCpu) {
+    cpuGrade = 'critico';
+    cpuScore = 30;
+    pushRec(
+      'cpu',
+      'alta',
+      'Plataforma de procesador obsoleta',
+      `${cpuName} pertenece a una generación antigua con menor eficiencia para tareas de RIP y diseño.`,
+      'Renovar kit placa madre + CPU moderno (Core i5 / Ryzen 5) + RAM DDR4/DDR5.'
+    );
+  } else if (cpuCores < 4 || isOlderPlatformCpu) {
+    cpuGrade = 'atencion';
+    cpuScore = 58;
+    pushRec(
+      'cpu',
+      'media',
+      cpuCores < 4 ? `CPU de ${cpuCores} núcleos` : 'Procesador de generación anterior',
+      `${cpuName} puede presentar cuellos de botella al procesar archivos pesados en paralelo.`,
+      'Considerar actualización a CPU de 6+ núcleos en próxima renovación del puesto.'
+    );
+  } else if (cpuCores < 6) {
+    cpuGrade = 'aceptable';
+    cpuScore = 80;
+  }
+
+  // 2. RAM (25%)
+  const ramGb = Number(ram.totalGb || 0);
+  const memType = String(ram.memoryType || 'Desconocido').trim();
+  const ramSpeed = Number(ram.speedMhz || 0);
+  const slotsUsed = Number(ram.slotsUsed || 0);
+  const slotsTotal = Number(ram.slotsTotal || 0);
+  const isOldDdr = /^(DDR|DDR2|DDR3|LPDDR2|LPDDR3)\b/i.test(memType);
+  let ramGrade = 'optimo';
+  let ramScore = 100;
+  if (ramGb > 0 && ramGb < 7.5) {
+    ramGrade = 'critico';
+    ramScore = 25;
+    pushRec(
+      'ram',
+      'alta',
+      `Memoria RAM insuficiente (${ramGb} GB)`,
+      'Menos de 8 GB obliga a usar archivo de paginación en disco y provoca lentitud o cierres del RIP.',
+      isOldDdr
+        ? `Kit de actualización a 16 GB DDR4/DDR5 (la plataforma actual usa ${memType}).`
+        : `Ampliar memoria RAM a mínimo 16 GB ${memType !== 'Desconocido' ? memType : 'DDR4'}.`
+    );
+  } else if (isOldDdr) {
+    ramGrade = 'atencion';
+    ramScore = 48;
+    pushRec(
+      'ram',
+      'alta',
+      `Memoria ${memType} obsoleta (${ramGb} GB)`,
+      `La tecnología ${memType} tiene bajo ancho de banda y limita la vida útil de la placa y procesador.`,
+      'Planificar renovación de placa madre, CPU y 16 GB+ de memoria DDR4/DDR5.'
+    );
+  } else if (ramGb > 0 && ramGb < 15.5) {
+    ramGrade = 'atencion';
+    ramScore = 62;
+    pushRec(
+      'ram',
+      'media',
+      `RAM justa para diseño y RIP (${ramGb} GB)`,
+      '8 GB son suficientes solo para tareas básicas; con Corel/Illustrator + RIP abiertos puede saturarse.',
+      `Agregar módulo compatible (${memType !== 'Desconocido' ? memType : 'DDR4'}${ramSpeed ? ` ${ramSpeed} MHz` : ''}) para llegar a 16 GB o 32 GB.`
+    );
+  } else if (ramGb < 31) {
+    ramGrade = 'aceptable';
+    ramScore = 85;
+  }
+
+  // 3. Storage (25%)
+  const unhealthyDisk = physicalDisks.find((d) => {
+    const h = String(d?.healthStatus || '').trim();
+    return h && !/^(healthy|ok)$/i.test(h);
+  });
+  const sysDisk = physicalDisks.find((d) => d?.isSystemDisk === true);
+  const hasAnySsd = physicalDisks.some((d) => /SSD|NVMe/i.test(`${d?.mediaType || ''} ${d?.busType || ''} ${d?.friendlyName || ''}`));
+  const systemOnHdd = sysDisk
+    ? /HDD/i.test(String(sysDisk.mediaType || ''))
+    : (physicalDisks.length > 0 && !hasAnySsd);
+  const sysVol = volumes.find((v) => v?.isSystemDrive) || volumes[0] || null;
+  const lowSysVol = sysVol && Number.isFinite(Number(sysVol.freePercent)) && Number(sysVol.freePercent) < 15;
+  const critSysVol = sysVol && Number.isFinite(Number(sysVol.freePercent)) && Number(sysVol.freePercent) < 10;
+  const lowOtherVols = volumes.filter(
+    (v) => !v?.isSystemDrive && Number.isFinite(Number(v?.freePercent)) && Number(v.freePercent) < 15
+  );
+
+  let storageGrade = 'optimo';
+  let storageScore = 96;
+  if (unhealthyDisk) {
+    storageGrade = 'critico';
+    storageScore = 15;
+    pushRec(
+      'storage',
+      'alta',
+      `Fallo o alerta SMART en disco (${unhealthyDisk.friendlyName || 'Disco'})`,
+      `Estado reportado: ${unhealthyDisk.healthStatus}. Riesgo alto de pérdida de trabajos y configuración.`,
+      'Respaldar de inmediato y comprar SSD NVMe/SATA de reemplazo (500 GB o 1 TB).'
+    );
+  }
+  if (systemOnHdd) {
+    storageGrade = 'critico';
+    storageScore = Math.min(storageScore, 30);
+    pushRec(
+      'storage',
+      'alta',
+      'Sistema operativo en disco mecánico (HDD)',
+      'Windows y el software RIP tardan mucho más en iniciar, hacer spooling y responder bajo carga.',
+      'Comprar SSD NVMe M.2 o SATA de 500 GB / 1 TB para migrar el sistema operativo y programas.'
+    );
+  }
+  if (critSysVol) {
+    storageGrade = 'critico';
+    storageScore = Math.min(storageScore, 35);
+    pushRec(
+      'storage',
+      'alta',
+      `Disco de sistema casi lleno (${sysVol.driveLetter} ${sysVol.freePercent}% libre)`,
+      `Solo quedan ${sysVol.freeGb} GB libres en ${sysVol.driveLetter}; el RIP necesita espacio temporal para archivos grandes.`,
+      'Liberar archivos antiguos o instalar SSD de mayor capacidad (1 TB).'
+    );
+  } else if (lowSysVol) {
+    if (storageGrade !== 'critico') storageGrade = 'atencion';
+    storageScore = Math.min(storageScore, 60);
+    pushRec(
+      'storage',
+      'media',
+      `Poco espacio libre en disco del sistema (${sysVol.driveLetter} ${sysVol.freePercent}%)`,
+      `Quedan ${sysVol.freeGb} GB libres; por debajo del 15% el rendimiento del SSD y del spooler cae.`,
+      'Depurar descargas/temporales o ampliar almacenamiento con SSD de 1 TB.'
+    );
+  } else if (lowOtherVols.length) {
+    if (storageGrade === 'optimo') storageGrade = 'aceptable';
+    storageScore = Math.min(storageScore, 78);
+    const vNames = lowOtherVols.map((v) => `${v.driveLetter} (${v.freePercent}%)`).join(', ');
+    pushRec(
+      'storage',
+      'media',
+      `Poco espacio libre en volumen de datos (${vNames})`,
+      'Los archivos de artes e impresión requieren espacio de respaldo continuo.',
+      'Archivar diseños antiguos o sumar disco adicional de 1-2 TB.'
+    );
+  } else if (!hasAnySsd && physicalDisks.length === 0) {
+    storageGrade = 'atencion';
+    storageScore = 60;
+  } else if (!physicalDisks.some((d) => /NVMe/i.test(`${d?.busType || ''} ${d?.friendlyName || ''}`))) {
+    if (storageGrade === 'optimo') storageScore = 88;
+  }
+
+  // 4. GPU (15%)
+  const physicalGpus = gpus.filter((g) => !/(Parsec|Virtual|Remote|Microsoft Basic)/i.test(String(g?.name || '')));
+  const effectiveGpus = physicalGpus.length ? physicalGpus : gpus;
+  const dedicatedGpu = effectiveGpus.find((g) => Boolean(g?.dedicated));
+  const primaryGpu = dedicatedGpu || effectiveGpus[0] || null;
+  const threeYearsMs = 3 * 365.25 * 24 * 3600 * 1000;
+  const staleDriver = Boolean(
+    primaryGpu?.driverDate && Number.isFinite(Date.parse(primaryGpu.driverDate)) &&
+    Date.now() - Date.parse(primaryGpu.driverDate) > threeYearsMs
+  );
+
+  let gpuGrade = 'optimo';
+  let gpuScore = 95;
+  if (!dedicatedGpu) {
+    gpuGrade = 'atencion';
+    gpuScore = 58;
+    pushRec(
+      'gpu',
+      'media',
+      'Sin tarjeta gráfica dedicada',
+      `${primaryGpu?.name || 'Gráficos integrados'} comparte RAM del sistema y limita previsualizaciones pesadas.`,
+      'Tarjeta de video dedicada de gama entrada/media (ej. NVIDIA GTX 1650 / RTX 3050) si el equipo también diseña.'
+    );
+  } else if (staleDriver) {
+    gpuGrade = 'aceptable';
+    gpuScore = 76;
+    pushRec(
+      'gpu',
+      'baja',
+      `Controlador de GPU antiguo (${primaryGpu.driverDate})`,
+      `El driver de ${primaryGpu.name} tiene más de 3 años.`,
+      'Actualizar controlador oficial de GPU (sin costo de hardware).'
+    );
+  }
+
+  // 5. Network (10%)
+  const upAdapters = adapters.filter((a) => /^up$/i.test(String(a?.status || '').trim()));
+  const sortedAdapters = [...(upAdapters.length ? upAdapters : adapters)].sort(
+    (a, b) => Number(b?.linkSpeedMbps || 0) - Number(a?.linkSpeedMbps || 0)
+  );
+  const primaryNet = sortedAdapters[0] || null;
+  const internetOk = network.internetReachable !== false;
+  const speedMbps = Number(primaryNet?.linkSpeedMbps || 0);
+  const isWifi = Boolean(primaryNet && /(wi-?fi|wireless|802\.11)/i.test(`${primaryNet.mediaType || ''} ${primaryNet.description || ''} ${primaryNet.name || ''}`));
+
+  let networkGrade = 'optimo';
+  let networkScore = 98;
+  if (!internetOk) {
+    networkGrade = 'critico';
+    networkScore = 25;
+    pushRec(
+      'network',
+      'alta',
+      'Sin conectividad DNS / Internet detectada',
+      'El puente requiere salida estable hacia Supabase para recibir órdenes web y móviles.',
+      'Revisar cableado, gateway o DNS del equipo antes de operar en producción.'
+    );
+  } else if (speedMbps > 0 && speedMbps <= 100) {
+    networkGrade = 'atencion';
+    networkScore = 58;
+    pushRec(
+      'network',
+      'media',
+      `Enlace de red limitado a ${speedMbps} Mbps`,
+      `El adaptador "${primaryNet?.name || 'Red'}" negocia a ${speedMbps} Mbps; transfiere artes pesados hasta 10× más lento que Gigabit.`,
+      'Cambiar a cable Cat6 certificado y verificar puerto/switch Gigabit (1000 Mbps).'
+    );
+  } else if (isWifi) {
+    networkGrade = 'aceptable';
+    networkScore = 78;
+    pushRec(
+      'network',
+      'baja',
+      'Conexión inalámbrica (Wi-Fi)',
+      'Wi-Fi es más susceptible a microcortes en taller cerca de motores e impresoras.',
+      'Cable de red Cat6 directo a switch para máxima estabilidad.'
+    );
+  }
+
+  // 6. Motherboard / BIOS (5%)
+  let mbGrade = 'aceptable';
+  let mbScore = 85;
+  if (isOldDdr) {
+    mbGrade = 'atencion';
+    mbScore = 50;
+  } else if (/DDR5/i.test(memType)) {
+    mbGrade = 'optimo';
+    mbScore = 98;
+  }
+
+  const rawWeighted =
+    cpuScore * 0.20 +
+    ramScore * 0.25 +
+    storageScore * 0.25 +
+    gpuScore * 0.15 +
+    networkScore * 0.10 +
+    mbScore * 0.05;
+  const overallScore = Math.max(0, Math.min(100, Math.round(rawWeighted)));
+
+  const componentGrades = {
+    cpu: {
+      grade: cpuGrade,
+      score: cpuScore,
+      label: 'Procesador',
+      detail: `${cpuName} (${cpuCores}C/${cpuLogical}H · ${cpuClock} MHz)`,
+    },
+    ram: {
+      grade: ramGrade,
+      score: ramScore,
+      label: 'Memoria RAM',
+      detail: `${ramGb} GB ${memType}${ramSpeed ? ` @ ${ramSpeed} MHz` : ''} (${slotsUsed}/${slotsTotal} slots)`,
+    },
+    storage: {
+      grade: storageGrade,
+      score: storageScore,
+      label: 'Almacenamiento',
+      detail: physicalDisks.length
+        ? physicalDisks.map((d) => `${d.friendlyName || 'Disco'} (${d.mediaType} ${d.sizeGb} GB)`).join(' · ')
+        : `${volumes.length} volumen(es) detectados`,
+    },
+    gpu: {
+      grade: gpuGrade,
+      score: gpuScore,
+      label: 'Gráficos (GPU)',
+      detail: primaryGpu ? `${primaryGpu.name}${primaryGpu.vramGb ? ` (${primaryGpu.vramGb} GB)` : ''}` : 'No detectada',
+    },
+    network: {
+      grade: networkGrade,
+      score: networkScore,
+      label: 'Red e Internet',
+      detail: primaryNet
+        ? `${primaryNet.name}: ${speedMbps || '?'} Mbps · DNS ${network.dnsLatencyMs ?? '--'} ms`
+        : `DNS ${network.dnsLatencyMs ?? '--'} ms`,
+    },
+    motherboard: {
+      grade: mbGrade,
+      score: mbScore,
+      label: 'Placa Base / BIOS',
+      detail: `${mb.manufacturer || ''} ${mb.product || ''}`.trim() + (mb.biosVersion ? ` (BIOS ${mb.biosVersion})` : ''),
+    },
+  };
+
+  const criticalCount = Object.values(componentGrades).filter((c) => c.grade === 'critico').length;
+  let healthGrade = 'bueno';
+  if (criticalCount >= 2 || overallScore < 45) {
+    healthGrade = 'obsoleto';
+  } else if (criticalCount >= 1 || overallScore < 65) {
+    healthGrade = 'requiere_mejora';
+  } else if (overallScore >= 80) {
+    healthGrade = 'optimo';
+  } else {
+    healthGrade = 'bueno';
+  }
+
+  const severityOrder = { alta: 0, media: 1, baja: 2 };
+  recommendations.sort((a, b) => (severityOrder[a.severity] ?? 9) - (severityOrder[b.severity] ?? 9));
+
+  const diskAlerts = [];
+  for (const d of physicalDisks) {
+    const h = String(d?.healthStatus || '').trim();
+    if (h && !/^(healthy|ok)$/i.test(h)) {
+      diskAlerts.push(`SMART no saludable en ${d.friendlyName || 'disco'}: ${h}`);
+    }
+  }
+  for (const v of volumes) {
+    if (Number.isFinite(Number(v?.freePercent)) && Number(v.freePercent) < 10) {
+      diskAlerts.push(`Volumen ${v.driveLetter || 'Sistema'} crítico (${v.freePercent}% libre · ${v.freeGb} GB)`);
+    }
+  }
+  const collectorsUsed = Array.isArray(src.collectorsUsed)
+    ? src.collectorsUsed.map((c) => String(c || '').trim()).filter(Boolean)
+    : [];
+
+  const needsUpgrade =
+    healthGrade === 'requiere_mejora' ||
+    healthGrade === 'obsoleto' ||
+    recommendations.some((r) => r.severity === 'alta');
+
+  const gradeLabels = {
+    optimo: 'Óptimo',
+    bueno: 'Bueno',
+    requiere_mejora: 'Requiere mejora',
+    obsoleto: 'Obsoleto',
+  };
+  const topRec = recommendations[0]?.title ? ` Prioridad: ${recommendations[0].title}.` : ' Sin cuellos de botella críticos.';
+  const summary = `${osInfo.hostname || 'PC'}: estado ${gradeLabels[healthGrade]} (${overallScore}/100).${topRec}`;
+
+  return {
+    ok: true,
+    collectedAt,
+    collectorsUsed,
+    overallScore,
+    healthGrade,
+    needsUpgrade,
+    summary,
+    componentGrades,
+    recommendations,
+    recommendationsCount: recommendations.length,
+    diskAlerts,
+    raw: src,
+  };
+}
+
 module.exports = {
   RIP_PRESETS,
+  PC_USAGE_ROLES,
   DEFAULT_WATCHDOG_KEYWORDS,
   DEFAULT_TELEMETRY_RULES,
   sanitizeTelemetryRules,
@@ -432,6 +1061,13 @@ module.exports = {
   computePresenceSignature,
   buildExportablePrinterProfile,
   mergeImportedPrinterProfile,
+  isUuid,
+  validateDurableCommandSourceIdentity,
+  sanitizeUsageRole,
+  isAllowedExternalUrl,
+  computeHardwareFingerprint,
+  computeHardwareDiff,
+  evaluateHardwareAudit,
 };
 
 function bootstrap() {
@@ -451,12 +1087,55 @@ function bootstrap() {
   let activeRemoteCommandId = '';
   let activeRemoteCommandTarget = null;
   let presenceTimer = null;
+  let deviceHeartbeatTimer = null;
   let statusPollTimer = null;
   let watchdogTimer = null;
   let updateTimer = null;
   let connectionEpoch = 0;
   let lastTargetResolutionAt = 0;
+  let lastDiskCheckAt = 0;
   let lastActiveHoursTickAt = Date.now();
+  let lastHardwareAudit = null;
+
+  function writeCrashLog(kind, err) {
+    try {
+      const userDataDir = app.getPath('userData');
+      fs.mkdirSync(userDataDir, { recursive: true });
+      const logPath = path.join(userDataDir, 'crash.log');
+      const detail = err?.stack || err?.message || String(err || 'Error desconocido');
+      const line = `[${new Date().toISOString()}] [${kind}] ${detail}\n`;
+      try {
+        if (fs.existsSync(logPath) && fs.statSync(logPath).size > 2 * 1024 * 1024) {
+          fs.writeFileSync(logPath, line, 'utf8');
+          return;
+        }
+      } catch {
+        // Ignore rotation check error
+      }
+      fs.appendFileSync(logPath, line, 'utf8');
+    } catch {
+      // Never throw from crash logger
+    }
+  }
+
+  process.on('uncaughtException', (err) => {
+    writeCrashLog('uncaughtException', err);
+    try {
+      appendLog('error', `Excepción recuperada: ${err?.message || String(err)}`);
+    } catch {
+      // Ignore if log state unavailable
+    }
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    writeCrashLog('unhandledRejection', err);
+    try {
+      appendLog('error', `Promesa rechazada: ${err.message}`);
+    } catch {
+      // Ignore if log state unavailable
+    }
+  });
 
   let supabaseState = 'unconfigured';
   let supabaseMessage = 'Falta emparejar con Visual Corp Suite.';
@@ -1075,6 +1754,14 @@ function bootstrap() {
       customMacros: structuredCloneSafe(activeProfile.customMacros),
       macroSequences: structuredCloneSafe(activeProfile.macroSequences),
       auditLog,
+      pcUsageRole: sanitizeUsageRole(src.pcUsageRole),
+      pcUsageNotes: String(src.pcUsageNotes || '').trim().slice(0, 500),
+      autoSwitchProfile: src.autoSwitchProfile === undefined ? false : Boolean(src.autoSwitchProfile),
+      lastHardwareFingerprint: String(src.lastHardwareFingerprint || '').trim().slice(0, 128),
+      lastHardwareSnapshot:
+        src.lastHardwareSnapshot && typeof src.lastHardwareSnapshot === 'object'
+          ? structuredCloneSafe(src.lastHardwareSnapshot)
+          : null,
     };
   }
 
@@ -1396,8 +2083,10 @@ function bootstrap() {
       lastScreenshot: lastScreenshot ? structuredCloneSafe(lastScreenshot) : null,
       auditLog: Array.isArray(config.auditLog) ? structuredCloneSafe(config.auditLog) : [],
       lastAction: lastAction ? structuredCloneSafe(lastAction) : null,
+      lastHardwareAudit: lastHardwareAudit ? structuredCloneSafe(lastHardwareAudit) : null,
       updateStatus: structuredCloneSafe(updateStatus),
       ripPresets: RIP_PRESETS,
+      pcUsageRoles: PC_USAGE_ROLES,
       defaultTelemetryRules: DEFAULT_TELEMETRY_RULES,
       logs: logs.slice(0, 80),
     };
@@ -1505,8 +2194,323 @@ function bootstrap() {
     return { code, url, key };
   }
 
-  function isUuid(value) {
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ''));
+  function resolveHardwareAuditScriptPath() {
+    const candidates = app.isPackaged
+      ? [
+          path.join(process.resourcesPath, 'scripts', 'pc-hardware-audit.ps1'),
+          path.join(process.resourcesPath, 'pc-hardware-audit.ps1'),
+        ]
+      : [path.join(__dirname, '..', 'scripts', 'pc-hardware-audit.ps1')];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    throw new Error(`No se encontró pc-hardware-audit.ps1 en: ${candidates.join(', ')}`);
+  }
+
+  function runHardwareAudit() {
+    return new Promise((resolve) => {
+      let scriptPath;
+      try {
+        scriptPath = resolveHardwareAuditScriptPath();
+      } catch (error) {
+        appendLog('error', error.message);
+        resolve({ ok: false, message: error.message });
+        return;
+      }
+
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+        {
+          windowsHide: true,
+          timeout: 25000,
+          maxBuffer: 4 * 1024 * 1024,
+          encoding: 'utf8',
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const msg = `No se pudo completar el escaneo de hardware: ${error.message}`;
+            appendLog('error', msg);
+            resolve({ ok: false, message: msg, stderr: String(stderr || '').trim() });
+            return;
+          }
+          const rawLine = String(stdout || '')
+            .replace(/^\uFEFF/, '')
+            .trim()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .pop();
+          if (!rawLine) {
+            const msg = 'El script de diagnóstico de hardware no devolvió datos.';
+            appendLog('error', msg);
+            resolve({ ok: false, message: msg });
+            return;
+          }
+          try {
+            const parsed = JSON.parse(rawLine);
+            const evaluated = evaluateHardwareAudit(parsed);
+            const usageRole = sanitizeUsageRole(config.pcUsageRole);
+            const usageNotes = String(config.pcUsageNotes || '').trim();
+            const hardwareFingerprint = computeHardwareFingerprint(parsed);
+            const isFirstScan = !config.lastHardwareFingerprint;
+            const hardwareChanged = Boolean(
+              config.lastHardwareFingerprint && config.lastHardwareFingerprint !== hardwareFingerprint
+            );
+            const changeSummary = computeHardwareDiff(config.lastHardwareSnapshot, parsed);
+            const diskAlerts = Array.isArray(evaluated.diskAlerts) ? evaluated.diskAlerts : [];
+            const summaryWithAlerts =
+              diskAlerts.length && !evaluated.summary.includes(diskAlerts[0])
+                ? `${evaluated.summary} Alertas disco: ${diskAlerts.join('; ')}.`
+                : evaluated.summary;
+
+            const enriched = {
+              ...evaluated,
+              summary: summaryWithAlerts,
+              usageRole,
+              usageNotes,
+              hardwareFingerprint,
+              isFirstScan,
+              hardwareChanged,
+              changeSummary,
+              aiReviewPending: false,
+            };
+            lastHardwareAudit = enriched;
+            if (diskAlerts.length) {
+              appendLog('warn', `Alerta preventiva de disco: ${diskAlerts.join(' · ')}`);
+            }
+            if (hardwareChanged) {
+              appendLog('info', `Cambio de hardware detectado: ${changeSummary.join(' · ') || hardwareFingerprint}`);
+            }
+            appendLog(
+              enriched.needsUpgrade ? 'warn' : 'success',
+              `Diagnóstico PC (${PC_USAGE_ROLES[usageRole] || usageRole}): ${enriched.overallScore}/100 (${enriched.healthGrade}) · Motores: ${(enriched.collectorsUsed || []).join(', ') || 'CIM'} · ${enriched.recommendationsCount} recomendaciones.`
+            );
+            emitState();
+            resolve({ ok: true, audit: enriched, message: enriched.summary });
+          } catch (parseErr) {
+            const msg = `Salida inválida del diagnóstico de hardware: ${parseErr.message}`;
+            appendLog('error', msg);
+            resolve({ ok: false, message: msg });
+          }
+        }
+      );
+    });
+  }
+
+  async function uploadHardwareAuditToSupabase(audit = lastHardwareAudit) {
+    if (!audit || !audit.ok) {
+      return {
+        ok: false,
+        hardwareChanged: false,
+        isFirstScan: false,
+        aiReviewPending: false,
+        message: 'Primero ejecuta el escaneo de hardware de esta PC.',
+      };
+    }
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId) || !isUuid(config.deviceId)) {
+      return {
+        ok: false,
+        hardwareChanged: Boolean(audit.hardwareChanged),
+        isFirstScan: Boolean(audit.isFirstScan),
+        aiReviewPending: false,
+        message: 'El puente no está emparejado o conectado a Supabase. Conéctalo antes de subir el diagnóstico.',
+      };
+    }
+
+    const hostname = String(audit.raw?.os?.hostname || os.hostname() || '').trim();
+    const usageRole = sanitizeUsageRole(audit.usageRole || config.pcUsageRole);
+    const usageNotes = String(audit.usageNotes ?? config.pcUsageNotes ?? '').trim();
+    const hardwareFingerprint = String(audit.hardwareFingerprint || computeHardwareFingerprint(audit.raw)).trim();
+    const changeSummary = Array.isArray(audit.changeSummary)
+      ? audit.changeSummary
+      : computeHardwareDiff(config.lastHardwareSnapshot, audit.raw);
+    const prevFingerprint = String(config.lastHardwareFingerprint || '').trim();
+
+    try {
+      let rpcData = null;
+      let usedFallback = false;
+
+      const { data, error: rpcError } = await supabaseClient.rpc('submit_pc_hardware_diagnostic', {
+        p_device_id: config.deviceId,
+        p_hostname: hostname,
+        p_usage_role: usageRole,
+        p_usage_notes: usageNotes,
+        p_hardware_fingerprint: hardwareFingerprint,
+        p_overall_score: audit.overallScore,
+        p_health_grade: audit.healthGrade,
+        p_needs_upgrade: Boolean(audit.needsUpgrade),
+        p_summary: audit.summary,
+        p_component_grades: audit.componentGrades,
+        p_recommendations: audit.recommendations,
+        p_hardware_snapshot: audit.raw,
+        p_change_summary: changeSummary,
+      });
+
+      if (rpcError) {
+        const rpcErrLower = String(rpcError.message || '').toLowerCase();
+        const isMissingRpc =
+          rpcError.code === '42883' ||
+          rpcError.code === 'PGRST202' ||
+          rpcErrLower.includes('does not exist') ||
+          rpcErrLower.includes('schema cache') ||
+          rpcErrLower.includes('could not find the function');
+
+        if (!isMissingRpc) {
+          const msg = `Error subiendo diagnóstico a Supabase: ${rpcError.message}`;
+          appendLog('warn', msg);
+          return {
+            ok: false,
+            hardwareChanged: Boolean(prevFingerprint && prevFingerprint !== hardwareFingerprint),
+            isFirstScan: !prevFingerprint,
+            aiReviewPending: false,
+            message: msg,
+          };
+        }
+
+        usedFallback = true;
+        const row = {
+          organization_id: config.organizationId,
+          branch_id: config.branchId,
+          device_id: config.deviceId,
+          hostname,
+          usage_role: usageRole,
+          usage_notes: usageNotes,
+          hardware_fingerprint: hardwareFingerprint,
+          hardware_change_summary: changeSummary,
+          overall_score: audit.overallScore,
+          health_grade: audit.healthGrade,
+          needs_upgrade: Boolean(audit.needsUpgrade),
+          summary: audit.summary,
+          component_grades: audit.componentGrades,
+          recommendations: audit.recommendations,
+          hardware_snapshot: audit.raw,
+          collected_at: audit.collectedAt,
+        };
+        const { error: upsertError } = await supabaseClient
+          .from('device_hardware_diagnostics')
+          .upsert(row, { onConflict: 'device_id' });
+        if (upsertError) {
+          const msgLower = String(upsertError.message || '').toLowerCase();
+          const isMissingTable =
+            upsertError.code === '42P01' ||
+            upsertError.code === 'PGRST205' ||
+            msgLower.includes('device_hardware_diagnostics') ||
+            msgLower.includes('schema cache') ||
+            msgLower.includes('does not exist');
+          const msg = isMissingTable
+            ? 'La tabla device_hardware_diagnostics aún no existe en Supabase (migración SQL pendiente). El informe local sí está listo.'
+            : `Error subiendo diagnóstico a Supabase: ${upsertError.message}`;
+          appendLog('warn', msg);
+          return {
+            ok: false,
+            pendingMigration: isMissingTable,
+            hardwareChanged: Boolean(prevFingerprint && prevFingerprint !== hardwareFingerprint),
+            isFirstScan: !prevFingerprint,
+            aiReviewPending: false,
+            message: msg,
+          };
+        }
+      } else {
+        rpcData = data && typeof data === 'object' ? data : null;
+      }
+
+      const isFirstScan =
+        typeof rpcData?.is_first_scan === 'boolean'
+          ? rpcData.is_first_scan
+          : typeof rpcData?.isFirstScan === 'boolean'
+            ? rpcData.isFirstScan
+            : !prevFingerprint;
+      const hardwareChanged =
+        typeof rpcData?.hardware_changed === 'boolean'
+          ? rpcData.hardware_changed
+          : typeof rpcData?.hardwareChanged === 'boolean'
+            ? rpcData.hardwareChanged
+            : Boolean(prevFingerprint && prevFingerprint !== hardwareFingerprint);
+      const aiReviewPending =
+        typeof rpcData?.ai_review_pending === 'boolean'
+          ? rpcData.ai_review_pending
+          : typeof rpcData?.aiReviewPending === 'boolean'
+            ? rpcData.aiReviewPending
+            : Boolean(isFirstScan || hardwareChanged);
+
+      persistConfig(
+        {
+          ...config,
+          lastHardwareFingerprint: hardwareFingerprint,
+          lastHardwareSnapshot: audit.raw,
+        },
+        { silent: true }
+      );
+
+      if (lastHardwareAudit && lastHardwareAudit.collectedAt === audit.collectedAt) {
+        lastHardwareAudit = {
+          ...lastHardwareAudit,
+          uploadedAt: new Date().toISOString(),
+          usageRole,
+          usageNotes,
+          hardwareFingerprint,
+          changeSummary,
+          isFirstScan,
+          hardwareChanged,
+          aiReviewPending,
+        };
+      }
+      emitState();
+
+      const okMsg = `Diagnóstico de ${hostname || 'esta PC'} (${audit.overallScore}/100) subido a Visual Corp Suite${usedFallback ? ' (fallback)' : ''}.`;
+      appendLog('success', okMsg);
+      return {
+        ok: true,
+        hardwareChanged,
+        isFirstScan,
+        aiReviewPending,
+        message: okMsg,
+      };
+    } catch (err) {
+      const msg = `No se pudo subir el diagnóstico a Supabase: ${err.message}`;
+      appendLog('error', msg);
+      return {
+        ok: false,
+        hardwareChanged: Boolean(prevFingerprint && prevFingerprint !== hardwareFingerprint),
+        isFirstScan: !prevFingerprint,
+        aiReviewPending: false,
+        message: msg,
+      };
+    }
+  }
+
+  async function sendDeviceHeartbeat(epoch = connectionEpoch) {
+    if (epoch !== connectionEpoch || !supabaseClient || !isUuid(config.deviceId)) {
+      return false;
+    }
+    try {
+      const { error } = await supabaseClient.rpc('touch_printer_device_heartbeat');
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+
+  function scheduleDeviceHeartbeatLoop(epoch) {
+    if (deviceHeartbeatTimer) {
+      clearTimeout(deviceHeartbeatTimer);
+      deviceHeartbeatTimer = null;
+    }
+    if (isQuitting || epoch !== connectionEpoch || !supabaseClient || !realtimeChannel) {
+      return;
+    }
+    deviceHeartbeatTimer = setTimeout(async () => {
+      deviceHeartbeatTimer = null;
+      if (isQuitting || epoch !== connectionEpoch || !supabaseClient || !realtimeChannel) {
+        return;
+      }
+      await sendDeviceHeartbeat(epoch);
+      scheduleDeviceHeartbeatLoop(epoch);
+    }, DEVICE_HEARTBEAT_INTERVAL_MS);
   }
 
   async function enrollBridge(rawSetup) {
@@ -2244,6 +3248,78 @@ function bootstrap() {
     }));
   }
 
+  function doesWindowMatchProfile(win, profile) {
+    if (!win || !profile) return false;
+    const tp = profile.targetProfile || {};
+    const targetProc = String(tp.processName || '').trim().replace(/\.exe$/i, '').toLowerCase();
+    const targetClass = String(tp.className || '').trim().toLowerCase();
+    const targetMatch = String(tp.windowMatch || '').trim().toLowerCase();
+    if (!targetProc && !targetClass && !targetMatch) return false;
+
+    const winProc = String(win.processName || '').trim().replace(/\.exe$/i, '').toLowerCase();
+    const winClass = String(win.className || '').trim().toLowerCase();
+    const winTitle = String(win.title || '').trim().toLowerCase();
+
+    if (targetProc && winProc !== targetProc) return false;
+    if (targetClass && winClass !== targetClass) return false;
+    if (targetMatch && !winTitle.includes(targetMatch)) return false;
+    return true;
+  }
+
+  async function maybeAutoSwitchProfile(foregroundWindow) {
+    if (!config.autoSwitchProfile || !foregroundWindow) return false;
+    const profiles = Array.isArray(config.programProfiles) ? config.programProfiles : [];
+    if (profiles.length <= 1) return false;
+
+    const currentProfile = profiles.find((p) => p.id === config.activeProgramProfileId) || profiles[0];
+    if (doesWindowMatchProfile(foregroundWindow, currentProfile)) {
+      return false;
+    }
+
+    const matched = profiles.find((p) => p.id !== currentProfile?.id && doesWindowMatchProfile(foregroundWindow, p));
+    if (!matched) return false;
+
+    persistConfig({ ...config, activeProgramProfileId: matched.id });
+    appendLog(
+      'info',
+      `Auto-cambio de perfil: "${currentProfile?.label || 'Actual'}" -> "${matched.label}" (ventana activa: ${foregroundWindow.title || foregroundWindow.processName}).`
+    );
+    if (realtimeChannel && supabaseState === 'connected') {
+      await publishPresence(connectionEpoch, { force: true });
+    }
+    await refreshAppStatus({ force: true });
+    return true;
+  }
+
+  function checkSystemDiskSpaceAlert() {
+    if (process.platform !== 'win32' || typeof fs.statfsSync !== 'function') return null;
+    try {
+      const sysDrive = (process.env.SystemDrive || 'C:').replace(/\\+$/, '');
+      const rootPath = `${sysDrive}\\`;
+      const stats = fs.statfsSync(rootPath);
+      const totalBytes = Number(stats.blocks || 0) * Number(stats.bsize || 0);
+      const freeBytes = Number(stats.bavail ?? stats.bfree ?? 0) * Number(stats.bsize || 0);
+      if (totalBytes <= 0) return null;
+      const freePercent = (freeBytes / totalBytes) * 100;
+      const freeGb = Number((freeBytes / (1024 * 1024 * 1024)).toFixed(1));
+      if (freePercent < 10) {
+        return {
+          id: `disk-low-${sysDrive}`,
+          severity: 'critical',
+          title: `Espacio crítico en disco ${sysDrive}`,
+          message: `El volumen del sistema ${sysDrive} tiene solo ${freePercent.toFixed(1)}% libre (${freeGb} GB). Libera espacio para evitar fallos del RIP.`,
+          pid: 0,
+          processName: 'Windows',
+          matchedKeyword: 'disk_low',
+          detectedAt: new Date().toISOString(),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   async function runWatchdogPoll({ manual = false } = {}) {
     if (!manual && (!config.watchdogEnabled || win32Busy)) {
       return { ok: true, alerts: activeAlert ? [activeAlert] : [] };
@@ -2260,7 +3336,23 @@ function bootstrap() {
       return { ok: false, alerts: [], message: res?.message || 'Error consultando Watchdog.' };
     }
 
+    if (!manual && config.autoSwitchProfile && res.foregroundWindow && !activeRemoteCommandId) {
+      try {
+        await maybeAutoSwitchProfile(res.foregroundWindow);
+      } catch (switchErr) {
+        appendLog('warn', `Error en auto-cambio de perfil: ${switchErr.message}`);
+      }
+    }
+
     const alerts = Array.isArray(res.alerts) ? res.alerts : [];
+    if (!manual && Date.now() - lastDiskCheckAt >= DISK_CHECK_INTERVAL_MS) {
+      lastDiskCheckAt = Date.now();
+      const diskAlert = checkSystemDiskSpaceAlert();
+      if (diskAlert) {
+        alerts.push(diskAlert);
+      }
+    }
+
     const activeCandidates = alerts.filter((a) => a && a.id && !dismissedAlertIds.has(a.id));
     activeCandidates.sort((a, b) => (a.severity === 'critical' ? -1 : b.severity === 'critical' ? 1 : 0));
 
@@ -2481,10 +3573,13 @@ function bootstrap() {
   }
 
   function getCalibratedSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
+    const isActiveProfile = !profile || profile.id === config.activeProgramProfileId;
+    const fallbackPoints = isActiveProfile ? (config.points || {}) : {};
+    const profilePoints = profile?.points || {};
     return {
-      play: Boolean(profile?.points?.play),
-      pause_resume: Boolean(profile?.points?.pause_resume),
-      cancel: Boolean(profile?.points?.cancel),
+      play: Boolean(profilePoints.play || fallbackPoints.play),
+      pause_resume: Boolean(profilePoints.pause_resume || fallbackPoints.pause_resume),
+      cancel: Boolean(profilePoints.cancel || fallbackPoints.cancel),
     };
   }
 
@@ -2662,6 +3757,7 @@ function bootstrap() {
         'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
         'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
         'screenshotAvailable', 'width', 'height', 'capturedAt',
+        'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
       ]) {
         if (payload[key] !== undefined && payload[key] !== null) stored[key] = payload[key];
       }
@@ -2681,6 +3777,7 @@ function bootstrap() {
         'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
         'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
         'screenshotAvailable', 'width', 'height', 'capturedAt',
+        'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
       ]) {
         if (payload[key] !== undefined && payload[key] !== null) acknowledgement[key] = payload[key];
       }
@@ -2909,6 +4006,61 @@ function bootstrap() {
         message: ok
           ? `Captura lista (${res.width}×${res.height}px).`
           : String(res?.message || 'No se pudo capturar la ventana.'),
+      });
+      return;
+    }
+
+    if (action === 'hardware_audit') {
+      const auditRes = await runHardwareAudit();
+      if (!auditRes?.ok || !auditRes.audit) {
+        const errMsg = String(auditRes?.message || 'No se pudo completar el diagnóstico de hardware.');
+        recordAudit({
+          operatorName,
+          source: sourceLabel,
+          action: 'hardware_audit',
+          label: 'Diagnóstico de Hardware PC',
+          ok: false,
+          message: errMsg,
+        });
+        await sendAck(epoch, {
+          processingMs: Math.max(0, Date.now() - commandStartedAt),
+          id: commandId || undefined,
+          commandId: commandId || undefined,
+          action,
+          ok: false,
+          message: errMsg,
+        });
+        return;
+      }
+
+      const audit = auditRes.audit;
+      const uploadRes = await uploadHardwareAuditToSupabase(audit);
+      const finalMsg = uploadRes.ok
+        ? `${audit.summary} (subido a Suite)`
+        : `${audit.summary} (${uploadRes.message})`;
+
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'hardware_audit',
+        label: 'Diagnóstico de Hardware PC',
+        ok: true,
+        message: finalMsg,
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: true,
+        message: finalMsg,
+        overallScore: audit.overallScore,
+        healthGrade: audit.healthGrade,
+        needsUpgrade: audit.needsUpgrade,
+        recommendationsCount: audit.recommendationsCount,
+        usageRole: audit.usageRole,
+        hardwareChanged: Boolean(uploadRes.ok ? uploadRes.hardwareChanged : audit.hardwareChanged),
+        aiReviewPending: Boolean(uploadRes.ok ? uploadRes.aiReviewPending : false),
       });
       return;
     }
@@ -3257,6 +4409,10 @@ function bootstrap() {
       clearTimeout(presenceTimer);
       presenceTimer = null;
     }
+    if (deviceHeartbeatTimer) {
+      clearTimeout(deviceHeartbeatTimer);
+      deviceHeartbeatTimer = null;
+    }
 
     const channelToClose = realtimeChannel;
     const clientToClose = supabaseClient;
@@ -3551,7 +4707,7 @@ function bootstrap() {
     ) return null;
     const columns = [
       'id', 'organization_id', 'branch_id', 'target_id', 'printer_asset_id', 'device_id',
-      'controller_device_id', 'program_profile_id', 'trigger_id', 'source', 'action_key',
+      'controller_device_id', 'requested_by', 'program_profile_id', 'trigger_id', 'source', 'action_key',
       'payload', 'status', 'expires_at',
     ].join(',');
     const { data, error } = await supabaseClient
@@ -3720,10 +4876,10 @@ function bootstrap() {
       const profileId = String(row.program_profile_id || '').trim();
       const triggerId = String(row.trigger_id || '').trim();
       let invalidMessage = '';
-      if (!VALID_REMOTE_SOURCES.has(String(row.source || ''))) invalidMessage = 'El origen de la orden no está permitido.';
+      const sourceIdentityCheck = validateDurableCommandSourceIdentity(row);
+      if (!sourceIdentityCheck.ok) invalidMessage = sourceIdentityCheck.message;
       else if (!VALID_REMOTE_ACTIONS.has(actionKey)) invalidMessage = 'La acción de la orden no está permitida.';
       else if (!payload) invalidMessage = 'El payload durable de la orden no es un objeto válido.';
-      else if (!isUuid(row.controller_device_id)) invalidMessage = 'El dispositivo de control no es válido.';
       else if (profileId && (!isUuid(profileId) || !config.programProfiles.some((profile) => profile.id === profileId))) {
         invalidMessage = 'El perfil de programa indicado no existe en este puente.';
       } else if (actionKey === 'trigger' && (!isUuid(profileId) || !isUuid(triggerId))) {
@@ -3767,6 +4923,7 @@ function bootstrap() {
         branchId: row.branch_id,
         deviceId: row.device_id,
         controllerDeviceId: row.controller_device_id || '',
+        requestedBy: row.requested_by || '',
         programProfileId: profileId,
         triggerId,
         action: actionKey,
@@ -3774,6 +4931,7 @@ function bootstrap() {
         ...payload,
       };
       await handleIncomingCommandSerial(trustedCommand, epoch);
+      await sendDeviceHeartbeat(epoch);
     } catch (error) {
       appendLog('error', `Error ejecutando la orden durable ${commandId}: ${error.message}`);
       await sendAck(epoch, {
@@ -3879,6 +5037,8 @@ function bootstrap() {
             }
             await publishPresence(epoch, { force: true });
             schedulePresenceLoop(epoch);
+            await sendDeviceHeartbeat(epoch);
+            scheduleDeviceHeartbeatLoop(epoch);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             supabaseState = 'error';
             supabaseMessage = err?.message
@@ -4074,7 +5234,7 @@ function bootstrap() {
     mainWindow = new BrowserWindow({
       width: 1040,
       height: 820,
-      minWidth: 520,
+      minWidth: 360,
       minHeight: 620,
       show: false,
       title: APP_DISPLAY_NAME,
@@ -4093,8 +5253,28 @@ function bootstrap() {
 
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-      if (!targetUrl.startsWith('file://')) {
+      try {
+        const parsed = new URL(targetUrl);
+        if (parsed.protocol !== 'file:') {
+          event.preventDefault();
+        }
+      } catch {
         event.preventDefault();
+      }
+    });
+
+    mainWindow.webContents.on('render-process-gone', (_e, details) => {
+      const reason = details?.reason || 'unknown';
+      const exitCode = details?.exitCode ?? '';
+      const errMsg = `Renderer cerrado inesperadamente (reason=${reason}, exitCode=${exitCode}).`;
+      writeCrashLog('render-process-gone', new Error(errMsg));
+      appendLog('error', errMsg);
+      if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+        setTimeout(() => {
+          if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.reload();
+          }
+        }, 450);
       }
     });
 
@@ -4422,7 +5602,7 @@ function bootstrap() {
           }
         }
 
-        const candidate = normalizeConfig({
+        const rawCandidate = {
           ...config,
           printerName: partial.printerName !== undefined ? partial.printerName : config.printerName,
           supabaseUrl: partial.supabaseUrl !== undefined ? partial.supabaseUrl : config.supabaseUrl,
@@ -4453,16 +5633,23 @@ function bootstrap() {
             partial.maintenanceIntervalHours !== undefined
               ? partial.maintenanceIntervalHours
               : config.maintenanceIntervalHours,
-        });
+          pcUsageRole:
+            partial.pcUsageRole !== undefined ? sanitizeUsageRole(partial.pcUsageRole) : config.pcUsageRole,
+          pcUsageNotes:
+            partial.pcUsageNotes !== undefined ? String(partial.pcUsageNotes || '').trim().slice(0, 500) : config.pcUsageNotes,
+          autoSwitchProfile:
+            partial.autoSwitchProfile !== undefined ? Boolean(partial.autoSwitchProfile) : config.autoSwitchProfile,
+        };
 
-        if (candidate.supabaseUrl) {
-          const parsedUrl = new URL(candidate.supabaseUrl);
+        const cleanedUrl = String(rawCandidate.supabaseUrl || '').trim().replace(/\/+$/, '');
+        if (cleanedUrl) {
+          const parsedUrl = new URL(cleanedUrl);
           if (!['https:', 'http:'].includes(parsedUrl.protocol)) {
             throw new Error('La URL de Supabase debe iniciar con https:// o http://.');
           }
         }
 
-        persistConfig(candidate);
+        const candidate = persistConfig(rawCandidate);
         appendLog('info', 'Configuración guardada en userData/config.json.');
 
         const connectionChanged =
@@ -5210,6 +6397,168 @@ function bootstrap() {
       );
       return { ok: report.ok, report, state: getSnapshot() };
     });
+
+    ipcMain.handle('bridge:run-hardware-audit', async () => {
+      const res = await runHardwareAudit();
+      return { ...res, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:upload-hardware-audit', async () => {
+      let audit = lastHardwareAudit;
+      if (!audit || !audit.ok) {
+        const scanRes = await runHardwareAudit();
+        if (!scanRes?.ok || !scanRes.audit) {
+          return { ...scanRes, state: getSnapshot() };
+        }
+        audit = scanRes.audit;
+      }
+      const uploadRes = await uploadHardwareAuditToSupabase(audit);
+      return { ...uploadRes, audit, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:save-hardware-usage', async (_event, payload) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const pcUsageRole = sanitizeUsageRole(src.pcUsageRole ?? src.usageRole ?? config.pcUsageRole);
+        const pcUsageNotes = String(src.pcUsageNotes ?? src.usageNotes ?? config.pcUsageNotes ?? '').trim().slice(0, 500);
+        persistConfig({
+          ...config,
+          pcUsageRole,
+          pcUsageNotes,
+        });
+        if (lastHardwareAudit && lastHardwareAudit.ok) {
+          lastHardwareAudit = {
+            ...lastHardwareAudit,
+            usageRole: pcUsageRole,
+            usageNotes: pcUsageNotes,
+          };
+          emitState();
+        }
+        appendLog('info', `Uso de PC guardado: ${PC_USAGE_ROLES[pcUsageRole] || pcUsageRole}${pcUsageNotes ? ` (${pcUsageNotes})` : ''}.`);
+        return { ok: true, usageRole: pcUsageRole, usageNotes: pcUsageNotes, state: getSnapshot() };
+      } catch (err) {
+        return { ok: false, message: err.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:open-external', async (_event, rawUrl) => {
+      const urlText = String(rawUrl || '').trim();
+      if (!isAllowedExternalUrl(urlText)) {
+        appendLog('warn', `Bloqueado intento de abrir URL externa no autorizada: ${urlText}`);
+        return { ok: false, message: 'URL externa no permitida.' };
+      }
+      try {
+        await shell.openExternal(urlText);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, message: err.message };
+      }
+    });
+
+    ipcMain.handle('bridge:test-e2e-connection', async () => {
+      const startedAt = Date.now();
+      const checks = {
+        session: { ok: false, durationMs: 0, detail: '' },
+        realtime: { ok: false, durationMs: 0, detail: '' },
+        heartbeat: { ok: false, durationMs: 0, detail: '' },
+        win32: { ok: false, durationMs: 0, detail: '' },
+        target: { ok: false, durationMs: 0, detail: '' },
+      };
+
+      // 1. Supabase Session
+      const tSess = Date.now();
+      try {
+        if (!supabaseClient) {
+          checks.session = { ok: false, durationMs: Date.now() - tSess, detail: 'Cliente Supabase no inicializado (falta emparejar).' };
+        } else {
+          const { data, error } = await supabaseClient.auth.getSession();
+          const hasToken = Boolean(data?.session?.access_token);
+          checks.session = {
+            ok: !error && hasToken,
+            durationMs: Date.now() - tSess,
+            detail: error ? error.message : hasToken ? 'Sesión cifrada válida' : 'Sin token activo',
+          };
+        }
+      } catch (err) {
+        checks.session = { ok: false, durationMs: Date.now() - tSess, detail: err.message };
+      }
+
+      // 2. Realtime Channel
+      const tRt = Date.now();
+      const rtState = realtimeChannel?.state || supabaseState;
+      checks.realtime = {
+        ok: supabaseState === 'connected' && Boolean(realtimeChannel),
+        durationMs: Date.now() - tRt,
+        detail: `Estado=${supabaseState}${realtimeChannel?.topic ? ` (${realtimeChannel.topic})` : ''} [${rtState}]`,
+      };
+
+      // 3. Heartbeat RPC
+      const tHb = Date.now();
+      try {
+        if (!supabaseClient) {
+          checks.heartbeat = { ok: false, durationMs: Date.now() - tHb, detail: 'Sin sesión Supabase' };
+        } else {
+          const { error } = await supabaseClient.rpc('touch_printer_device_heartbeat');
+          if (!error) {
+            checks.heartbeat = { ok: true, durationMs: Date.now() - tHb, detail: 'RPC touch_printer_device_heartbeat OK' };
+          } else {
+            const missing = /touch_printer_device_heartbeat|schema cache|does not exist/i.test(String(error.message || ''));
+            checks.heartbeat = {
+              ok: false,
+              durationMs: Date.now() - tHb,
+              detail: missing ? 'RPC pendiente de migración SQL en Supabase' : error.message,
+            };
+          }
+        }
+      } catch (err) {
+        checks.heartbeat = { ok: false, durationMs: Date.now() - tHb, detail: err.message };
+      }
+
+      // 4. Win32 Worker
+      const tW32 = Date.now();
+      try {
+        const wOk = await ensureWin32Worker({ ignoreBackoff: true });
+        const diag = wOk ? await enqueueWin32Action(() => callWin32({ mode: 'diagnostics' }, 8000)) : null;
+        checks.win32 = {
+          ok: Boolean(wOk && diag?.ok),
+          durationMs: Date.now() - tW32,
+          detail: diag?.ok ? `Worker PID ${diag.pid} · DPI V2=${diag.dpiAware ? 'Sí' : 'No'}` : 'Worker Win32 no respondió',
+        };
+      } catch (err) {
+        checks.win32 = { ok: false, durationMs: Date.now() - tW32, detail: err.message };
+      }
+
+      // 5. Target Window
+      const tTgt = Date.now();
+      try {
+        const st = await refreshAppStatus({ force: true });
+        checks.target = {
+          ok: Boolean(st?.found),
+          durationMs: Date.now() - tTgt,
+          detail: st?.found
+            ? `${st.title || st.processName}${st.minimized ? ' (Minimizada)' : ''}${st.uipiBlocked ? ' · UIPI BLOQUEADO' : ''}`
+            : 'Ventana objetivo no detectada actualmente',
+        };
+      } catch (err) {
+        checks.target = { ok: false, durationMs: Date.now() - tTgt, detail: err.message };
+      }
+
+      const totalMs = Date.now() - startedAt;
+      const coreOk = checks.session.ok && checks.realtime.ok && checks.win32.ok;
+      const msg = coreOk
+        ? `Conexión E2E OK en ${totalMs} ms${checks.target.ok ? ' · Ventana detectada' : ' · Ventana objetivo cerrada'}.`
+        : `Prueba E2E con observaciones (${totalMs} ms).`;
+
+      appendLog(coreOk ? 'success' : 'warn', msg);
+      return {
+        ok: coreOk,
+        totalDurationMs: totalMs,
+        measuredAt: new Date().toISOString(),
+        checks,
+        message: msg,
+        state: getSnapshot(),
+      };
+    });
   }
 
   function scheduleStatusPollLoop() {
@@ -5274,6 +6623,10 @@ function bootstrap() {
     if (presenceTimer) {
       clearTimeout(presenceTimer);
       presenceTimer = null;
+    }
+    if (deviceHeartbeatTimer) {
+      clearTimeout(deviceHeartbeatTimer);
+      deviceHeartbeatTimer = null;
     }
     if (statusPollTimer) {
       clearTimeout(statusPollTimer);

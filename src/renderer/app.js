@@ -9,6 +9,8 @@
     // Sidebar & navigation
     versionPill: document.getElementById('versionPill'),
     sidebarPrinterName: document.getElementById('sidebarPrinterName'),
+    sidebarPrinterSwitchWrap: document.getElementById('sidebarPrinterSwitchWrap'),
+    sidebarPrinterSelect: document.getElementById('sidebarPrinterSelect'),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
     viewPanes: Array.from(document.querySelectorAll('.view-pane')),
     navAlertDot: document.getElementById('navAlertDot'),
@@ -19,12 +21,17 @@
     letopBadgeText: document.getElementById('letopBadgeText'),
     privilegePill: document.getElementById('privilegePill'),
     machineSubtitle: document.getElementById('machineSubtitle'),
+    sidebarCreditLink: document.getElementById('sidebarCreditLink'),
     toastBanner: document.getElementById('toastBanner'),
 
     // View 1: Control
     controlTitle: document.getElementById('controlTitle'),
     controlSubtitle: document.getElementById('controlSubtitle'),
     controlTargetPill: document.getElementById('controlTargetPill'),
+    operatorLockBtn: document.getElementById('operatorLockBtn'),
+    operatorLockLabel: document.getElementById('operatorLockLabel'),
+    quickE2eBtn: document.getElementById('quickE2eBtn'),
+    e2eQuickResult: document.getElementById('e2eQuickResult'),
     refreshStatusBtn: document.getElementById('refreshStatusBtn'),
     focusAppBtn: document.getElementById('focusAppBtn'),
     uipiAlertBanner: document.getElementById('uipiAlertBanner'),
@@ -115,7 +122,34 @@
     clearLogsBtn: document.getElementById('clearLogsBtn'),
     logsContainer: document.getElementById('logsContainer'),
 
-    // View 5: Settings
+    // View 5: Hardware Audit
+    hardwareUsageForm: document.getElementById('hardwareUsageForm'),
+    pcUsageRoleSelect: document.getElementById('pcUsageRoleSelect'),
+    pcUsageNotesInput: document.getElementById('pcUsageNotesInput'),
+    saveHardwareUsageBtn: document.getElementById('saveHardwareUsageBtn'),
+    hwChangeBanner: document.getElementById('hwChangeBanner'),
+    hwChangeSummaryText: document.getElementById('hwChangeSummaryText'),
+    hwChangeList: document.getElementById('hwChangeList'),
+    hwAiReviewBanner: document.getElementById('hwAiReviewBanner'),
+    hwCollectorsRow: document.getElementById('hwCollectorsRow'),
+    scanHardwareBtn: document.getElementById('scanHardwareBtn'),
+    uploadHardwareBtn: document.getElementById('uploadHardwareBtn'),
+    copyHardwareReportBtn: document.getElementById('copyHardwareReportBtn'),
+    hwScoreRing: document.getElementById('hwScoreRing'),
+    hwScoreValue: document.getElementById('hwScoreValue'),
+    hwGradeBadge: document.getElementById('hwGradeBadge'),
+    hwSummaryText: document.getElementById('hwSummaryText'),
+    hwMetaText: document.getElementById('hwMetaText'),
+    hwComponentsGrid: document.getElementById('hwComponentsGrid'),
+    hwRecsCountPill: document.getElementById('hwRecsCountPill'),
+    hwRecommendationsList: document.getElementById('hwRecommendationsList'),
+
+    // View 6: Settings
+    settingsVersionLabel: document.getElementById('settingsVersionLabel'),
+    aboutVersionLabel: document.getElementById('aboutVersionLabel'),
+    aboutCreditLink: document.getElementById('aboutCreditLink'),
+    aboutGithubLink: document.getElementById('aboutGithubLink'),
+    autoSwitchProfileCheckbox: document.getElementById('autoSwitchProfileCheckbox'),
     printerIdPill: document.getElementById('printerIdPill'),
     identityForm: document.getElementById('identityForm'),
     printerNameInput: document.getElementById('printerNameInput'),
@@ -152,6 +186,7 @@
     updateProgressBar: document.getElementById('updateProgressBar'),
     exportProfileBtn: document.getElementById('exportProfileBtn'),
     importProfileBtn: document.getElementById('importProfileBtn'),
+    testE2eBtn: document.getElementById('testE2eBtn'),
     runDiagnosticsBtn: document.getElementById('runDiagnosticsBtn'),
     diagnosticsOutput: document.getElementById('diagnosticsOutput'),
   };
@@ -162,6 +197,13 @@
   let toastTimeoutId = null;
   let formDirty = false;
   let draftSequenceSteps = [];
+  let operatorLocked = (() => {
+    try {
+      return localStorage.getItem('vc_operator_locked') === '1';
+    } catch {
+      return false;
+    }
+  })();
 
   function showToast(message, kind = 'info') {
     if (!message) return;
@@ -233,8 +275,34 @@
     textEl.textContent = text;
   }
 
+  function applyOperatorLockUI() {
+    if (els.operatorLockBtn) {
+      els.operatorLockBtn.classList.toggle('locked', operatorLocked);
+      els.operatorLockBtn.setAttribute('aria-pressed', String(operatorLocked));
+      const iconPath = els.operatorLockBtn.querySelector('path');
+      if (iconPath) {
+        iconPath.setAttribute('d', operatorLocked ? 'M7 11V7a5 5 0 0 1 10 0v4' : 'M7 11V7a5 5 0 0 1 9.9-1');
+      }
+    }
+    if (els.operatorLockLabel) {
+      els.operatorLockLabel.textContent = operatorLocked ? 'Candado activo' : 'Modo Operador';
+    }
+    if (els.clearAuditBtn) els.clearAuditBtn.disabled = operatorLocked;
+    if (els.clearLogsBtn) els.clearLogsBtn.disabled = operatorLocked;
+    if (els.applySetupBtn) els.applySetupBtn.disabled = operatorLocked;
+    if (els.quickSetupInput) els.quickSetupInput.disabled = operatorLocked;
+    if (els.saveSequenceBtn) els.saveSequenceBtn.disabled = operatorLocked;
+  }
+
   function renderSidebarAndControl(state) {
-    els.versionPill.textContent = `v${state.appVersion || '2.1.0'}`;
+    const verText = `v${state.appVersion || '2.3.1'}`;
+    els.versionPill.textContent = verText;
+    if (els.settingsVersionLabel) {
+      els.settingsVersionLabel.textContent = verText;
+    }
+    if (els.aboutVersionLabel) {
+      els.aboutVersionLabel.textContent = verText;
+    }
     const printerName = state.config?.printerName || state.machineName || 'Impresora local';
     els.sidebarPrinterName.textContent = printerName;
     els.controlTitle.textContent = printerName;
@@ -297,8 +365,11 @@
       const btn = document.querySelector(`[data-ctrl-key="${key}"]`);
       const meta = document.querySelector(`[data-ctrl-status="${key}"]`);
       const calibrated = Boolean(points[key]);
-      if (btn) btn.disabled = !calibrated;
-      if (meta) meta.textContent = calibrated ? 'Listo para clic' : 'Sin calibrar';
+      const lockedOut = operatorLocked && key === 'cancel';
+      if (btn) btn.disabled = !calibrated || lockedOut;
+      if (meta) {
+        meta.textContent = lockedOut ? 'Bloqueado (Candado)' : calibrated ? 'Listo para clic' : 'Sin calibrar';
+      }
     }
 
     // Screenshot preview
@@ -352,9 +423,9 @@
       }
 
       calibrateBtn.textContent = isCalibThis ? 'Cancelar' : 'Calibrar en 3s';
-      calibrateBtn.disabled = anyCalibrating && !isCalibThis;
+      calibrateBtn.disabled = operatorLocked || (anyCalibrating && !isCalibThis);
       testBtn.disabled = anyCalibrating || !point;
-      clearBtn.disabled = anyCalibrating || !point;
+      clearBtn.disabled = operatorLocked || anyCalibrating || !point;
     }
   }
 
@@ -403,7 +474,7 @@
           calibBtn.type = 'button';
           calibBtn.className = 'btn btn-blue btn-sm';
           calibBtn.textContent = isCalibThis ? 'Cancelar' : 'Calibrar 3s';
-          calibBtn.disabled = anyCalibrating && !isCalibThis;
+          calibBtn.disabled = operatorLocked || (anyCalibrating && !isCalibThis);
           calibBtn.addEventListener('click', () => startCalibrationCountdown('macro', m.id, m.label));
           actions.appendChild(calibBtn);
         }
@@ -428,7 +499,7 @@
         delBtn.type = 'button';
         delBtn.className = 'btn btn-ghost btn-sm';
         delBtn.textContent = 'Eliminar';
-        delBtn.disabled = anyCalibrating;
+        delBtn.disabled = operatorLocked || anyCalibrating;
         delBtn.addEventListener('click', async () => {
           const res = await window.letopBridge.deleteCustomMacro(m.id);
           if (res?.state) renderState(res.state);
@@ -593,6 +664,7 @@
       delBtn.type = 'button';
       delBtn.className = 'btn btn-ghost btn-sm';
       delBtn.textContent = 'Eliminar';
+      delBtn.disabled = operatorLocked;
       delBtn.addEventListener('click', async () => {
         const res = await window.letopBridge.deleteSequence(seq.id);
         if (res?.state) renderState(res.state);
@@ -775,11 +847,21 @@
       els.inkRegexInput,
       els.metersRegexInput,
       els.progressRegexInput,
+      els.pcUsageNotesInput,
     ];
     if (active && editableInputs.includes(active) && !force) return;
 
     const prof = config.targetProfile || {};
     const rules = config.telemetryRules || {};
+    if (els.pcUsageRoleSelect) {
+      els.pcUsageRoleSelect.value = config.pcUsageRole || 'impresion_rip';
+    }
+    if (els.pcUsageNotesInput) {
+      els.pcUsageNotesInput.value = config.pcUsageNotes || '';
+    }
+    if (els.autoSwitchProfileCheckbox) {
+      els.autoSwitchProfileCheckbox.checked = Boolean(config.autoSwitchProfile);
+    }
     els.printerNameInput.value = config.printerName || '';
     els.ripPresetSelect.value = config.ripPresetId || 'custom';
     els.processNameInput.value = prof.processName || '';
@@ -816,35 +898,47 @@
     renderSequences(nextState.config);
     renderTelemetry(nextState.telemetry);
     renderMaintenanceAndAudit(nextState);
+    renderHardwareAudit(nextState.lastHardwareAudit);
     renderLogs(nextState.logs);
+    applyOperatorLockUI();
   }
 
   function renderPrinterTargets(config) {
     const targets = Array.isArray(config?.printerTargets) ? config.printerTargets : [];
     const activeKey = String(config?.activePrinterTargetId || config?.targetId || config?.printerId || '');
-    const frag = document.createDocumentFragment();
-    for (const target of targets) {
-      const targetKey = String(target.targetId || target.printerId || '');
-      if (!targetKey) continue;
-      const option = document.createElement('option');
-      option.value = targetKey;
-      const name = String(target.printerName || 'Impresora').trim();
-      const assetCode = String(target.assetCode || '').trim();
-      const suffix = target.assigned ? (assetCode ? ` · ${assetCode}` : '') : ' · local, sin asignar';
-      option.textContent = `${name}${suffix}`;
-      option.selected = targetKey === activeKey;
-      frag.appendChild(option);
-    }
-    if (!frag.childNodes.length) {
-      const option = document.createElement('option');
-      option.value = '';
-      option.textContent = 'Sin impresoras asignadas';
-      option.disabled = true;
-      option.selected = true;
-      frag.appendChild(option);
-    }
-    els.printerTargetSelect.replaceChildren(frag);
+    const buildOptions = () => {
+      const frag = document.createDocumentFragment();
+      for (const target of targets) {
+        const targetKey = String(target.targetId || target.printerId || '');
+        if (!targetKey) continue;
+        const option = document.createElement('option');
+        option.value = targetKey;
+        const name = String(target.printerName || 'Impresora').trim();
+        const assetCode = String(target.assetCode || '').trim();
+        const suffix = target.assigned ? (assetCode ? ` · ${assetCode}` : '') : ' · local, sin asignar';
+        option.textContent = `${name}${suffix}`;
+        option.selected = targetKey === activeKey;
+        frag.appendChild(option);
+      }
+      if (!frag.childNodes.length) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = 'Sin impresoras asignadas';
+        option.disabled = true;
+        option.selected = true;
+        frag.appendChild(option);
+      }
+      return frag;
+    };
+    els.printerTargetSelect.replaceChildren(buildOptions());
     els.printerTargetSelect.disabled = targets.length <= 1;
+    if (els.sidebarPrinterSelect) {
+      els.sidebarPrinterSelect.replaceChildren(buildOptions());
+      els.sidebarPrinterSelect.disabled = targets.length <= 1;
+    }
+    if (els.sidebarPrinterSwitchWrap) {
+      els.sidebarPrinterSwitchWrap.classList.toggle('hidden', targets.length === 0);
+    }
   }
 
   function renderProgramProfiles(config) {
@@ -860,10 +954,255 @@
     els.programProfileSelect.replaceChildren(frag);
     els.programProfileSelect.value = activeId;
     const active = profiles.find((profile) => profile.id === activeId);
-    els.deleteProgramProfileBtn.disabled = !active || active.remoteManaged || profiles.length <= 1;
+    els.deleteProgramProfileBtn.disabled = operatorLocked || !active || active.remoteManaged || profiles.length <= 1;
     els.programProfileHint.textContent = active?.remoteManaged
       ? 'Este perfil se sincroniza desde la sucursal. Sus puntos calibrados quedan en este puente y se aplican solo cuando el perfil está activo.'
       : 'Este perfil y sus calibraciones se guardan en este puente. Los perfiles de sucursal se sincronizan desde la consola web.';
+  }
+
+  function renderHardwareAudit(audit) {
+    if (!els.hwScoreRing || !els.hwComponentsGrid || !els.hwRecommendationsList) return;
+    const circumference = 263.89;
+    const gradeMeta = {
+      optimo: { label: 'Óptimo', pill: 'pill-success', stroke: '#22c55e' },
+      bueno: { label: 'Bueno', pill: 'pill-mono', stroke: '#069cdb' },
+      requiere_mejora: { label: 'Requiere mejora', pill: 'pill-amber', stroke: '#f59e0b' },
+      obsoleto: { label: 'Obsoleto', pill: 'pill-danger', stroke: '#ef4444' },
+    };
+    const compGradeMeta = {
+      optimo: { label: 'Óptimo', pill: 'pill-success' },
+      aceptable: { label: 'Aceptable', pill: 'pill-mono' },
+      atencion: { label: 'Atención', pill: 'pill-amber' },
+      critico: { label: 'Crítico', pill: 'pill-danger' },
+    };
+
+    if (!audit || !audit.ok) {
+      els.hwScoreValue.textContent = '--';
+      els.hwScoreRing.style.strokeDashoffset = String(circumference);
+      els.hwScoreRing.style.stroke = '#069cdb';
+      els.hwGradeBadge.textContent = 'Sin escanear';
+      els.hwGradeBadge.className = 'pill pill-neutral';
+      els.uploadHardwareBtn.disabled = true;
+      els.copyHardwareReportBtn.disabled = true;
+      if (els.hwChangeBanner) els.hwChangeBanner.classList.add('hidden');
+      if (els.hwAiReviewBanner) els.hwAiReviewBanner.classList.add('hidden');
+      if (els.hwCollectorsRow) els.hwCollectorsRow.classList.add('hidden');
+      return;
+    }
+
+    const score = Math.max(0, Math.min(100, Number(audit.overallScore || 0)));
+    const gMeta = gradeMeta[audit.healthGrade] || gradeMeta.bueno;
+    els.hwScoreValue.textContent = String(score);
+    els.hwScoreRing.style.strokeDashoffset = String(circumference * (1 - score / 100));
+    els.hwScoreRing.style.stroke = gMeta.stroke;
+    els.hwGradeBadge.textContent = gMeta.label;
+    els.hwGradeBadge.className = `pill ${gMeta.pill}`;
+    els.hwSummaryText.textContent = audit.summary || '';
+    const roleLabel =
+      (appState?.pcUsageRoles && audit.usageRole && appState.pcUsageRoles[audit.usageRole]) ||
+      (appState?.pcUsageRoles && appState?.config?.pcUsageRole && appState.pcUsageRoles[appState.config.pcUsageRole]) ||
+      '';
+    const uploadNote = audit.uploadedAt
+      ? ` · Subido a Suite (${formatTime(audit.uploadedAt)})`
+      : ' · Pendiente de subir a Suite';
+    els.hwMetaText.textContent = `Escaneado ${formatDateTime(audit.collectedAt)}${roleLabel ? ` · Uso: ${roleLabel}` : ''}${uploadNote}`;
+    els.uploadHardwareBtn.disabled = false;
+    els.copyHardwareReportBtn.disabled = false;
+
+    if (els.hwCollectorsRow) {
+      const collectors = Array.isArray(audit.collectorsUsed) ? audit.collectorsUsed : [];
+      if (collectors.length) {
+        const cFrag = document.createDocumentFragment();
+        const label = document.createElement('span');
+        label.className = 'meta-muted';
+        label.textContent = 'Motores:';
+        cFrag.appendChild(label);
+        for (const col of collectors) {
+          const chip = document.createElement('span');
+          chip.className = 'pill pill-mono';
+          chip.textContent = col;
+          cFrag.appendChild(chip);
+        }
+        els.hwCollectorsRow.replaceChildren(cFrag);
+        els.hwCollectorsRow.classList.remove('hidden');
+      } else {
+        els.hwCollectorsRow.classList.add('hidden');
+      }
+    }
+
+    if (els.hwChangeBanner && els.hwChangeList) {
+      const changes = Array.isArray(audit.changeSummary) ? audit.changeSummary : [];
+      const showChange = Boolean(audit.hardwareChanged && changes.length);
+      els.hwChangeBanner.classList.toggle('hidden', !showChange);
+      if (showChange) {
+        if (els.hwChangeSummaryText) {
+          els.hwChangeSummaryText.textContent = 'Se detectaron cambios físicos respecto al escaneo anterior guardado:';
+        }
+        const chFrag = document.createDocumentFragment();
+        for (const item of changes) {
+          const li = document.createElement('li');
+          li.textContent = item;
+          chFrag.appendChild(li);
+        }
+        els.hwChangeList.replaceChildren(chFrag);
+      }
+    }
+
+    if (els.hwAiReviewBanner) {
+      els.hwAiReviewBanner.classList.toggle('hidden', !audit.aiReviewPending);
+    }
+
+    const grades = audit.componentGrades || {};
+    const raw = audit.raw || {};
+    const volsText = Array.isArray(raw.storage?.volumes)
+      ? raw.storage.volumes.map((v) => `${v.driveLetter} ${v.freeGb}/${v.sizeGb} GB (${v.freePercent}% libre)`).join(' · ')
+      : '';
+    const osCaption = raw.os?.caption ? `${raw.os.caption} (Build ${raw.os.buildNumber || '--'})` : '';
+    const cards = [
+      { key: 'cpu', sub: raw.cpu?.loadPercent !== null && raw.cpu?.loadPercent !== undefined ? `Carga actual: ${raw.cpu.loadPercent}% · ${raw.cpu.architecture || 'x64'}` : osCaption },
+      { key: 'ram', sub: raw.ram ? `Uso actual: ${raw.ram.usedPercent ?? '--'}% · Libre: ${raw.ram.freeGb ?? '--'} GB` : '' },
+      { key: 'gpu', sub: Array.isArray(raw.gpus) && raw.gpus[0]?.driverDate ? `Driver: ${raw.gpus[0].driverVersion || '--'} (${raw.gpus[0].driverDate})` : '' },
+      { key: 'motherboard', sub: raw.motherboard?.biosReleaseDate ? `BIOS fecha: ${raw.motherboard.biosReleaseDate}` : osCaption },
+      { key: 'storage', sub: volsText },
+      { key: 'network', sub: raw.network?.internetReachable ? `Internet OK · DNS ${raw.network.dnsLatencyMs ?? '--'} ms` : 'Sin salida a Internet / DNS' },
+    ];
+
+    const compFrag = document.createDocumentFragment();
+    for (const item of cards) {
+      const comp = grades[item.key];
+      if (!comp) continue;
+      const cm = compGradeMeta[comp.grade] || compGradeMeta.aceptable;
+      const card = document.createElement('article');
+      card.className = 'hw-comp-card';
+      const head = document.createElement('div');
+      head.className = 'hw-comp-head';
+      const title = document.createElement('strong');
+      title.textContent = comp.label || item.key.toUpperCase();
+      const pill = document.createElement('span');
+      pill.className = `pill ${cm.pill}`;
+      pill.textContent = cm.label;
+      head.append(title, pill);
+
+      const detail = document.createElement('div');
+      detail.className = 'hw-comp-detail';
+      detail.textContent = comp.detail || '--';
+
+      const sub = document.createElement('div');
+      sub.className = 'hw-comp-sub';
+      sub.textContent = item.sub || '';
+
+      card.append(head, detail, sub);
+      compFrag.appendChild(card);
+    }
+    els.hwComponentsGrid.replaceChildren(compFrag);
+
+    const recs = Array.isArray(audit.recommendations) ? audit.recommendations : [];
+    els.hwRecsCountPill.textContent = `${recs.length} ${recs.length === 1 ? 'sugerencia' : 'sugerencias'}`;
+    if (!recs.length) {
+      els.hwRecommendationsList.innerHTML =
+        '<div class="empty-box">Equipo equilibrado para taller/RIP. No requiere compras urgentes.</div>';
+      return;
+    }
+
+    const sevClass = { alta: 'pill-danger', media: 'pill-amber', baja: 'pill-neutral' };
+    const sevLabel = { alta: 'Prioridad Alta', media: 'Prioridad Media', baja: 'Prioridad Baja' };
+    const recFrag = document.createDocumentFragment();
+    for (const r of recs) {
+      const box = document.createElement('div');
+      box.className = 'hw-rec-item';
+
+      const head = document.createElement('div');
+      head.className = 'hw-rec-head';
+      const title = document.createElement('div');
+      title.className = 'hw-rec-title';
+      title.textContent = r.title || '';
+      const badges = document.createElement('div');
+      badges.className = 'title-inline';
+      const compPill = document.createElement('span');
+      compPill.className = 'pill pill-mono';
+      compPill.textContent = String(r.component || '').toUpperCase();
+      const sevPill = document.createElement('span');
+      sevPill.className = `pill ${sevClass[r.severity] || 'pill-neutral'}`;
+      sevPill.textContent = sevLabel[r.severity] || r.severity;
+      badges.append(compPill, sevPill);
+      head.append(title, badges);
+
+      const reason = document.createElement('div');
+      reason.className = 'hw-rec-reason';
+      reason.textContent = r.reason || '';
+
+      const buy = document.createElement('div');
+      buy.className = 'hw-rec-buy';
+      buy.textContent = `Sugerencia de compra / acción: ${r.suggestedPurchase || ''}`;
+
+      box.append(head, reason, buy);
+      recFrag.appendChild(box);
+    }
+    els.hwRecommendationsList.replaceChildren(recFrag);
+  }
+
+  function formatHardwareReportForPurchases(audit) {
+    if (!audit || !audit.ok) return '';
+    const raw = audit.raw || {};
+    const host = raw.os?.hostname || 'PC';
+    const lines = [
+      `INFORME DE HARDWARE Y COMPRAS — VISUAL CORP`,
+      `Equipo: ${host} (${appState?.config?.printerName || 'Puente Windows'})`,
+      `Fecha: ${formatDateTime(audit.collectedAt)}`,
+      `Puntaje: ${audit.overallScore}/100 · Estado: ${audit.healthGrade.toUpperCase()}`,
+      `Resumen: ${audit.summary}`,
+      '',
+      'ESPECIFICACIONES ACTUALES:',
+    ];
+    for (const comp of Object.values(audit.componentGrades || {})) {
+      lines.push(`- ${comp.label}: ${comp.detail} [${comp.grade}]`);
+    }
+    lines.push('', 'QUÉ NECESITA COMPRARSE / ACTUALIZARSE:');
+    const recs = Array.isArray(audit.recommendations) ? audit.recommendations : [];
+    if (!recs.length) {
+      lines.push('- Sin compras urgentes requeridas.');
+    } else {
+      recs.forEach((r, idx) => {
+        lines.push(`${idx + 1}. [${String(r.severity || '').toUpperCase()}] ${r.title}`);
+        lines.push(`   Motivo: ${r.reason}`);
+        lines.push(`   Compra / Acción: ${r.suggestedPurchase}`);
+      });
+    }
+    return lines.join('\n');
+  }
+
+  async function runE2eConnectionTest(targetOutputEl, triggerBtn) {
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (targetOutputEl) {
+      targetOutputEl.classList.remove('hidden');
+      targetOutputEl.textContent = 'Probando conexión E2E (Sesión, Realtime, Heartbeat, Win32 y Ventana)...';
+    }
+    try {
+      const res = await window.letopBridge.testE2eConnection();
+      if (res?.state) renderState(res.state);
+      const c = res?.checks || {};
+      const fmt = (label, item) =>
+        `${item?.ok ? '[OK]' : '[AVISO]'} ${label} (${item?.durationMs ?? 0} ms): ${item?.detail || '--'}`;
+      const text = [
+        `Prueba E2E (${res?.totalDurationMs ?? 0} ms total):`,
+        fmt('Sesión Supabase', c.session),
+        fmt('Canal Realtime', c.realtime),
+        fmt('Heartbeat RPC', c.heartbeat),
+        fmt('Worker Win32', c.win32),
+        fmt('Ventana objetivo', c.target),
+      ].join('\n');
+      if (targetOutputEl) {
+        targetOutputEl.classList.remove('hidden');
+        targetOutputEl.textContent = text;
+      }
+      if (els.diagnosticsOutput && targetOutputEl !== els.diagnosticsOutput) {
+        els.diagnosticsOutput.classList.remove('hidden');
+        els.diagnosticsOutput.textContent = text;
+      }
+      showToast(res?.message || 'Prueba E2E finalizada.', res?.ok ? 'success' : 'error');
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
   }
 
   function stopCalibrationCountdown() {
@@ -995,13 +1334,72 @@
       els.inkRegexInput,
       els.metersRegexInput,
       els.progressRegexInput,
+      els.pcUsageNotesInput,
     ]) {
+      if (!input) continue;
       input.addEventListener('input', () => {
         formDirty = true;
       });
     }
 
+    const openSafeExternal = async (url) => {
+      try {
+        const api = window.vcBridge?.openExternal ? window.vcBridge : window.letopBridge;
+        const res = await api.openExternal(url);
+        if (res && !res.ok) {
+          showToast(res.message || 'No se pudo abrir el enlace externo.', 'error');
+        }
+      } catch (err) {
+        showToast(err?.message || 'No se pudo abrir el enlace externo.', 'error');
+      }
+    };
+    if (els.sidebarCreditLink) {
+      els.sidebarCreditLink.addEventListener('click', () => openSafeExternal('https://estebanico.com'));
+    }
+    if (els.aboutCreditLink) {
+      els.aboutCreditLink.addEventListener('click', () => openSafeExternal('https://estebanico.com'));
+    }
+    if (els.aboutGithubLink) {
+      els.aboutGithubLink.addEventListener('click', () =>
+        openSafeExternal('https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases')
+      );
+    }
+
     // View 1: Control
+    if (els.operatorLockBtn) {
+      els.operatorLockBtn.addEventListener('click', () => {
+        operatorLocked = !operatorLocked;
+        try {
+          localStorage.setItem('vc_operator_locked', operatorLocked ? '1' : '0');
+        } catch {
+          // Ignore storage error
+        }
+        if (appState) renderState(appState);
+        else applyOperatorLockUI();
+        showToast(
+          operatorLocked
+            ? 'Modo Operador activado: botones destructivos y calibración bloqueados.'
+            : 'Candado desactivado: edición y calibración habilitadas.',
+          'info'
+        );
+      });
+    }
+
+    if (els.quickE2eBtn) {
+      els.quickE2eBtn.addEventListener('click', () => {
+        runE2eConnectionTest(els.e2eQuickResult, els.quickE2eBtn);
+      });
+    }
+
+    if (els.sidebarPrinterSelect) {
+      els.sidebarPrinterSelect.addEventListener('change', async () => {
+        const res = await window.letopBridge.selectPrinterTarget(els.sidebarPrinterSelect.value);
+        if (res?.state) renderState(res.state, { forceForms: true });
+        if (!res?.ok) showToast(res?.message || 'No se pudo cambiar la impresora.', 'error');
+        else showToast(`Impresora activa: ${res.state?.config?.printerName || ''}`, 'success');
+      });
+    }
+
     els.refreshStatusBtn.addEventListener('click', async () => {
       const res = await window.letopBridge.refreshLetopStatus();
       if (res?.state) renderState(res.state);
@@ -1444,6 +1842,104 @@
         showToast(res?.message || 'Perfil importado.', res?.ok ? 'success' : 'error');
       }
     });
+
+    if (els.autoSwitchProfileCheckbox) {
+      els.autoSwitchProfileCheckbox.addEventListener('change', async () => {
+        const res = await window.letopBridge.saveConfig({
+          autoSwitchProfile: els.autoSwitchProfileCheckbox.checked,
+        });
+        if (res?.state) renderState(res.state);
+        showToast(
+          els.autoSwitchProfileCheckbox.checked
+            ? 'Cambio automático de perfil activado.'
+            : 'Cambio automático de perfil desactivado.',
+          'info'
+        );
+      });
+    }
+
+    // View 5: Hardware Audit
+    if (els.hardwareUsageForm) {
+      els.hardwareUsageForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (els.saveHardwareUsageBtn) els.saveHardwareUsageBtn.disabled = true;
+        try {
+          const payload = {
+            pcUsageRole: els.pcUsageRoleSelect ? els.pcUsageRoleSelect.value : 'impresion_rip',
+            pcUsageNotes: els.pcUsageNotesInput ? els.pcUsageNotesInput.value.trim() : '',
+          };
+          const api = window.vcBridge?.saveHardwareUsage ? window.vcBridge : window.letopBridge;
+          const saveRes = await api.saveHardwareUsage(payload);
+          if (!saveRes?.ok) {
+            showToast(saveRes?.message || 'No se pudo guardar el uso de PC.', 'error');
+            return;
+          }
+          formDirty = false;
+          const scanRes = await window.letopBridge.runHardwareAudit();
+          if (scanRes?.state) renderState(scanRes.state, { forceForms: true });
+          else if (saveRes?.state) renderState(saveRes.state, { forceForms: true });
+          showToast(
+            scanRes?.ok
+              ? `Uso guardado y re-evaluado (${scanRes.audit?.overallScore ?? '--'}/100).`
+              : 'Uso de PC guardado.',
+            'success'
+          );
+        } finally {
+          if (els.saveHardwareUsageBtn) els.saveHardwareUsageBtn.disabled = false;
+        }
+      });
+    }
+
+    if (els.scanHardwareBtn) {
+      els.scanHardwareBtn.addEventListener('click', async () => {
+        els.scanHardwareBtn.disabled = true;
+        els.scanHardwareBtn.textContent = 'Escaneando PC...';
+        try {
+          const res = await window.letopBridge.runHardwareAudit();
+          if (res?.state) renderState(res.state);
+          else if (res?.audit) renderHardwareAudit(res.audit);
+          showToast(
+            res?.ok ? `Escaneo listo: ${res.audit?.overallScore ?? '--'}/100` : res?.message || 'Error escaneando hardware.',
+            res?.ok ? 'success' : 'error'
+          );
+        } finally {
+          els.scanHardwareBtn.disabled = false;
+          els.scanHardwareBtn.textContent = 'Escanear esta PC';
+        }
+      });
+    }
+
+    if (els.uploadHardwareBtn) {
+      els.uploadHardwareBtn.addEventListener('click', async () => {
+        els.uploadHardwareBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.uploadHardwareAudit();
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Subida finalizada.', res?.ok ? 'success' : 'error');
+        } finally {
+          els.uploadHardwareBtn.disabled = !appState?.lastHardwareAudit?.ok;
+        }
+      });
+    }
+
+    if (els.copyHardwareReportBtn) {
+      els.copyHardwareReportBtn.addEventListener('click', async () => {
+        const text = formatHardwareReportForPurchases(appState?.lastHardwareAudit);
+        if (!text) return showToast('Primero ejecuta un escaneo de esta PC.', 'error');
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('Informe para compras copiado al portapapeles.', 'success');
+        } catch {
+          showToast('No se pudo copiar al portapapeles.', 'error');
+        }
+      });
+    }
+
+    if (els.testE2eBtn) {
+      els.testE2eBtn.addEventListener('click', () => {
+        runE2eConnectionTest(els.diagnosticsOutput, els.testE2eBtn);
+      });
+    }
 
     els.runDiagnosticsBtn.addEventListener('click', async () => {
       els.runDiagnosticsBtn.disabled = true;

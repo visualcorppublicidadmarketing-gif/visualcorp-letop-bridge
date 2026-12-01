@@ -740,6 +740,52 @@ public static class Win32PrinterEngine {
     return best;
   }
 
+  public static WindowRecord GetForegroundWindowRecord(int excludePid) {
+    InitDpiAwareness();
+    IntPtr hWnd = GetForegroundWindow();
+    if (hWnd == IntPtr.Zero || !IsWindowVisible(hWnd)) {
+      return null;
+    }
+
+    string title = ReadWindowTextSafe(hWnd, 300).Trim();
+    string className = ReadClassNameSafe(hWnd);
+    if (ExcludedClasses.Contains(className)) {
+      return null;
+    }
+
+    uint pid = 0;
+    GetWindowThreadProcessId(hWnd, out pid);
+    bool bridgeElevated = IsCurrentProcessElevated();
+    string procName;
+    string exePath;
+    bool isElevated;
+    ReadProcessInfo(pid, bridgeElevated, out procName, out exePath, out isElevated);
+
+    if (IsSelfBridgeWindow(title, procName, (int)pid, excludePid, false)) {
+      return null;
+    }
+
+    RECT wRect;
+    GetWindowRect(hWnd, out wRect);
+    WindowRecord rec = new WindowRecord {
+      Hwnd = hWnd.ToInt64(),
+      Handle = hWnd,
+      Title = title,
+      ProcessName = procName,
+      Pid = (int)pid,
+      ClassName = className,
+      ExePath = exePath,
+      IsElevated = isElevated,
+      Left = wRect.Left,
+      Top = wRect.Top,
+      Width = wRect.Right - wRect.Left,
+      Height = wRect.Bottom - wRect.Top,
+      Minimized = IsIconic(hWnd)
+    };
+    PopulateClientRect(hWnd, rec);
+    return rec;
+  }
+
   public static bool ForceForegroundWindow(IntPtr hWnd) {
     InitDpiAwareness();
     if (hWnd == IntPtr.Zero) {
@@ -748,7 +794,7 @@ public static class Win32PrinterEngine {
 
     if (IsIconic(hWnd)) {
       ShowWindow(hWnd, SW_RESTORE);
-      Thread.Sleep(150);
+      Thread.Sleep(180);
     } else {
       ShowWindow(hWnd, SW_SHOW);
     }
@@ -757,48 +803,64 @@ public static class Win32PrinterEngine {
       return true;
     }
 
-    AllowSetForegroundWindow(-1);
-
-    IntPtr currentFg = GetForegroundWindow();
-    uint fgPid = 0;
-    uint targetPid = 0;
     uint currentThread = GetCurrentThreadId();
-    uint fgThread = currentFg != IntPtr.Zero ? GetWindowThreadProcessId(currentFg, out fgPid) : 0;
-    uint targetThread = GetWindowThreadProcessId(hWnd, out targetPid);
+    for (int attempt = 0; attempt < 3; attempt++) {
+      AllowSetForegroundWindow(-1);
 
-    bool attachedFg = false;
-    bool attachedTarget = false;
-
-    try {
-      if (fgThread != 0 && fgThread != currentThread) {
-        attachedFg = AttachThreadInput(currentThread, fgThread, true);
+      if (attempt == 0) {
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+        Thread.Sleep(100);
+        if (GetForegroundWindow() == hWnd) {
+          return true;
+        }
+        continue;
       }
-      if (targetThread != 0 && targetThread != currentThread) {
-        attachedTarget = AttachThreadInput(currentThread, targetThread, true);
+
+      IntPtr currentFg = GetForegroundWindow();
+      uint fgPid = 0;
+      uint targetPid = 0;
+      uint fgThread = currentFg != IntPtr.Zero ? GetWindowThreadProcessId(currentFg, out fgPid) : 0;
+      uint targetThread = GetWindowThreadProcessId(hWnd, out targetPid);
+
+      bool attachedFg = false;
+      bool attachedTarget = false;
+
+      try {
+        if (fgThread != 0 && fgThread != currentThread) {
+          attachedFg = AttachThreadInput(currentThread, fgThread, true);
+        }
+        if (targetThread != 0 && targetThread != currentThread) {
+          attachedTarget = AttachThreadInput(currentThread, targetThread, true);
+        }
+
+        // Fallback: send synthetic Alt key tap only after a clean SetForegroundWindow attempt fails
+        INPUT[] altInputs = new INPUT[2];
+        altInputs[0].type = INPUT_KEYBOARD;
+        altInputs[0].U.ki.wVk = VK_MENU;
+        altInputs[0].U.ki.dwFlags = 0;
+        altInputs[1].type = INPUT_KEYBOARD;
+        altInputs[1].U.ki.wVk = VK_MENU;
+        altInputs[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput((uint)altInputs.Length, altInputs, Marshal.SizeOf(typeof(INPUT)));
+
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+      } finally {
+        if (attachedTarget) {
+          AttachThreadInput(currentThread, targetThread, false);
+        }
+        if (attachedFg) {
+          AttachThreadInput(currentThread, fgThread, false);
+        }
       }
 
-      // Send synthetic Alt key tap to unlock SetForegroundWindow restrictions
-      INPUT[] altInputs = new INPUT[2];
-      altInputs[0].type = INPUT_KEYBOARD;
-      altInputs[0].U.ki.wVk = VK_MENU;
-      altInputs[0].U.ki.dwFlags = 0;
-      altInputs[1].type = INPUT_KEYBOARD;
-      altInputs[1].U.ki.wVk = VK_MENU;
-      altInputs[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
-      SendInput((uint)altInputs.Length, altInputs, Marshal.SizeOf(typeof(INPUT)));
-
-      BringWindowToTop(hWnd);
-      SetForegroundWindow(hWnd);
-    } finally {
-      if (attachedTarget) {
-        AttachThreadInput(currentThread, targetThread, false);
-      }
-      if (attachedFg) {
-        AttachThreadInput(currentThread, fgThread, false);
+      Thread.Sleep(130);
+      if (GetForegroundWindow() == hWnd) {
+        return true;
       }
     }
 
-    Thread.Sleep(140);
     return GetForegroundWindow() == hWnd;
   }
 
@@ -919,6 +981,24 @@ public static class Win32PrinterEngine {
     }
 
     Thread.Sleep(45);
+
+    POINT verifyPt = new POINT { X = targetX, Y = targetY };
+    IntPtr underHwnd = WindowFromPoint(verifyPt);
+    IntPtr underRoot = underHwnd != IntPtr.Zero ? GetAncestor(underHwnd, GA_ROOT) : IntPtr.Zero;
+    if (underRoot == IntPtr.Zero) {
+      underRoot = underHwnd;
+    }
+    IntPtr fgNow = GetForegroundWindow();
+    bool pointOnTarget = (underRoot == target.Handle) || (underRoot == IntPtr.Zero && fgNow == target.Handle);
+    if (!pointOnTarget) {
+      if (restoreCursor && hasPrev) {
+        SetCursorPos(prevPt.X, prevPt.Y);
+      }
+      res.Ok = false;
+      res.ForegroundVerified = (fgNow == target.Handle);
+      res.Message = "La ventana objetivo quedó cubierta por otra ventana; no se ejecutó el clic por seguridad.";
+      return res;
+    }
 
     INPUT[] downInput = new INPUT[1];
     downInput[0].type = INPUT_MOUSE;
@@ -1701,10 +1781,23 @@ function Invoke-CheckPopups {
     })
   }
 
+  $fgRec = [Win32PrinterEngine]::GetForegroundWindowRecord($ExcludePid)
+  $fgObj = if ($null -ne $fgRec) {
+    @{
+      title = [string]$fgRec.Title
+      processName = [string]$fgRec.ProcessName
+      className = [string]$fgRec.ClassName
+      pid = [int]$fgRec.Pid
+    }
+  } else {
+    $null
+  }
+
   return @{
     ok = $true
     count = $alerts.Count
     alerts = @($alerts.ToArray())
+    foregroundWindow = $fgObj
   }
 }
 

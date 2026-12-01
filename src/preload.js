@@ -52,6 +52,11 @@ contextBridge.exposeInMainWorld('letopBridge', {
   exportPrinterProfile: () => ipcRenderer.invoke('bridge:export-printer-profile'),
   importPrinterProfile: () => ipcRenderer.invoke('bridge:import-printer-profile'),
   runDiagnostics: () => ipcRenderer.invoke('bridge:run-diagnostics'),
+  runHardwareAudit: () => ipcRenderer.invoke('bridge:run-hardware-audit'),
+  uploadHardwareAudit: () => ipcRenderer.invoke('bridge:upload-hardware-audit'),
+  saveHardwareUsage: (payload) => ipcRenderer.invoke('bridge:save-hardware-usage', payload),
+  openExternal: (url) => ipcRenderer.invoke('bridge:open-external', url),
+  testE2eConnection: () => ipcRenderer.invoke('bridge:test-e2e-connection'),
 
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
@@ -60,4 +65,9 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onLog: (callback) => subscribe('bridge:log-entry', callback),
   onUpdateStatus: (callback) => subscribe('update-status', callback),
   onTtsAnnounce: (callback) => subscribe('bridge:tts-announce', callback),
+});
+
+contextBridge.exposeInMainWorld('vcBridge', {
+  openExternal: (url) => ipcRenderer.invoke('bridge:open-external', url),
+  saveHardwareUsage: (payload) => ipcRenderer.invoke('bridge:save-hardware-usage', payload),
 });

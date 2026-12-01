@@ -228,6 +228,7 @@ object SupabaseBroadcaster {
                     return@execute
                 }
                 postSuccess(callback, broadcastOk.statusCode, "Comando guardado y enviado al puente (${broadcastOk.statusCode}).")
+                sendHeartbeatSync(configStore, accessToken)
             } catch (ex: TargetResolutionException) {
                 postFailure(callback, ex.statusCode, ex.message ?: "No se encontró un destino activo para la impresora seleccionada.")
             } catch (_: IOException) {
@@ -438,6 +439,34 @@ object SupabaseBroadcaster {
             }
         }
         return BroadcastResult(false, lastStatus)
+    }
+
+    fun sendHeartbeatBestEffort(configStore: ConfigStore) {
+        if (!configStore.isPaired() || configStore.supabaseUrl.isBlank() ||
+            configStore.supabaseKey.isBlank() || configStore.accessToken.isBlank()
+        ) {
+            return
+        }
+        val accessToken = configStore.accessToken
+        executor.execute {
+            sendHeartbeatSync(configStore, accessToken)
+        }
+    }
+
+    private fun sendHeartbeatSync(configStore: ConfigStore, accessToken: String) {
+        if (configStore.supabaseUrl.isBlank() || configStore.supabaseKey.isBlank() || accessToken.isBlank()) {
+            return
+        }
+        try {
+            val url = endpoint(configStore, "rpc/touch_printer_device_heartbeat").build()
+            val request = authorizedRequest(configStore, accessToken, url)
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .build()
+            okHttpClient.newCall(request).execute().use { _ -> }
+        } catch (_: Exception) {
+            // Best-effort heartbeat; ignore if offline or SQL migration pending.
+        }
     }
 
     private fun endpoint(configStore: ConfigStore, table: String): HttpUrl.Builder {

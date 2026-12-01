@@ -67,6 +67,7 @@ class RealtimePresenceClient(
     private var authRequestInFlight = false
     private var authRefreshFuture: ScheduledFuture<*>? = null
     private var lastControllerPresenceFingerprint = ""
+    private var lastDeviceHeartbeatElapsedMs: Long = 0L
 
     fun updateControllerPresence() {
         synchronized(lock) {
@@ -381,6 +382,13 @@ class RealtimePresenceClient(
                         put("ref", refCounter.getAndIncrement().toString())
                     }
                     ws.send(hb.toString())
+                    if (currentState == RealtimeConnectionState.CONNECTED) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastDeviceHeartbeatElapsedMs >= DEVICE_HEARTBEAT_INTERVAL_MS) {
+                            lastDeviceHeartbeatElapsedMs = now
+                            SupabaseBroadcaster.sendHeartbeatBestEffort(configStore)
+                        }
+                    }
                 }
             }, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_INTERVAL_SEC, TimeUnit.SECONDS)
         } catch (_: RejectedExecutionException) {
@@ -422,6 +430,10 @@ class RealtimePresenceClient(
                             RealtimeConnectionState.CONNECTED,
                             "En vivo en canal privado de la sucursal."
                         )
+                        synchronized(lock) {
+                            lastDeviceHeartbeatElapsedMs = SystemClock.elapsedRealtime()
+                        }
+                        SupabaseBroadcaster.sendHeartbeatBestEffort(configStore)
                     } else {
                         notifyState(
                             RealtimeConnectionState.ERROR,
@@ -686,6 +698,7 @@ class RealtimePresenceClient(
 
     companion object {
         private const val HEARTBEAT_INTERVAL_SEC = 25L
+        private const val DEVICE_HEARTBEAT_INTERVAL_MS = 60_000L
         private const val BASE_RECONNECT_MS = 1500L
         private const val MAX_RECONNECT_MS = 30000L
         private const val NETWORK_RECONNECT_DEBOUNCE_MS = 400L
