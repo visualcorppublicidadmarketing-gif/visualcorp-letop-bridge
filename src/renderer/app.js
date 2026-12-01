@@ -1350,7 +1350,8 @@
         if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
         if (res?.ok) {
           els.quickSetupInput.value = '';
-          showToast(res.message || 'Emparejado correctamente.', 'success');
+          const isOnline = res?.state?.supabase?.state === 'connected';
+          showToast(res.message || 'Dispositivo emparejado.', isOnline ? 'success' : 'info');
         } else {
           showToast(res?.message || 'Clave rápida inválida.', 'error');
         }

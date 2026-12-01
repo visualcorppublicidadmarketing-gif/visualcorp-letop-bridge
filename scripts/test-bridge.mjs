@@ -43,7 +43,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.2.0', 'version debe ser 2.2.0');
+  assert.equal(pkg.version, '2.2.1', 'version debe ser 2.2.1');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   const pub = pkg.build?.publish?.[0];
   assert.equal(pub?.owner, 'visualcorppublicidadmarketing-gif');
@@ -53,6 +53,30 @@ await runTest('Invariantes de auto-actualización en package.json', () => {
 
 // Load pure helpers from src/main.js
 const bridgeCore = require(path.join(ROOT, 'src', 'main.js'));
+const pairingCore = require(path.join(ROOT, 'src', 'pairing.js'));
+
+await runTest('Código corto VC y persistencia de credenciales Supabase', () => {
+  const code = 'VC-ABCDEFGH-JKMNPQRS-23456789';
+  const fallback = { supabaseUrl: 'https://project.supabase.co', supabaseKey: 'public-anon-key' };
+  assert.deepEqual(pairingCore.parseShortPairingCode(code, fallback), {
+    code,
+    url: fallback.supabaseUrl,
+    key: fallback.supabaseKey,
+  });
+  assert.throws(() => pairingCore.parseShortPairingCode(code), /Copiar clave completa/);
+  assert.equal(pairingCore.parseShortPairingCode('esto-no-es-un-codigo', fallback), null);
+  return 'acepta VC-… con URL y llave pública ya guardadas';
+});
+
+await runTest('Respuesta de enrolamiento acepta camelCase y snake_case', () => {
+  const camel = pairingCore.normalizeEnrollmentResponse({ accessToken: 'a', refreshToken: 'r' });
+  const snake = pairingCore.normalizeEnrollmentResponse({ access_token: 'a', refresh_token: 'r' });
+  assert.equal(camel.accessToken, 'a');
+  assert.equal(camel.refreshToken, 'r');
+  assert.equal(snake.accessToken, 'a');
+  assert.equal(snake.refreshToken, 'r');
+  return 'ambas formas generan la sesión local esperada';
+});
 
 // 2. RIP Presets Validation
 await runTest('Presets de fábrica RIP y validez de regex', () => {

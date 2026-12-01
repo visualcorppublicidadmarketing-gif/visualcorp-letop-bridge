@@ -1,6 +1,6 @@
 {
   "name": "visualcorp-letop-bridge",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Puente Windows multi-impresora para controlar programas de impresión desde Visual Corp Suite y celular Android",
   "main": "src/main.js",
   "scripts": {

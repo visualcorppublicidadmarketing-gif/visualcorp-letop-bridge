@@ -17,6 +17,7 @@ const { execFile, spawn } = require('child_process');
 const WebSocket = require('ws');
 const { createClient } = require('@supabase/supabase-js');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
+const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
 
 const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : WebSocket;
 
@@ -1434,6 +1435,9 @@ function bootstrap() {
   }
 
   function parseSetupString(raw) {
+    const shortCodeSetup = parseShortPairingCode(raw, config);
+    if (shortCodeSetup) return shortCodeSetup;
+
     const cleaned = String(raw || '').trim().replace(/^["']|["']$/g, '');
     if (!cleaned) {
       throw new Error('Pega la clave rápida vc-letop://setup?d=... antes de conectar.');
@@ -1543,12 +1547,14 @@ function bootstrap() {
       throw new Error(String(result?.message || result?.error || `Emparejamiento rechazado (HTTP ${response.status}).`));
     }
 
-    const organizationId = String(result?.organizationId || result?.organization_id || '').trim();
-    const branchId = String(result?.branchId || result?.branch_id || '').trim();
-    const printerId = String(result?.printerId || result?.printer_id || '').trim();
-    const deviceId = String(result?.deviceId || result?.device_id || '').trim();
-    const accessToken = String(result?.access_token || '').trim();
-    const refreshToken = String(result?.refresh_token || '').trim();
+    const {
+      organizationId,
+      branchId,
+      printerId,
+      deviceId,
+      accessToken,
+      refreshToken,
+    } = normalizeEnrollmentResponse(result);
     if (!isUuid(organizationId) || !isUuid(branchId) || !isUuid(deviceId) || (printerId && !isUuid(printerId))) {
       throw new Error('El servicio no devolvió organización, sucursal y dispositivo válidos; la impresora puede quedar pendiente de asignación.');
     }
@@ -1587,6 +1593,8 @@ function bootstrap() {
       programProfiles: localProfiles,
       metrics: keepLegacyProfile ? structuredCloneSafe(config.metrics) : null,
     };
+    // End the previous Realtime/Auth client before replacing the shared session store.
+    await teardownSupabase();
     persistConfig({
       ...config,
       supabaseUrl: setup.url,
@@ -3267,6 +3275,18 @@ function bootstrap() {
         // Ignore cleanup errors
       }
     }
+
+    if (clientToClose?.auth) {
+      try {
+        if (typeof clientToClose.auth.dispose === 'function') {
+          await clientToClose.auth.dispose();
+        } else if (typeof clientToClose.auth.stopAutoRefresh === 'function') {
+          await clientToClose.auth.stopAutoRefresh();
+        }
+      } catch {
+        // Auth cleanup is best effort; the next connection still uses one fresh client.
+      }
+    }
   }
 
   async function resolveBridgeTargets(epoch) {
@@ -4350,7 +4370,15 @@ function bootstrap() {
     ipcMain.handle('bridge:apply-setup', async (_event, raw) => {
       try {
         await enrollBridge(raw);
-        return { ok: true, message: 'Puente emparejado y conectado a su sucursal.', state: getSnapshot() };
+        const state = getSnapshot();
+        const isOnline = state.supabase.state === 'connected';
+        return {
+          ok: true,
+          message: isOnline
+            ? 'Puente emparejado y en línea con su sucursal.'
+            : `Dispositivo emparejado; conexión aún no confirmada. ${state.supabase.message}`,
+          state,
+        };
       } catch (error) {
         appendLog('warn', error.message);
         return { ok: false, message: error.message, state: getSnapshot() };
