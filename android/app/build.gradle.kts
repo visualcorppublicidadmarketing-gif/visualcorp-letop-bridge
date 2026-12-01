@@ -11,8 +11,8 @@ android {
         applicationId = "com.visualcorp.letopremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 3
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.1.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 4
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.2.0"
     }
 
     compileOptions {
@@ -49,6 +49,26 @@ android {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
+}
+
+val releaseSigningConfigured = listOf(
+    System.getenv("ANDROID_KEYSTORE_PATH"),
+    System.getenv("ANDROID_KEYSTORE_PASSWORD"),
+    System.getenv("ANDROID_KEY_ALIAS"),
+    System.getenv("ANDROID_KEY_PASSWORD"),
+).all { !it.isNullOrBlank() } &&
+    System.getenv("ANDROID_KEYSTORE_PATH")?.let { file(it).isFile } == true
+
+val releaseBuildRequested = gradle.startParameter.taskNames.any { task ->
+    task.contains("release", ignoreCase = true) ||
+        task.equals("build", ignoreCase = true) ||
+        task.equals("assemble", ignoreCase = true)
+}
+
+if (releaseBuildRequested && !releaseSigningConfigured) {
+    throw GradleException(
+        "Android release builds require the configured persistent release keystore and all four ANDROID_KEYSTORE_* / ANDROID_KEY_* environment variables."
+    )
 }
 
 dependencies {

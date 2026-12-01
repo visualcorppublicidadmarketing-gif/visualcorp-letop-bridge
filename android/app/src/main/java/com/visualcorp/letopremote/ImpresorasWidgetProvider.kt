@@ -44,6 +44,13 @@ class ImpresorasWidgetProvider : AppWidgetProvider() {
             pendingResult.finish()
             return
         }
+        if (configStore.selectedPrinterId.isBlank()) {
+            widgetIds.forEach { id ->
+                updateWidgetView(appContext, manager, id, "Selecciona una impresora")
+            }
+            pendingResult.finish()
+            return
+        }
 
         vibrateBrief(appContext)
         widgetIds.forEach { id ->
@@ -53,7 +60,7 @@ class ImpresorasWidgetProvider : AppWidgetProvider() {
         SupabaseBroadcaster.sendCommand(
             configStore = configStore,
             action = "pause_resume",
-            source = "android-widget",
+            source = "android-button",
             targetPrinterId = configStore.selectedPrinterId
         ) { ok, _, _ ->
             val status = if (ok) "Pausa enviada ✓" else "Error de red"

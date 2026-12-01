@@ -651,6 +651,18 @@ code {
   gap: 10px;
 }
 
+.profile-toolbar {
+  margin: 12px 0 6px;
+}
+
+.hint-text {
+  margin: 6px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 .form-stack,
 .toggles-stack {
   display: flex;

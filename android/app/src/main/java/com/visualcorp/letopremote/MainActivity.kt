@@ -161,7 +161,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var etOperatorName: EditText
     private lateinit var btnSaveOperator: MaterialButton
     private lateinit var switchTtsEnabled: SwitchMaterial
+    private lateinit var btnSingleTapAction: MaterialButton
     private lateinit var btnDoubleTapAction: MaterialButton
+    private lateinit var btnTripleTapAction: MaterialButton
     private lateinit var etSetupPayload: EditText
     private lateinit var btnApplySetup: MaterialButton
     private lateinit var etWebUrl: EditText
@@ -193,7 +195,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             val handle = network.networkHandle
             val previous = activeNetworkHandle
             activeNetworkHandle = handle
-            if (!configStore.isPaired()) return
+            if (!configStore.isPaired() && !configStore.hasPendingEnrollment()) return
 
             val switchedNetwork = previous != null && previous != handle
             val needsRecovery = realtimeState == RealtimeConnectionState.ERROR ||
@@ -275,7 +277,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         )
         syncSwitchState(VolumeTriggerService.isRunning)
         registerNetworkCallback()
-        if (configStore.isPaired()) {
+        if (configStore.isPaired() || configStore.hasPendingEnrollment()) {
             realtimeClient.connect()
         }
     }
@@ -401,7 +403,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         etOperatorName = findViewById(R.id.etOperatorName)
         btnSaveOperator = findViewById(R.id.btnSaveOperator)
         switchTtsEnabled = findViewById(R.id.switchTtsEnabled)
+        btnSingleTapAction = findViewById(R.id.btnSingleTapAction)
         btnDoubleTapAction = findViewById(R.id.btnDoubleTapAction)
+        btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
         etSetupPayload = findViewById(R.id.etSetupPayload)
         btnApplySetup = findViewById(R.id.btnApplySetup)
         etWebUrl = findViewById(R.id.etWebUrl)
@@ -453,6 +457,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     setStatus("Primero aplica tu clave rápida en Ajustes antes de activar el botón de volumen.")
                     return@setOnCheckedChangeListener
                 }
+                if (configStore.selectedPrinterId.isBlank()) {
+                    syncSwitchState(false)
+                    setStatus("Selecciona una impresora específica antes de activar el botón de volumen.")
+                    showQuickPrinterPickerDialog()
+                    return@setOnCheckedChangeListener
+                }
                 requestNotificationsPermissionIfNeeded()
                 val serviceIntent = Intent(this, VolumeTriggerService::class.java)
                 ContextCompat.startForegroundService(this, serviceIntent)
@@ -481,14 +491,14 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             if (realtimeState != RealtimeConnectionState.CONNECTED) {
                 realtimeClient.connect()
             }
-            triggerManualCommand("ping", "Actualizar estado", targetIdOverride = ConfigStore.ALL_PRINTERS_ID)
-        }
-
-        cardAllPrinters.setOnClickListener {
-            selectTargetPrinter(
-                ConfigStore.ALL_PRINTERS_ID,
-                getString(R.string.all_printers_name)
-            )
+            val targets = livePrinters.filter { it.online }
+            if (targets.isEmpty()) {
+                setStatus("No hay puentes en línea para actualizar.")
+            } else {
+                targets.forEach { printer ->
+                    triggerManualCommand("ping", "Actualizar estado", targetIdOverride = printer.printerId)
+                }
+            }
         }
 
         // Pestaña 4: Ajustes
@@ -515,9 +525,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             }
         }
 
-        btnDoubleTapAction.setOnClickListener {
-            showDoubleTapPickerDialog()
-        }
+        btnSingleTapAction.setOnClickListener { showVolumeGesturePickerDialog(1) }
+        btnDoubleTapAction.setOnClickListener { showVolumeGesturePickerDialog(2) }
+        btnTripleTapAction.setOnClickListener { showVolumeGesturePickerDialog(3) }
 
         btnApplySetup.setOnClickListener {
             val rawPayload = etSetupPayload.text.toString()
@@ -528,8 +538,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 refreshConfigUi()
                 realtimeClient.connect()
                 ImpresorasWidgetProvider.refreshAllWidgets(this)
-                setStatus("Clave aplicada. Conectando al canal letop-bridge:${configStore.pairCode}…")
-                appendLog("Emparejamiento actualizado (${configStore.pairCode})", isError = false)
+                setStatus("Clave válida. Solicitando autorización del teléfono…")
+                appendLog("Solicitud de autorización del teléfono enviada.", isError = false)
             } else {
                 setStatus("Clave inválida. Verifica que comience por vc-impresoras://setup?d=... o vc-letop://setup?d=...")
             }
@@ -579,14 +589,13 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     private fun showQuickPrinterPickerDialog() {
+        if (livePrinters.isEmpty()) {
+            setStatus("No hay computadoras de impresión disponibles para seleccionar.")
+            return
+        }
         val labels = mutableListOf<String>()
         val ids = mutableListOf<String>()
         val names = mutableListOf<String>()
-
-        val allName = getString(R.string.all_printers_name)
-        labels.add("● $allName (Todas)")
-        ids.add(ConfigStore.ALL_PRINTERS_ID)
-        names.add(allName)
 
         for (printer in livePrinters) {
             val statusSuffix = when {
@@ -600,7 +609,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             names.add(printer.printerName)
         }
 
-        val currentIndex = ids.indexOf(configStore.selectedPrinterId).coerceAtLeast(0)
+        val currentIndex = ids.indexOf(configStore.selectedPrinterId)
         AlertDialog.Builder(this)
             .setTitle(R.string.selector_active_label)
             .setSingleChoiceItems(labels.toTypedArray(), currentIndex) { dialog, which ->
@@ -611,13 +620,25 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             .show()
     }
 
-    private fun showDoubleTapPickerDialog() {
+    private fun showVolumeGesturePickerDialog(taps: Int) {
         val options = mutableListOf(
             DoubleTapOption(
-                action = ConfigStore.DOUBLE_TAP_PLAY,
+                action = ConfigStore.ACTION_PAUSE_RESUME,
+                targetId = "",
+                targetLabel = "",
+                displayLabel = "Pausar / Continuar"
+            ),
+            DoubleTapOption(
+                action = ConfigStore.ACTION_PLAY,
                 targetId = "",
                 targetLabel = "",
                 displayLabel = "Play / Imprimir"
+            ),
+            DoubleTapOption(
+                action = ConfigStore.ACTION_CANCEL,
+                targetId = "",
+                targetLabel = "",
+                displayLabel = "Cancelar impresión"
             ),
             DoubleTapOption(
                 action = ConfigStore.DOUBLE_TAP_FIRST_MACRO,
@@ -626,7 +647,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 displayLabel = "Primera macro personalizada"
             ),
             DoubleTapOption(
-                action = ConfigStore.DOUBLE_TAP_SCREENSHOT,
+                action = ConfigStore.ACTION_CAPTURE_SCREENSHOT,
                 targetId = "",
                 targetLabel = "",
                 displayLabel = "Capturar pantalla de PC"
@@ -640,12 +661,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         )
 
         val selectedId = configStore.selectedPrinterId
-        val sourcePrinters = if (selectedId == ConfigStore.ALL_PRINTERS_ID) {
-            livePrinters
-        } else {
-            val active = livePrinters.firstOrNull { it.printerId == selectedId }
-            if (active != null) listOf(active) else livePrinters
-        }
+        val sourcePrinters = livePrinters.filter { it.printerId == selectedId && selectedId.isNotBlank() }
 
         val seenMacroIds = HashSet<String>()
         for (printer in sourcePrinters) {
@@ -680,45 +696,52 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             }
         }
 
-        val savedAction = configStore.volumeDoubleTapAction
-        val savedTargetId = configStore.volumeDoubleTapTargetId
+        val saved = configStore.volumeGestureBinding(taps)
         val currentIdx = options.indexOfFirst { opt ->
-            opt.action == savedAction &&
-                (opt.targetId.isEmpty() || opt.targetId == savedTargetId)
+            opt.action == saved.action &&
+                (opt.targetId.isEmpty() || opt.targetId == saved.targetId)
         }.coerceAtLeast(0)
 
         val labels = options.map { it.displayLabel }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle(R.string.label_double_tap_action)
+            .setTitle("Acción al pulsar ${taps}x")
             .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
                 val chosen = options[which]
-                configStore.setVolumeDoubleTapConfig(
+                configStore.setVolumeGestureBinding(
+                    taps = taps,
                     action = chosen.action,
                     targetId = chosen.targetId,
                     targetLabel = chosen.targetLabel
                 )
-                refreshDoubleTapButtonLabel()
-                setStatus("Gesto 2x configurado: ${chosen.displayLabel}")
+                refreshGestureButtonLabels()
+                setStatus("Gesto ${taps}x configurado: ${chosen.displayLabel}")
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.confirm_cancel_negative, null)
             .show()
     }
 
-    private fun refreshDoubleTapButtonLabel() {
-        val targetLabel = configStore.volumeDoubleTapTargetLabel
-            .ifBlank { configStore.volumeDoubleTapTargetId }
-        val label = when (configStore.volumeDoubleTapAction) {
-            ConfigStore.DOUBLE_TAP_FIRST_MACRO -> "2x: Primera macro personalizada ▾"
-            ConfigStore.DOUBLE_TAP_CUSTOM_MACRO ->
-                "2x: Macro · ${targetLabel.ifBlank { "Personalizada" }} ▾"
-            ConfigStore.DOUBLE_TAP_SEQUENCE ->
-                "2x: Secuencia · ${targetLabel.ifBlank { "Multi-paso" }} ▾"
-            ConfigStore.DOUBLE_TAP_SCREENSHOT -> "2x: Capturar pantalla de PC ▾"
-            ConfigStore.DOUBLE_TAP_NONE -> "2x: Desactivado ▾"
-            else -> "2x: Play / Imprimir ▾"
+    private fun refreshGestureButtonLabels() {
+        btnSingleTapAction.text = volumeGestureLabel(1)
+        btnDoubleTapAction.text = volumeGestureLabel(2)
+        btnTripleTapAction.text = volumeGestureLabel(3)
+    }
+
+    private fun volumeGestureLabel(taps: Int): String {
+        val binding = configStore.volumeGestureBinding(taps)
+        val label = binding.targetLabel.ifBlank { binding.targetId }
+        val actionLabel = when (binding.action) {
+            ConfigStore.DOUBLE_TAP_FIRST_MACRO -> "Primera macro"
+            ConfigStore.DOUBLE_TAP_CUSTOM_MACRO -> "Macro · ${label.ifBlank { "Personalizada" }}"
+            ConfigStore.DOUBLE_TAP_SEQUENCE -> "Secuencia · ${label.ifBlank { "Multi-paso" }}"
+            ConfigStore.ACTION_PAUSE_RESUME -> "Pausar / Continuar"
+            ConfigStore.ACTION_PLAY -> "Play / Imprimir"
+            ConfigStore.ACTION_CANCEL -> "Cancelar impresión"
+            ConfigStore.ACTION_CAPTURE_SCREENSHOT -> "Capturar pantalla"
+            ConfigStore.DOUBLE_TAP_NONE -> "Desactivado"
+            else -> "Acción no disponible"
         }
-        btnDoubleTapAction.text = label
+        return "${taps}x: $actionLabel ▾"
     }
 
     override fun onConnectionStateChanged(state: RealtimeConnectionState, detail: String) {
@@ -746,7 +769,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 tvRealtimeBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             }
         }
-        if (state == RealtimeConnectionState.ERROR && configStore.isPaired()) {
+        if (state == RealtimeConnectionState.ERROR) {
             setStatus(detail)
         }
     }
@@ -757,10 +780,11 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         livePrinters = printers
 
         val currentId = configStore.selectedPrinterId
-        if (currentId != ConfigStore.ALL_PRINTERS_ID) {
+        if (currentId.isNotBlank()) {
             val match = printers.firstOrNull { it.printerId == currentId }
             if (match != null && match.printerName != configStore.selectedPrinterName) {
                 configStore.selectPrinter(match.printerId, match.printerName)
+                realtimeClient.updateControllerPresence()
                 notifyServiceTargetChanged()
                 ImpresorasWidgetProvider.refreshAllWidgets(this)
             }
@@ -862,8 +886,24 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     private fun selectTargetPrinter(printerId: String, printerName: String) {
+        if (printerId.isBlank() || printerId.equals(ConfigStore.ALL_PRINTERS_ID, ignoreCase = true)) {
+            configStore.selectPrinter("", "")
+            renderAllPrinterViews()
+            setStatus("Elige una impresora específica para controlar.")
+            return
+        }
+        val target = livePrinters.firstOrNull { it.printerId == printerId }
+        if (target == null) {
+            setStatus("La impresora ya no está disponible. Actualiza la lista y vuelve a elegir.")
+            return
+        }
+        if (target.branchId.isNotBlank() && target.branchId != configStore.branchId) {
+            setStatus("Esta impresora pertenece a otra sucursal y no está autorizada en este teléfono.")
+            return
+        }
         configStore.selectPrinter(printerId, printerName)
         renderAllPrinterViews()
+        realtimeClient.updateControllerPresence()
         notifyServiceTargetChanged()
         ImpresorasWidgetProvider.refreshAllWidgets(this)
         setStatus("Impresora activa: $printerName")
@@ -883,16 +923,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private fun renderAllPrinterViews() {
         val selectedId = configStore.selectedPrinterId
         val selectedName = configStore.selectedPrinterName
-        val isAllSelected = selectedId == ConfigStore.ALL_PRINTERS_ID
-        val activePrinter = if (isAllSelected) null else livePrinters.firstOrNull { it.printerId == selectedId }
+        val activePrinter = if (selectedId.isBlank()) null else livePrinters.firstOrNull { it.printerId == selectedId }
 
         // 1) Selector compacto en Pestaña Mando
         tvActivePrinterName.text = selectedName
         when {
-            isAllSelected -> {
-                tvActivePrinterStateBadge.text = getString(R.string.selector_change_hint)
-                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_cyan)
-                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.pill_cyan_text))
+            selectedId.isBlank() -> {
+                tvActivePrinterStateBadge.text = "Elegir ▾"
+                tvActivePrinterStateBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
+                tvActivePrinterStateBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             }
             activePrinter == null || !activePrinter.online -> {
                 tvActivePrinterStateBadge.text = "Offline ▾"
@@ -919,18 +958,23 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         // Botón "Pausar TODAS" en Mando solo si hay 2+ PCs conectadas
         val onlinePrintersCount = livePrinters.count { it.online }
-        if (onlinePrintersCount >= 2 && !isAllSelected) {
+        if (onlinePrintersCount >= 2) {
             btnPauseAllEmergency.visibility = View.VISIBLE
             btnPauseAllEmergency.text = getString(R.string.btn_pause_all_emergency, onlinePrintersCount)
         } else {
             btnPauseAllEmergency.visibility = View.GONE
         }
+        val hasSelectedTarget = activePrinter?.online == true
+        btnPauseResume.isEnabled = hasSelectedTarget
+        btnPlayPrint.isEnabled = hasSelectedTarget
+        btnCancelPrint.isEnabled = hasSelectedTarget
+        btnCaptureScreenshot.isEnabled = hasSelectedTarget
 
         renderQuickPrinterChips(selectedId)
         renderWatchdogBanner()
 
         // 2) Vista y Macros
-        tvScreenshotTarget.text = if (isAllSelected) {
+        tvScreenshotTarget.text = if (!hasSelectedTarget) {
             getString(R.string.screenshot_select_single)
         } else {
             "PC: $selectedName"
@@ -940,9 +984,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         // 3) Taller: lista completa de PCs
         cardAllPrinters.setBackgroundResource(
-            if (isAllSelected) R.drawable.bg_printer_card_selected else R.drawable.bg_printer_card
+            R.drawable.bg_printer_card
         )
-        tvAllPrintersBadge.visibility = if (isAllSelected) View.VISIBLE else View.GONE
+        tvAllPrintersBadge.visibility = View.GONE
 
         tvPrintersCount.text = when {
             !configStore.isPaired() -> "Empareja la app en Ajustes para ver tus PCs"
@@ -1076,15 +1120,6 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             }
             llQuickPrinterChips.addView(chip)
         }
-
-        val allName = getString(R.string.all_printers_name)
-        addChip(
-            id = ConfigStore.ALL_PRINTERS_ID,
-            displayText = "Todas (${livePrinters.size})",
-            targetName = allName,
-            isSelected = selectedId == ConfigStore.ALL_PRINTERS_ID,
-            isLast = false
-        )
 
         livePrinters.forEachIndexed { index, printer ->
             val dot = when {
@@ -1273,7 +1308,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             return
         }
         val selectedId = configStore.selectedPrinterId
-        if (selectedId == ConfigStore.ALL_PRINTERS_ID) {
+        if (selectedId.isBlank()) {
             setStatus(getString(R.string.screenshot_select_single))
             showQuickPrinterPickerDialog()
             return
@@ -1456,11 +1491,18 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             .setTitle(R.string.confirm_pause_all_title)
             .setMessage(R.string.confirm_pause_all_message)
             .setPositiveButton(R.string.confirm_pause_all_positive) { _, _ ->
-                triggerManualCommand(
-                    action = "pause_resume",
-                    label = "Pausar TODAS",
-                    targetIdOverride = ConfigStore.ALL_PRINTERS_ID
-                )
+                val targets = livePrinters.filter { it.online }
+                if (targets.isEmpty()) {
+                    setStatus("No hay computadoras conectadas para pausar.")
+                } else {
+                    targets.forEach { printer ->
+                        triggerManualCommand(
+                            action = "pause_resume",
+                            label = "Pausar TODAS · ${printer.printerName}",
+                            targetIdOverride = printer.printerId
+                        )
+                    }
+                }
             }
             .setNegativeButton(R.string.confirm_cancel_negative, null)
             .show()
@@ -1481,11 +1523,24 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
 
         val targetId = targetIdOverride ?: configStore.selectedPrinterId
-        val targetName = if (targetId == ConfigStore.ALL_PRINTERS_ID) {
-            getString(R.string.all_printers_name)
-        } else {
-            configStore.selectedPrinterName
+        if (targetId.isBlank() || targetId.equals(ConfigStore.ALL_PRINTERS_ID, ignoreCase = true)) {
+            setStatus("Selecciona una impresora específica antes de enviar \"$label\".")
+            return
         }
+        val targetPrinter = livePrinters.firstOrNull { it.printerId == targetId }
+        if (targetPrinter == null) {
+            setStatus("La impresora seleccionada no aparece en esta sucursal. Actualiza la lista y vuelve a elegir.")
+            return
+        }
+        if (!targetPrinter.online) {
+            setStatus("El puente de ${targetPrinter.printerName} está desconectado. No se envió el comando.")
+            return
+        }
+        if (targetPrinter.branchId.isNotBlank() && targetPrinter.branchId != configStore.branchId) {
+            setStatus("La sucursal de destino no coincide con la autorización del teléfono.")
+            return
+        }
+        val targetName = targetPrinter.printerName.ifBlank { configStore.selectedPrinterName }
 
         val commandId = UUID.randomUUID().toString()
         val sentAtMs = SystemClock.elapsedRealtime()
@@ -1497,6 +1552,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             action = action,
             source = "android-button",
             targetPrinterId = targetId,
+            targetBranchId = targetPrinter.branchId.ifBlank { configStore.branchId },
+            targetDeviceId = targetPrinter.deviceId,
             macroId = macroId,
             macroLabel = macroLabel,
             sequenceId = sequenceId,
@@ -1661,11 +1718,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
     private fun refreshConfigUi() {
         if (configStore.isPaired()) {
-            tvPairBadge.text = getString(R.string.pair_status_connected, configStore.pairCode)
+            tvPairBadge.text = "Sucursal autorizada"
             tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.brand_cyan_soft))
             if (!VolumeTriggerService.isRunning) {
-                setStatus(getString(R.string.status_paired_idle, "letop-bridge:${configStore.pairCode}"))
+                setStatus("Autorizado en canal privado de sucursal.")
             }
+        } else if (configStore.hasPendingEnrollment()) {
+            tvPairBadge.text = "Autorizando…"
+            tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.brand_cyan_soft))
+            setStatus("Solicitud de autorización pendiente.")
         } else {
             tvPairBadge.text = getString(R.string.pair_status_empty)
             tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
@@ -1682,7 +1743,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         suppressTtsSwitchEvents = true
         switchTtsEnabled.isChecked = configStore.ttsEnabled
         suppressTtsSwitchEvents = false
-        refreshDoubleTapButtonLabel()
+        refreshGestureButtonLabels()
     }
 
     private fun syncSwitchState(running: Boolean) {

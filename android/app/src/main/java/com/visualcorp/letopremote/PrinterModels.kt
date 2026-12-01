@@ -335,6 +335,14 @@ data class PrinterTelemetry(
 data class PrinterNode(
     val presenceKey: String,
     val printerId: String,
+    val branchId: String = "",
+    val deviceId: String = "",
+    /** UUID row in printer_control_targets; optional for bridges that require REST resolution. */
+    val targetId: String = "",
+    /** Equipment asset UUID; defaults to the bridge's printerId for the current protocol. */
+    val printerAssetId: String = "",
+    /** Active program profile UUID; required by durable macro and sequence commands. */
+    val programProfileId: String = "",
     val printerName: String,
     val machineName: String,
     val targetProcessName: String,
@@ -365,6 +373,11 @@ data class PrinterNode(
     fun toJson(): JSONObject = JSONObject().apply {
         put("presenceKey", presenceKey)
         put("printerId", printerId)
+        if (branchId.isNotBlank()) put("branchId", branchId)
+        if (deviceId.isNotBlank()) put("deviceId", deviceId)
+        if (targetId.isNotBlank()) put("targetId", targetId)
+        if (printerAssetId.isNotBlank()) put("printerAssetId", printerAssetId)
+        if (programProfileId.isNotBlank()) put("programProfileId", programProfileId)
         put("printerName", printerName)
         put("machineName", machineName)
         put("targetProcessName", targetProcessName)
@@ -406,6 +419,11 @@ data class PrinterNode(
             val printerId = meta.safeString("printerId")
                 .ifBlank { machineName }
                 .ifBlank { presenceKey }
+            val branchId = meta.safeString("branchId")
+            val deviceId = meta.safeString("deviceId")
+            val targetId = meta.safeString("targetId")
+            val printerAssetId = meta.safeString("printerAssetId").ifBlank { printerId }
+            val programProfileId = meta.safeString("programProfileId")
             val printerName = meta.safeString("printerName")
                 .ifBlank { machineName }
                 .ifBlank { printerId }
@@ -474,6 +492,11 @@ data class PrinterNode(
             return PrinterNode(
                 presenceKey = presenceKey,
                 printerId = printerId,
+                branchId = branchId,
+                deviceId = deviceId,
+                targetId = targetId,
+                printerAssetId = printerAssetId,
+                programProfileId = programProfileId,
                 printerName = printerName,
                 machineName = machineName,
                 targetProcessName = targetProcessName,

@@ -19,14 +19,15 @@
     <!-- Pestaña 1: Mando -->
     <string name="selector_active_label">Impresora activa</string>
     <string name="selector_change_hint">Cambiar ▾</string>
+    <string name="no_printer_selected">Selecciona una impresora</string>
     <string name="all_printers_name">Todas las impresoras</string>
-    <string name="all_printers_desc">Envía pausa de emergencia o comandos a todas las PCs conectadas.</string>
+    <string name="all_printers_desc">Elige una PC para controlarla. Pausar todas requiere confirmación y envía órdenes individuales.</string>
     <string name="btn_pause_resume">Pausar / Continuar</string>
     <string name="btn_play_print">Play / Imprimir</string>
     <string name="btn_cancel_print">Cancelar</string>
     <string name="btn_pause_all_emergency">Pausar TODAS (%1$d PCs)</string>
     <string name="switch_volume_quick">Botón físico de volumen</string>
-    <string name="switch_volume_quick_hint">1 toque: Pausa · 2 toques: Secundaria · 3 toques: Pausar TODAS</string>
+    <string name="switch_volume_quick_hint">Los gestos 1x, 2x y 3x ejecutan las acciones que configures en Ajustes.</string>
     <string name="watchdog_alert_title">Alerta crítica de Watchdog</string>
     <string name="btn_dismiss_alert">Entendido</string>
 
@@ -36,7 +37,7 @@
     <string name="confirm_cancel_negative">Volver</string>
 
     <string name="confirm_pause_all_title">¿Pausar TODAS las impresoras?</string>
-    <string name="confirm_pause_all_message">Se enviará Pausar / Continuar simultáneamente a todas las computadoras conectadas.</string>
+    <string name="confirm_pause_all_message">Se enviará una orden dirigida a cada PC conectada de esta sucursal.</string>
     <string name="confirm_pause_all_positive">Sí, pausar todas</string>
 
     <!-- Pestaña 2: Vista y Macros -->
@@ -69,8 +70,9 @@
 
     <string name="section_voice_gestures_title">Voz (TTS) y gestos de volumen</string>
     <string name="switch_tts_enabled">Confirmación por voz (TTS en español)</string>
+    <string name="label_volume_gestures">Configura cada gesto (toques seguidos en menos de 420 ms):</string>
     <string name="label_double_tap_action">Acción al pulsar 2 veces rápido (&lt; 420 ms):</string>
-    <string name="gesture_legend">• 1 toque: Pausar / Continuar en impresora activa\n• 2 toques rápidos: Acción secundaria seleccionada\n• 3 toques rápidos: Pausa de emergencia (TODAS)</string>
+    <string name="gesture_legend">Cada gesto actúa solo sobre la impresora seleccionada. El 3x empieza desactivado.</string>
 
     <string name="section_setup_title">Emparejar con Visual Corp</string>
     <string name="section_setup_desc">Pega la clave rápida vc-impresoras://setup?d=... o vc-letop://setup?d=... generada en Visual Corp Suite.</string>
@@ -100,7 +102,7 @@
     <string name="notification_alert_channel_name">Alertas críticas Watchdog</string>
     <string name="notification_alert_channel_desc">Avisos inmediatos cuando el Watchdog detecta un error o atasco en una impresora.</string>
     <string name="notification_title">Visual Corp Impresoras</string>
-    <string name="notification_text">Objetivo: %1$s · 1x Pausa · 2x Extra · 3x TODAS</string>
+    <string name="notification_text">Objetivo: %1$s · Acciones de volumen configurables</string>
 
     <!-- Widget de escritorio -->
     <string name="widget_description">Pausa o continúa la impresora activa de Visual Corp con 1 toque.</string>

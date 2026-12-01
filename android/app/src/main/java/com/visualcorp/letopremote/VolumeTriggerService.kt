@@ -257,176 +257,113 @@ class VolumeTriggerService : Service() {
 
     private fun executeGesture(tapCount: Int, directionLabel: String) {
         val targetId = configStore.selectedPrinterId
-        val targetName = configStore.selectedPrinterName
+        val gestureNumber = tapCount.coerceIn(1, 3)
+        val binding = configStore.volumeGestureBinding(gestureNumber)
+        val prefix = "[$directionLabel · ${gestureNumber}x]"
 
-        when {
-            tapCount >= 3 -> {
-                vibratePattern(VibrationMode.TRIPLE_EMERGENCY)
-                val allLabel = getString(R.string.all_printers_name)
-                emitStatus("[$directionLabel · 3x] Pausa de emergencia → TODAS las impresoras…", running = true)
-                voiceAnnouncer?.speakIfEnabled("Pausa de emergencia en todas las impresoras")
+        if (binding.action == ConfigStore.DOUBLE_TAP_NONE) {
+            vibratePattern(vibrationFor(gestureNumber))
+            emitStatus("$prefix Gesto desactivado en Ajustes.", running = true)
+            return
+        }
+        if (targetId.isBlank() || targetId.equals(ConfigStore.ALL_PRINTERS_ID, ignoreCase = true)) {
+            vibratePattern(VibrationMode.SINGLE)
+            emitStatus("$prefix Selecciona una impresora específica en la app.", running = true)
+            return
+        }
+        val target = configStore.selectedPrinter()
+        if (target == null || target.printerId != targetId) {
+            vibratePattern(VibrationMode.SINGLE)
+            emitStatus("$prefix La impresora seleccionada no está disponible en esta sucursal.", running = true)
+            return
+        }
+        if (target.branchId.isNotBlank() && target.branchId != configStore.branchId) {
+            vibratePattern(VibrationMode.SINGLE)
+            emitStatus("$prefix La sucursal de destino no coincide con la autorización del teléfono.", running = true)
+            return
+        }
 
-                SupabaseBroadcaster.sendCommand(
-                    configStore = configStore,
-                    action = "pause_resume",
-                    source = "android-volume-3x",
-                    targetPrinterId = ConfigStore.ALL_PRINTERS_ID
-                ) { ok, _, detail ->
-                    val msg = if (ok) {
-                        "[3x Emergencia] Pausa enviada a $allLabel."
-                    } else {
-                        "[3x Emergencia] $detail"
-                    }
-                    emitStatus(msg, running = isRunning)
-                }
-            }
+        var action = binding.action
+        var macroId: String? = null
+        var macroLabel: String? = null
+        var sequenceId: String? = null
+        var sequenceLabel: String? = null
+        var displayAction = binding.targetLabel.ifBlank { binding.targetId }
 
-            tapCount == 2 -> {
-                val doubleAction = configStore.volumeDoubleTapAction
-                if (doubleAction == ConfigStore.DOUBLE_TAP_NONE) {
-                    vibratePattern(VibrationMode.SINGLE)
-                    emitStatus("[$directionLabel · 2x] Acción secundaria desactivada en Ajustes.", running = true)
+        when (binding.action) {
+            ConfigStore.DOUBLE_TAP_FIRST_MACRO -> {
+                val macro = configStore.findFirstMacroForSelectedPrinter()
+                if (macro == null) {
+                    emitStatus("$prefix No hay una macro configurada para ${target.printerName}.", running = true)
                     return
                 }
-
-                vibratePattern(VibrationMode.DOUBLE)
-                when (doubleAction) {
-                    ConfigStore.DOUBLE_TAP_CUSTOM_MACRO -> {
-                        val savedId = configStore.volumeDoubleTapTargetId
-                        val macro = if (savedId.isNotBlank()) {
-                            configStore.findMacroForSelectedPrinter(savedId)
-                        } else {
-                            configStore.findFirstMacroForSelectedPrinter()
-                        }
-                        val resolvedId = macro?.id ?: savedId
-                        if (resolvedId.isNotBlank()) {
-                            val resolvedLabel = macro?.label
-                                ?: configStore.volumeDoubleTapTargetLabel.ifBlank { resolvedId }
-                            val resolvedAction = macro?.action?.ifBlank { "custom_macro" } ?: "custom_macro"
-                            emitStatus("[$directionLabel · 2x] Macro \"$resolvedLabel\" → \"$targetName\"…", running = true)
-                            voiceAnnouncer?.speakIfEnabled("$resolvedLabel en $targetName")
-                            SupabaseBroadcaster.sendCommand(
-                                configStore = configStore,
-                                action = resolvedAction,
-                                source = "android-volume-2x",
-                                targetPrinterId = targetId,
-                                macroId = resolvedId,
-                                macroLabel = resolvedLabel
-                            ) { ok, _, detail ->
-                                val msg = if (ok) "[2x] Macro \"$resolvedLabel\" enviada a \"$targetName\"." else "[2x] $detail"
-                                emitStatus(msg, running = isRunning)
-                            }
-                        } else {
-                            sendSecondaryPlay(directionLabel, targetId, targetName)
-                        }
-                    }
-
-                    ConfigStore.DOUBLE_TAP_SEQUENCE -> {
-                        val savedId = configStore.volumeDoubleTapTargetId
-                        val seq = configStore.findSequenceForSelectedPrinter(savedId)
-                        val resolvedId = seq?.id ?: savedId
-                        if (resolvedId.isNotBlank()) {
-                            val resolvedName = seq?.name
-                                ?: configStore.volumeDoubleTapTargetLabel.ifBlank { resolvedId }
-                            emitStatus("[$directionLabel · 2x] Secuencia \"$resolvedName\" → \"$targetName\"…", running = true)
-                            voiceAnnouncer?.speakIfEnabled("Secuencia $resolvedName en $targetName")
-                            SupabaseBroadcaster.sendCommand(
-                                configStore = configStore,
-                                action = "run_sequence",
-                                source = "android-volume-2x",
-                                targetPrinterId = targetId,
-                                sequenceId = resolvedId,
-                                sequenceLabel = resolvedName
-                            ) { ok, _, detail ->
-                                val msg = if (ok) "[2x] Secuencia \"$resolvedName\" enviada a \"$targetName\"." else "[2x] $detail"
-                                emitStatus(msg, running = isRunning)
-                            }
-                        } else {
-                            sendSecondaryPlay(directionLabel, targetId, targetName)
-                        }
-                    }
-
-                    ConfigStore.DOUBLE_TAP_FIRST_MACRO -> {
-                        val macro = configStore.findFirstMacroForSelectedPrinter()
-                        if (macro != null) {
-                            emitStatus("[$directionLabel · 2x] Macro \"${macro.label}\" → \"$targetName\"…", running = true)
-                            voiceAnnouncer?.speakIfEnabled("${macro.label} en $targetName")
-                            SupabaseBroadcaster.sendCommand(
-                                configStore = configStore,
-                                action = macro.action.ifBlank { "custom_macro" },
-                                source = "android-volume-2x",
-                                targetPrinterId = targetId,
-                                macroId = macro.id,
-                                macroLabel = macro.label
-                            ) { ok, _, detail ->
-                                val msg = if (ok) "[2x] Macro \"${macro.label}\" enviada a \"$targetName\"." else "[2x] $detail"
-                                emitStatus(msg, running = isRunning)
-                            }
-                        } else {
-                            sendSecondaryPlay(directionLabel, targetId, targetName)
-                        }
-                    }
-
-                    ConfigStore.DOUBLE_TAP_SCREENSHOT -> {
-                        emitStatus("[$directionLabel · 2x] Captura de pantalla → \"$targetName\"…", running = true)
-                        voiceAnnouncer?.speakIfEnabled("Capturando pantalla de $targetName")
-                        SupabaseBroadcaster.sendCommand(
-                            configStore = configStore,
-                            action = "capture_screenshot",
-                            source = "android-volume-2x",
-                            targetPrinterId = targetId
-                        ) { ok, _, detail ->
-                            val msg = if (ok) "[2x] Captura solicitada a \"$targetName\"." else "[2x] $detail"
-                            emitStatus(msg, running = isRunning)
-                        }
-                    }
-
-                    else -> {
-                        sendSecondaryPlay(directionLabel, targetId, targetName)
-                    }
-                }
+                action = macro.action.ifBlank { "custom_macro" }
+                macroId = macro.id
+                macroLabel = macro.label
+                displayAction = "Macro ${macro.label}"
             }
-
-            else -> {
-                vibratePattern(VibrationMode.SINGLE)
-                emitStatus("[$directionLabel · 1x] Pausar / Continuar → \"$targetName\"…", running = true)
-                voiceAnnouncer?.speakIfEnabled("Pausa enviada a $targetName")
-
-                SupabaseBroadcaster.sendCommand(
-                    configStore = configStore,
-                    action = "pause_resume",
-                    source = "android-volume",
-                    targetPrinterId = targetId
-                ) { ok, _, detail ->
-                    val msg = if (ok) {
-                        "[$directionLabel] Pausar / Continuar enviado a \"$targetName\"."
-                    } else {
-                        "[$directionLabel] $detail"
-                    }
-                    emitStatus(msg, running = isRunning)
+            ConfigStore.DOUBLE_TAP_CUSTOM_MACRO -> {
+                val macro = configStore.findMacroForSelectedPrinter(binding.targetId)
+                if (macro == null) {
+                    emitStatus("$prefix La macro configurada ya no está disponible para ${target.printerName}.", running = true)
+                    return
                 }
+                action = macro.action.ifBlank { "custom_macro" }
+                macroId = macro.id
+                macroLabel = macro.label
+                displayAction = "Macro ${macro.label}"
+            }
+            ConfigStore.DOUBLE_TAP_SEQUENCE -> {
+                val sequence = configStore.findSequenceForSelectedPrinter(binding.targetId)
+                if (sequence == null) {
+                    emitStatus("$prefix La secuencia configurada ya no está disponible para ${target.printerName}.", running = true)
+                    return
+                }
+                action = "run_sequence"
+                sequenceId = sequence.id
+                sequenceLabel = sequence.name
+                displayAction = "Secuencia ${sequence.name}"
+            }
+            ConfigStore.ACTION_PAUSE_RESUME,
+            ConfigStore.ACTION_PLAY,
+            ConfigStore.ACTION_CANCEL,
+            ConfigStore.ACTION_CAPTURE_SCREENSHOT -> Unit
+            else -> {
+                emitStatus("$prefix La acción configurada no es compatible.", running = true)
+                return
             }
         }
-    }
 
-    private fun sendSecondaryPlay(directionLabel: String, targetId: String, targetName: String) {
-        emitStatus("[$directionLabel · 2x] Play / Imprimir → \"$targetName\"…", running = true)
-        voiceAnnouncer?.speakIfEnabled("Play enviado a $targetName")
+        vibratePattern(vibrationFor(gestureNumber))
+        emitStatus("$prefix $displayAction → ${target.printerName}…", running = true)
+        voiceAnnouncer?.speakIfEnabled("$displayAction en ${target.printerName}")
         SupabaseBroadcaster.sendCommand(
             configStore = configStore,
-            action = "play",
-            source = "android-volume-2x",
-            targetPrinterId = targetId
+            action = action,
+            source = "android-volume-${gestureNumber}x",
+            targetPrinterId = target.printerId,
+            targetBranchId = target.branchId.ifBlank { configStore.branchId },
+            targetDeviceId = target.deviceId,
+            triggerKey = "volume_${gestureNumber}x",
+            macroId = macroId,
+            macroLabel = macroLabel,
+            sequenceId = sequenceId,
+            sequenceLabel = sequenceLabel
         ) { ok, _, detail ->
-            val msg = if (ok) "[2x] Play / Imprimir enviado a \"$targetName\"." else "[2x] $detail"
+            val msg = if (ok) "$prefix $displayAction enviado a ${target.printerName}." else "$prefix $detail"
             emitStatus(msg, running = isRunning)
         }
     }
 
+    private fun vibrationFor(taps: Int): VibrationMode = when (taps) {
+        2 -> VibrationMode.DOUBLE
+        3 -> VibrationMode.TRIPLE
+        else -> VibrationMode.SINGLE
+    }
     private enum class VibrationMode {
         SINGLE,
         DOUBLE,
-        TRIPLE_EMERGENCY
+        TRIPLE
     }
 
     private fun vibratePattern(mode: VibrationMode) {
@@ -436,7 +373,7 @@ class VolumeTriggerService : Service() {
                     VibrationEffect.createOneShot(65L, VibrationEffect.DEFAULT_AMPLITUDE)
                 VibrationMode.DOUBLE ->
                     VibrationEffect.createWaveform(longArrayOf(0L, 60L, 70L, 60L), -1)
-                VibrationMode.TRIPLE_EMERGENCY ->
+                VibrationMode.TRIPLE ->
                     VibrationEffect.createOneShot(320L, VibrationEffect.DEFAULT_AMPLITUDE)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

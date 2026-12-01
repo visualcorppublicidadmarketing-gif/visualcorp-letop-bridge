@@ -1,6 +1,7 @@
 package com.visualcorp.letopremote
 
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,7 +47,12 @@ class RealtimePresenceClient(
         .build()
 
     private val lock = Any()
-    private val presencesByKey = LinkedHashMap<String, PrinterNode>()
+    private data class PresenceNodeKey(
+        val presenceKey: String,
+        val targetKey: String
+    )
+
+    private val presencesByKey = LinkedHashMap<PresenceNodeKey, PrinterNode>()
 
     private var webSocket: WebSocket? = null
     private var heartbeatFuture: ScheduledFuture<*>? = null
@@ -58,25 +64,31 @@ class RealtimePresenceClient(
     private var connectionToken: Int = 0
     private var currentState: RealtimeConnectionState = RealtimeConnectionState.DISCONNECTED
     private var lastImmediateReconnectMs: Long = 0L
+    private var authRequestInFlight = false
+    private var authRefreshFuture: ScheduledFuture<*>? = null
+    private var lastControllerPresenceFingerprint = ""
+
+    fun updateControllerPresence() {
+        synchronized(lock) {
+            val ws = webSocket ?: return
+            if (currentState != RealtimeConnectionState.CONNECTED) return
+            trackControllerPresenceLocked(ws)
+        }
+    }
 
     fun connect() {
-        val pairCode = configStore.pairCode
-        val supabaseUrl = configStore.supabaseUrl
-        val supabaseKey = configStore.supabaseKey
-
-        if (pairCode.isEmpty() || supabaseUrl.isEmpty() || supabaseKey.isEmpty()) {
-            disconnect()
-            notifyState(RealtimeConnectionState.DISCONNECTED, "Falta configurar clave rápida.")
-            return
-        }
-
         synchronized(lock) {
             if (scheduler.isShutdown) return
             shouldReconnect = true
             reconnectAttempt = 0
+            lastControllerPresenceFingerprint = ""
             cancelTimersLocked()
             closeSocketLocked(cancelImmediately = false)
-            openSocketLocked(pairCode, supabaseUrl, supabaseKey)
+            when {
+                configStore.hasPendingEnrollment() -> startEnrollmentLocked()
+                !configStore.isPaired() -> disconnectLocked("Empareja este teléfono con un código vigente de la sucursal.")
+                else -> ensureSessionAndConnectLocked()
+            }
         }
     }
 
@@ -85,13 +97,6 @@ class RealtimePresenceClient(
      * evitando esperar el temporizador de backoff de hasta 30 s.
      */
     fun reconnectImmediately(force: Boolean = false, reason: String = "Red disponible. Reconectando…") {
-        val pairCode = configStore.pairCode
-        val supabaseUrl = configStore.supabaseUrl
-        val supabaseKey = configStore.supabaseKey
-        if (pairCode.isEmpty() || supabaseUrl.isEmpty() || supabaseKey.isEmpty()) {
-            return
-        }
-
         val now = SystemClock.elapsedRealtime()
         synchronized(lock) {
             if (!shouldReconnect || scheduler.isShutdown) return
@@ -106,19 +111,75 @@ class RealtimePresenceClient(
             cancelTimersLocked()
             closeSocketLocked(cancelImmediately = true)
             notifyState(RealtimeConnectionState.CONNECTING, reason)
-            openSocketLocked(pairCode, supabaseUrl, supabaseKey)
+            when {
+                configStore.hasPendingEnrollment() -> startEnrollmentLocked()
+                configStore.isPaired() -> ensureSessionAndConnectLocked()
+                else -> notifyState(RealtimeConnectionState.DISCONNECTED, "Empareja este teléfono con un código vigente de la sucursal.")
+            }
         }
     }
 
     fun disconnect() {
         synchronized(lock) {
             shouldReconnect = false
-            connectionToken += 1
-            cancelTimersLocked()
-            closeSocketLocked(cancelImmediately = false)
-            presencesByKey.clear()
+            disconnectLocked("Desconectado.")
         }
-        notifyState(RealtimeConnectionState.DISCONNECTED, "Desconectado.")
+    }
+
+    private fun disconnectLocked(reason: String) {
+        connectionToken += 1
+        cancelTimersLocked()
+        closeSocketLocked(cancelImmediately = false)
+        presencesByKey.clear()
+        lastControllerPresenceFingerprint = ""
+        notifyState(RealtimeConnectionState.DISCONNECTED, reason)
+    }
+
+    private fun startEnrollmentLocked() {
+        if (authRequestInFlight) return
+        authRequestInFlight = true
+        notifyState(RealtimeConnectionState.CONNECTING, "Autorizando este teléfono para la sucursal…")
+        DeviceEnrollmentClient.enroll(configStore) { ok, detail ->
+            mainHandler.post {
+                synchronized(lock) {
+                    authRequestInFlight = false
+                    if (!shouldReconnect) return@synchronized
+                    if (ok && configStore.isPaired()) {
+                        notifyState(RealtimeConnectionState.CONNECTING, detail)
+                        ensureSessionAndConnectLocked()
+                    } else {
+                        notifyState(RealtimeConnectionState.ERROR, detail)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureSessionAndConnectLocked() {
+        if (!shouldReconnect || scheduler.isShutdown || authRequestInFlight) return
+        if (!configStore.isPaired()) {
+            notifyState(RealtimeConnectionState.ERROR, "La autorización no está completa. Vuelve a emparejar el teléfono.")
+            return
+        }
+        if (configStore.accessTokenExpiresAt <= System.currentTimeMillis() + TOKEN_REFRESH_MARGIN_MS) {
+            authRequestInFlight = true
+            DeviceEnrollmentClient.refresh(configStore) { ok, detail ->
+                mainHandler.post {
+                    synchronized(lock) {
+                        authRequestInFlight = false
+                        if (!shouldReconnect) return@synchronized
+                        if (!ok) {
+                            notifyState(RealtimeConnectionState.ERROR, detail)
+                            scheduleReconnect(connectionToken)
+                        } else {
+                            openSocketLocked()
+                        }
+                    }
+                }
+            }
+            return
+        }
+        openSocketLocked()
     }
 
     fun shutdown() {
@@ -129,16 +190,21 @@ class RealtimePresenceClient(
         okHttpClient.connectionPool.evictAll()
     }
 
-    private fun openSocketLocked(pairCode: String, supabaseUrl: String, supabaseKey: String) {
+    private fun openSocketLocked() {
         val token = ++connectionToken
-        activeTopic = "realtime:letop-bridge:$pairCode"
+        val organizationId = configStore.organizationId
+        val branchId = configStore.branchId
+        val supabaseUrl = configStore.supabaseUrl
+        val supabaseKey = configStore.supabaseKey
+        val accessToken = configStore.accessToken
+        activeTopic = "realtime:printer-control:$organizationId:$branchId"
         val wsUrl = buildWebSocketUrl(supabaseUrl, supabaseKey)
         if (wsUrl == null) {
             notifyState(RealtimeConnectionState.ERROR, "URL de Supabase inválida para WebSocket.")
             return
         }
 
-        notifyState(RealtimeConnectionState.CONNECTING, "Conectando en vivo al canal letop-bridge:$pairCode…")
+        notifyState(RealtimeConnectionState.CONNECTING, "Conectando al canal privado de la sucursal…")
 
         val request = Request.Builder()
             .url(wsUrl)
@@ -152,7 +218,7 @@ class RealtimePresenceClient(
                         return
                     }
                     reconnectAttempt = 0
-                    sendJoinLocked(ws)
+                    sendJoinLocked(ws, accessToken)
                     startHeartbeatLocked(token)
                 }
             }
@@ -176,7 +242,7 @@ class RealtimePresenceClient(
         })
     }
 
-    private fun sendJoinLocked(ws: WebSocket) {
+    private fun sendJoinLocked(ws: WebSocket, accessToken: String) {
         val ref = refCounter.getAndIncrement().toString()
         joinRef = ref
 
@@ -190,17 +256,114 @@ class RealtimePresenceClient(
         val configObj = JSONObject().apply {
             put("broadcast", broadcastCfg)
             put("presence", presenceCfg)
+            put("private", true)
         }
         val payloadObj = JSONObject().apply {
             put("config", configObj)
+            put("access_token", accessToken)
         }
         val joinMsg = JSONObject().apply {
             put("topic", activeTopic)
             put("event", "phx_join")
             put("payload", payloadObj)
             put("ref", ref)
+            put("join_ref", ref)
         }
         ws.send(joinMsg.toString())
+    }
+
+    private fun trackControllerPresenceLocked(ws: WebSocket) {
+        val selected = configStore.selectedPrinter()
+        val controllerId = configStore.deviceId
+        val controllerName = listOfNotNull(Build.MANUFACTURER, Build.MODEL)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
+            .ifBlank { "Android" }
+        val metadata = JSONObject().apply {
+            put("role", "controller")
+            put("clientType", "android")
+            put("deviceId", controllerId)
+            put("controllerDeviceId", controllerId)
+            put("deviceName", controllerName)
+            put("machineName", controllerName)
+            put("branchId", configStore.branchId)
+            if (!selected?.printerId.isNullOrBlank()) put("selectedPrinterId", selected?.printerId)
+            if (!selected?.deviceId.isNullOrBlank()) put("selectedBridgeDeviceId", selected?.deviceId)
+        }
+        val fingerprint = metadata.toString()
+        if (fingerprint == lastControllerPresenceFingerprint) return
+
+        if (lastControllerPresenceFingerprint.isNotBlank()) {
+            val untrack = JSONObject().apply {
+                put("topic", activeTopic)
+                put("event", "presence")
+                put("payload", JSONObject().put("event", "untrack").put("payload", JSONObject()))
+                put("ref", refCounter.getAndIncrement().toString())
+                put("join_ref", joinRef)
+            }
+            ws.send(untrack.toString())
+        }
+
+        val track = JSONObject().apply {
+            put("topic", activeTopic)
+            put("event", "presence")
+            put("payload", JSONObject().put("event", "track").put("payload", metadata))
+            put("ref", refCounter.getAndIncrement().toString())
+            put("join_ref", joinRef)
+        }
+        if (ws.send(track.toString())) lastControllerPresenceFingerprint = fingerprint
+    }
+
+    private fun refreshRealtimeAuthLocked(token: Int) {
+        if (authRequestInFlight || !shouldReconnect || token != connectionToken) return
+        authRequestInFlight = true
+        DeviceEnrollmentClient.refresh(configStore) { ok, detail ->
+            mainHandler.post {
+                synchronized(lock) {
+                    authRequestInFlight = false
+                    if (!shouldReconnect || token != connectionToken) return@synchronized
+                    if (!ok) {
+                        notifyState(RealtimeConnectionState.ERROR, detail)
+                        if (configStore.accessTokenExpiresAt <= System.currentTimeMillis()) {
+                            closeSocketLocked(cancelImmediately = true)
+                            scheduleReconnect(token)
+                        } else {
+                            scheduleAuthRefreshLocked(token, AUTH_REFRESH_RETRY_MS)
+                        }
+                        return@synchronized
+                    }
+
+                    val ws = webSocket ?: return@synchronized
+                    val update = JSONObject().apply {
+                        put("topic", activeTopic)
+                        put("event", "access_token")
+                        put("payload", JSONObject().put("access_token", configStore.accessToken))
+                        put("ref", refCounter.getAndIncrement().toString())
+                        put("join_ref", joinRef)
+                    }
+                    ws.send(update.toString())
+                    scheduleAuthRefreshLocked(token)
+                }
+            }
+        }
+    }
+
+    private fun scheduleAuthRefreshLocked(token: Int, delayMs: Long? = null) {
+        authRefreshFuture?.cancel(false)
+        if (scheduler.isShutdown) return
+        val untilExpiry = (configStore.accessTokenExpiresAt - System.currentTimeMillis() - TOKEN_REFRESH_MARGIN_MS)
+            .coerceAtLeast(1000L)
+        authRefreshFuture = try {
+            scheduler.schedule(
+                { synchronized(lock) { refreshRealtimeAuthLocked(token) } },
+                delayMs ?: untilExpiry,
+                TimeUnit.MILLISECONDS
+            )
+        } catch (_: RejectedExecutionException) {
+            null
+        }
     }
 
     private fun startHeartbeatLocked(token: Int) {
@@ -246,9 +409,18 @@ class RealtimePresenceClient(
                 if (topic == activeTopic && ref == joinRef) {
                     val status = payload?.safeString("status").orEmpty()
                     if (status.equals("ok", ignoreCase = true)) {
+                        val ws = synchronized(lock) { webSocket }
+                        if (ws != null) {
+                            synchronized(lock) {
+                                if (token == connectionToken) {
+                                    trackControllerPresenceLocked(ws)
+                                    scheduleAuthRefreshLocked(token)
+                                }
+                            }
+                        }
                         notifyState(
                             RealtimeConnectionState.CONNECTED,
-                            "En vivo en canal letop-bridge:${configStore.pairCode}"
+                            "En vivo en canal privado de la sucursal."
                         )
                     } else {
                         notifyState(
@@ -296,15 +468,15 @@ class RealtimePresenceClient(
                 val key = keys.next()
                 val entry = stateObj.optJSONObject(key) ?: continue
                 val meta = extractLatestMeta(entry) ?: continue
-                val node = PrinterNode.fromPresenceMeta(key, meta, online = true)
-                if (node != null) {
-                    presencesByKey[key] = node
-                }
+                replacePresenceNodesLocked(key, meta)
             }
             snapshot = sortedPrintersLocked()
         }
         configStore.saveCachedPrinters(snapshot)
-        mainHandler.post { listener.onPrintersUpdated(snapshot) }
+        mainHandler.post {
+            listener.onPrintersUpdated(snapshot)
+            updateControllerPresence()
+        }
     }
 
     private fun applyPresenceDiff(token: Int, diffObj: JSONObject) {
@@ -319,7 +491,7 @@ class RealtimePresenceClient(
                 while (leaveKeys.hasNext()) {
                     val key = leaveKeys.next()
                     if (joins == null || !joins.has(key)) {
-                        presencesByKey.remove(key)
+                        removePresenceNodesLocked(key)
                     }
                 }
             }
@@ -328,12 +500,10 @@ class RealtimePresenceClient(
                 val joinKeys = joins.keys()
                 while (joinKeys.hasNext()) {
                     val key = joinKeys.next()
+                    removePresenceNodesLocked(key)
                     val entry = joins.optJSONObject(key) ?: continue
                     val meta = extractLatestMeta(entry) ?: continue
-                    val node = PrinterNode.fromPresenceMeta(key, meta, online = true)
-                    if (node != null) {
-                        presencesByKey[key] = node
-                    }
+                    replacePresenceNodesLocked(key, meta)
                 }
             }
             snapshot = sortedPrintersLocked()
@@ -341,13 +511,60 @@ class RealtimePresenceClient(
         if (snapshot.isNotEmpty()) {
             configStore.saveCachedPrinters(snapshot)
         }
-        mainHandler.post { listener.onPrintersUpdated(snapshot) }
+        mainHandler.post {
+            listener.onPrintersUpdated(snapshot)
+            updateControllerPresence()
+        }
     }
 
     private fun extractLatestMeta(entry: JSONObject): JSONObject? {
         val metas = entry.optJSONArray("metas") ?: return null
         if (metas.length() == 0) return null
         return metas.optJSONObject(metas.length() - 1) ?: metas.optJSONObject(0)
+    }
+
+    /**
+     * A bridge can publish one presence containing multiple printer targets. Keep each target
+     * as its own selectable PrinterNode, while retaining the Phoenix presence key on every node
+     * so a later update or leave from that bridge replaces/removes the complete target set.
+     */
+    private fun replacePresenceNodesLocked(presenceKey: String, meta: JSONObject) {
+        removePresenceNodesLocked(presenceKey)
+
+        if (meta.has("targets") && !meta.isNull("targets")) {
+            val targets = meta.optJSONArray("targets") ?: return
+            for (index in 0 until targets.length()) {
+                val targetMeta = targets.optJSONObject(index) ?: continue
+                val mergedMeta = JSONObject(targetMeta.toString())
+
+                // These identify the bridge/scope and may be shared at the root when omitted
+                // from a target. Printer/profile/action fields remain target-specific.
+                for (field in listOf("branchId", "deviceId", "machineName", "appVersion", "updatedAt")) {
+                    if (mergedMeta.safeString(field).isBlank()) {
+                        val sharedValue = meta.safeString(field)
+                        if (sharedValue.isNotBlank()) mergedMeta.put(field, sharedValue)
+                    }
+                }
+
+                addPresenceNodeLocked(presenceKey, mergedMeta, multiTarget = true)
+            }
+            return
+        }
+
+        addPresenceNodeLocked(presenceKey, meta, multiTarget = false)
+    }
+
+    private fun addPresenceNodeLocked(presenceKey: String, meta: JSONObject, multiTarget: Boolean) {
+        val node = PrinterNode.fromPresenceMeta(presenceKey, meta, online = true) ?: return
+        if (node.branchId.isNotBlank() && node.branchId != configStore.branchId) return
+
+        val targetKey = if (multiTarget) node.targetId.ifBlank { node.printerId } else ""
+        presencesByKey[PresenceNodeKey(presenceKey = presenceKey, targetKey = targetKey)] = node
+    }
+
+    private fun removePresenceNodesLocked(presenceKey: String) {
+        val staleKeys = presencesByKey.keys.filter { it.presenceKey == presenceKey }
+        staleKeys.forEach { presencesByKey.remove(it) }
     }
 
     private fun handleBroadcastPayload(payload: JSONObject) {
@@ -397,14 +614,12 @@ class RealtimePresenceClient(
                 scheduler.schedule({
                     synchronized(lock) {
                         if (!shouldReconnect || token != connectionToken || scheduler.isShutdown) return@synchronized
-                        val pairCode = configStore.pairCode
-                        val supabaseUrl = configStore.supabaseUrl
-                        val supabaseKey = configStore.supabaseKey
-                        if (pairCode.isEmpty() || supabaseUrl.isEmpty() || supabaseKey.isEmpty()) {
-                            return@synchronized
-                        }
                         closeSocketLocked(cancelImmediately = true)
-                        openSocketLocked(pairCode, supabaseUrl, supabaseKey)
+                        when {
+                            configStore.hasPendingEnrollment() -> startEnrollmentLocked()
+                            configStore.isPaired() -> ensureSessionAndConnectLocked()
+                            else -> notifyState(RealtimeConnectionState.DISCONNECTED, "Vuelve a emparejar el teléfono para conectar.")
+                        }
                     }
                 }, delayMs, TimeUnit.MILLISECONDS)
             } catch (_: RejectedExecutionException) {
@@ -430,6 +645,8 @@ class RealtimePresenceClient(
         heartbeatFuture = null
         reconnectFuture?.cancel(false)
         reconnectFuture = null
+        authRefreshFuture?.cancel(false)
+        authRefreshFuture = null
     }
 
     private fun closeSocketLocked(cancelImmediately: Boolean = false) {
@@ -472,5 +689,7 @@ class RealtimePresenceClient(
         private const val BASE_RECONNECT_MS = 1500L
         private const val MAX_RECONNECT_MS = 30000L
         private const val NETWORK_RECONNECT_DEBOUNCE_MS = 400L
+        private const val TOKEN_REFRESH_MARGIN_MS = 60_000L
+        private const val AUTH_REFRESH_RETRY_MS = 15_000L
     }
 }

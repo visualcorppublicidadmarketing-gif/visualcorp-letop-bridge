@@ -336,7 +336,7 @@
               <div class="form-row-wrap">
                 <div class="field-grow">
                   <label for="seqLabelInput" class="field-label">Nombre de la secuencia</label>
-                  <input id="seqLabelInput" type="text" class="input" placeholder="Ej: Limpieza + Test Print" autocomplete="off" />
+                  <input id="seqLabelInput" type="text" class="input" placeholder="Ej: WhatsApp: abrir y elegir contacto" autocomplete="off" />
                 </div>
               </div>
 
@@ -348,6 +348,7 @@
                     <option value="macro">Macro personalizada</option>
                     <option value="hotkey">Atajo de teclado</option>
                     <option value="wait">Pausa (espera)</option>
+                    <option value="launch_app">Iniciar y verificar programa</option>
                   </select>
                 </div>
                 <div id="seqStepTargetWrap" class="field-grow">
@@ -356,11 +357,12 @@
                   <input id="seqStepTargetInput" type="text" class="input mono-input hidden" placeholder="Ej: Ctrl+P o Enter" autocomplete="off" />
                 </div>
                 <div class="field-sm">
-                  <label for="seqStepDelayInput" class="field-label">Espera (ms)</label>
+                  <label id="seqStepDelayLabel" for="seqStepDelayInput" class="field-label">Espera entre pasos (ms)</label>
                   <input id="seqStepDelayInput" type="number" min="0" max="60000" step="100" value="800" class="input mono-input" />
                 </div>
                 <button id="addSeqStepBtn" type="button" class="btn btn-ghost align-end">+ Paso</button>
               </div>
+              <p id="seqLaunchHint" class="hint-text hidden">El inicio usa únicamente el .exe, proceso y título configurados en el perfil activo. El paso termina cuando Windows verifica esa ventana; después puedes añadir una macro con un clic calibrado.</p>
 
               <div id="seqDraftSteps" class="draft-steps">
                 <div class="empty-box">Agrega uno o más pasos para armar la secuencia.</div>
@@ -705,29 +707,10 @@
 
             <details id="manualSetupDetails" class="collapsible">
               <summary class="collapsible-summary">
-                <span>Configuración manual de Supabase</span>
-                <span class="summary-hint">Mostrar / editar</span>
+                <span>Sesión segura del puente</span>
+                <span class="summary-hint">Información</span>
               </summary>
-              <form id="manualConfigForm" class="grid-2" novalidate>
-                <div class="field-group">
-                  <label for="pairCodeInput" class="field-label">Código de emparejamiento</label>
-                  <input id="pairCodeInput" type="text" class="input mono-input" autocomplete="off" />
-                </div>
-                <div class="field-group">
-                  <label for="supabaseUrlInput" class="field-label">URL de Supabase</label>
-                  <input id="supabaseUrlInput" type="url" class="input mono-input" autocomplete="off" />
-                </div>
-                <div class="field-group span-2">
-                  <label for="supabaseKeyInput" class="field-label">Key pública (anon)</label>
-                  <div class="input-with-action">
-                    <input id="supabaseKeyInput" type="password" class="input mono-input" autocomplete="off" />
-                    <button id="toggleKeyVisibilityBtn" type="button" class="btn btn-ghost btn-sm">Mostrar</button>
-                  </div>
-                </div>
-                <div class="form-actions span-2">
-                  <button id="saveManualConfigBtn" type="submit" class="btn btn-blue btn-sm">Guardar conexión</button>
-                </div>
-              </form>
+              <p class="card-desc">La conexión se establece con el código de emparejamiento de un solo uso. El token de dispositivo se guarda cifrado por Windows; para cambiar sucursal o cuenta, usa una nueva clave rápida.</p>
             </details>
           </div>
 
@@ -740,6 +723,24 @@
               </div>
               <button id="detectWindowsBtn" type="button" class="btn btn-primary btn-sm">Detectar ventanas abiertas</button>
             </div>
+
+            <div class="profile-toolbar form-row-wrap">
+              <div class="field-grow">
+                <label for="printerTargetSelect" class="field-label">Impresora de este puente</label>
+                <select id="printerTargetSelect" class="input select-input"></select>
+              </div>
+              <div class="field-grow">
+                <label for="programProfileSelect" class="field-label">Perfil de programa activo</label>
+                <select id="programProfileSelect" class="input select-input"></select>
+              </div>
+              <div class="field-grow">
+                <label for="programProfileNameInput" class="field-label">Nuevo perfil local</label>
+                <input id="programProfileNameInput" type="text" class="input" placeholder="Ej: WhatsApp Desktop" autocomplete="off" />
+              </div>
+              <button id="createProgramProfileBtn" type="button" class="btn btn-blue align-end">Crear perfil</button>
+              <button id="deleteProgramProfileBtn" type="button" class="btn btn-ghost align-end">Eliminar local</button>
+            </div>
+            <p id="programProfileHint" class="hint-text">Cada programa conserva sus ventanas y clics calibrados. Los perfiles de sucursal se sincronizan desde la consola web; los perfiles locales quedan en este puente.</p>
 
             <form id="ripPresetForm" class="form-row-wrap" novalidate>
               <div class="field-grow">

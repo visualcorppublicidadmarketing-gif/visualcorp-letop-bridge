@@ -55,6 +55,8 @@
     macrosList: document.getElementById('macrosList'),
     seqLabelInput: document.getElementById('seqLabelInput'),
     seqStepTypeSelect: document.getElementById('seqStepTypeSelect'),
+    seqStepDelayLabel: document.getElementById('seqStepDelayLabel'),
+    seqLaunchHint: document.getElementById('seqLaunchHint'),
     seqStepTargetWrap: document.getElementById('seqStepTargetWrap'),
     seqStepTargetSelect: document.getElementById('seqStepTargetSelect'),
     seqStepTargetInput: document.getElementById('seqStepTargetInput'),
@@ -120,11 +122,12 @@
     quickSetupForm: document.getElementById('quickSetupForm'),
     quickSetupInput: document.getElementById('quickSetupInput'),
     applySetupBtn: document.getElementById('applySetupBtn'),
-    manualConfigForm: document.getElementById('manualConfigForm'),
-    pairCodeInput: document.getElementById('pairCodeInput'),
-    supabaseUrlInput: document.getElementById('supabaseUrlInput'),
-    supabaseKeyInput: document.getElementById('supabaseKeyInput'),
-    toggleKeyVisibilityBtn: document.getElementById('toggleKeyVisibilityBtn'),
+    printerTargetSelect: document.getElementById('printerTargetSelect'),
+    programProfileSelect: document.getElementById('programProfileSelect'),
+    programProfileNameInput: document.getElementById('programProfileNameInput'),
+    createProgramProfileBtn: document.getElementById('createProgramProfileBtn'),
+    deleteProgramProfileBtn: document.getElementById('deleteProgramProfileBtn'),
+    programProfileHint: document.getElementById('programProfileHint'),
     detectWindowsBtn: document.getElementById('detectWindowsBtn'),
     ripPresetForm: document.getElementById('ripPresetForm'),
     ripPresetSelect: document.getElementById('ripPresetSelect'),
@@ -249,7 +252,7 @@
 
     const sb = state.supabase || {};
     if (sb.state === 'connected') {
-      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'ok', `En línea (${state.config?.pairCode || ''})`);
+      setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'ok', 'En línea · sesión del puente');
     } else if (sb.state === 'connecting') {
       setStatusChip(els.supabaseBadge, els.supabaseBadgeText, 'warn', 'Conectando...');
     } else if (sb.state === 'error') {
@@ -460,10 +463,17 @@
 
   function syncSequenceTargetInput() {
     const type = els.seqStepTypeSelect.value;
-    if (type === 'wait') {
+    if (type === 'wait' || type === 'launch_app') {
       els.seqStepTargetWrap.classList.add('hidden');
+      els.seqLaunchHint.classList.toggle('hidden', type !== 'launch_app');
+      els.seqStepDelayLabel.textContent = type === 'launch_app' ? 'Espera máxima de inicio (ms)' : 'Duración de espera (ms)';
+      if (type === 'launch_app' && Number(els.seqStepDelayInput.value) === 800) {
+        els.seqStepDelayInput.value = '15000';
+      }
       return;
     }
+    els.seqLaunchHint.classList.add('hidden');
+    els.seqStepDelayLabel.textContent = 'Espera entre pasos (ms)';
     els.seqStepTargetWrap.classList.remove('hidden');
 
     if (type === 'hotkey') {
@@ -522,6 +532,8 @@
       const label =
         step.type === 'wait'
           ? `Paso ${idx + 1}: Esperar ${step.delayMs} ms`
+          : step.type === 'launch_app'
+            ? `Paso ${idx + 1}: Abrir y verificar programa (hasta ${step.waitMs} ms)`
           : `Paso ${idx + 1}: [${step.type.toUpperCase()}] ${step.displayLabel || step.target} (pausa ${step.delayMs} ms)`;
       info.textContent = label;
       const rmBtn = document.createElement('button');
@@ -556,7 +568,7 @@
       title.textContent = seq.label;
       const meta = document.createElement('div');
       meta.className = 'list-row-meta';
-      meta.textContent = `${seq.steps.length} pasos · ${seq.steps.map((s) => (s.type === 'wait' ? `${s.delayMs}ms` : s.target)).join(' → ')}`;
+      meta.textContent = `${seq.steps.length} pasos · ${seq.steps.map((s) => (s.type === 'wait' ? `espera ${s.delayMs}ms` : s.type === 'launch_app' ? `inicio verificado ≤${s.waitMs || 15000}ms` : s.target)).join(' → ')}`;
       info.append(title, meta);
 
       const actions = document.createElement('div');
@@ -753,9 +765,6 @@
     const active = document.activeElement;
     const editableInputs = [
       els.printerNameInput,
-      els.pairCodeInput,
-      els.supabaseUrlInput,
-      els.supabaseKeyInput,
       els.processNameInput,
       els.windowMatchInput,
       els.classNameInput,
@@ -772,9 +781,6 @@
     const prof = config.targetProfile || {};
     const rules = config.telemetryRules || {};
     els.printerNameInput.value = config.printerName || '';
-    els.pairCodeInput.value = config.pairCode || '';
-    els.supabaseUrlInput.value = config.supabaseUrl || '';
-    els.supabaseKeyInput.value = config.supabaseKey || '';
     els.ripPresetSelect.value = config.ripPresetId || 'custom';
     els.processNameInput.value = prof.processName || '';
     els.windowMatchInput.value = prof.windowMatch || config.letopWindowMatch || '';
@@ -801,6 +807,8 @@
     appState = nextState;
     renderSidebarAndControl(nextState);
     renderTargetSummary(nextState);
+    renderPrinterTargets(nextState.config);
+    renderProgramProfiles(nextState.config);
     renderUpdateStatus(nextState.updateStatus);
     populateForms(nextState.config, forceForms);
     renderCalibrationCards(nextState.config);
@@ -809,6 +817,53 @@
     renderTelemetry(nextState.telemetry);
     renderMaintenanceAndAudit(nextState);
     renderLogs(nextState.logs);
+  }
+
+  function renderPrinterTargets(config) {
+    const targets = Array.isArray(config?.printerTargets) ? config.printerTargets : [];
+    const activeKey = String(config?.activePrinterTargetId || config?.targetId || config?.printerId || '');
+    const frag = document.createDocumentFragment();
+    for (const target of targets) {
+      const targetKey = String(target.targetId || target.printerId || '');
+      if (!targetKey) continue;
+      const option = document.createElement('option');
+      option.value = targetKey;
+      const name = String(target.printerName || 'Impresora').trim();
+      const assetCode = String(target.assetCode || '').trim();
+      const suffix = target.assigned ? (assetCode ? ` · ${assetCode}` : '') : ' · local, sin asignar';
+      option.textContent = `${name}${suffix}`;
+      option.selected = targetKey === activeKey;
+      frag.appendChild(option);
+    }
+    if (!frag.childNodes.length) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'Sin impresoras asignadas';
+      option.disabled = true;
+      option.selected = true;
+      frag.appendChild(option);
+    }
+    els.printerTargetSelect.replaceChildren(frag);
+    els.printerTargetSelect.disabled = targets.length <= 1;
+  }
+
+  function renderProgramProfiles(config) {
+    const profiles = Array.isArray(config?.programProfiles) ? config.programProfiles : [];
+    const activeId = String(config?.activeProgramProfileId || '');
+    const frag = document.createDocumentFragment();
+    for (const profile of profiles) {
+      const option = document.createElement('option');
+      option.value = profile.id;
+      option.textContent = `${profile.label || 'Programa'}${profile.remoteManaged ? ' · sucursal' : ' · local'}`;
+      frag.appendChild(option);
+    }
+    els.programProfileSelect.replaceChildren(frag);
+    els.programProfileSelect.value = activeId;
+    const active = profiles.find((profile) => profile.id === activeId);
+    els.deleteProgramProfileBtn.disabled = !active || active.remoteManaged || profiles.length <= 1;
+    els.programProfileHint.textContent = active?.remoteManaged
+      ? 'Este perfil se sincroniza desde la sucursal. Sus puntos calibrados quedan en este puente y se aplican solo cuando el perfil está activo.'
+      : 'Este perfil y sus calibraciones se guardan en este puente. Los perfiles de sucursal se sincronizan desde la consola web.';
   }
 
   function stopCalibrationCountdown() {
@@ -930,9 +985,6 @@
 
     for (const input of [
       els.printerNameInput,
-      els.pairCodeInput,
-      els.supabaseUrlInput,
-      els.supabaseKeyInput,
       els.processNameInput,
       els.windowMatchInput,
       els.classNameInput,
@@ -1047,10 +1099,15 @@
       const delayMs = Math.max(0, Math.min(60000, Number(els.seqStepDelayInput.value) || 0));
       let target = '';
       let displayLabel = '';
+      let waitMs = 15000;
 
       if (type === 'wait') {
         target = 'wait';
         displayLabel = `Esperar ${delayMs}ms`;
+      } else if (type === 'launch_app') {
+        target = '';
+        waitMs = Math.max(1000, delayMs || 15000);
+        displayLabel = 'Iniciar aplicación del perfil y verificar ventana';
       } else if (type === 'hotkey') {
         target = els.seqStepTargetInput.value.trim();
         displayLabel = target;
@@ -1060,12 +1117,12 @@
         displayLabel = opt ? opt.textContent : target;
       }
 
-      if (type !== 'wait' && !target) {
+      if (type !== 'wait' && type !== 'launch_app' && !target) {
         showToast('Selecciona o escribe un objetivo válido para el paso.', 'error');
         return;
       }
 
-      draftSequenceSteps.push({ type, target, delayMs, displayLabel });
+      draftSequenceSteps.push({ type, target, delayMs: type === 'launch_app' ? 0 : delayMs, waitMs, displayLabel });
       if (type === 'hotkey') els.seqStepTargetInput.value = '';
       renderDraftSequenceSteps();
     });
@@ -1082,7 +1139,12 @@
         showToast('Ingresa un nombre y agrega al menos un paso.', 'error');
         return;
       }
-      const steps = draftSequenceSteps.map(({ type, target, delayMs }) => ({ type, target, delayMs }));
+      const steps = draftSequenceSteps.map(({ type, target, delayMs, waitMs }) => ({
+        type,
+        target,
+        delayMs,
+        ...(type === 'launch_app' ? { waitMs } : {}),
+      }));
       const res = await window.letopBridge.saveSequence({ label, steps });
       if (res?.state) renderState(res.state);
       if (res?.ok) {
@@ -1237,10 +1299,38 @@
     });
 
     // View 5: Settings
-    els.toggleKeyVisibilityBtn.addEventListener('click', () => {
-      const isPwd = els.supabaseKeyInput.type === 'password';
-      els.supabaseKeyInput.type = isPwd ? 'text' : 'password';
-      els.toggleKeyVisibilityBtn.textContent = isPwd ? 'Ocultar' : 'Mostrar';
+    els.printerTargetSelect.addEventListener('change', async () => {
+      const res = await window.letopBridge.selectPrinterTarget(els.printerTargetSelect.value);
+      if (res?.state) renderState(res.state, { forceForms: true });
+      if (!res?.ok) showToast(res?.message || 'No se pudo cambiar la impresora.', 'error');
+    });
+
+    els.programProfileSelect.addEventListener('change', async () => {
+      const res = await window.letopBridge.selectProgramProfile(els.programProfileSelect.value);
+      if (res?.state) renderState(res.state, { forceForms: true });
+      if (!res?.ok) showToast(res?.message || 'No se pudo cambiar el perfil.', 'error');
+    });
+
+    els.createProgramProfileBtn.addEventListener('click', async () => {
+      const label = els.programProfileNameInput.value.trim();
+      if (!label) return showToast('Escribe el nombre del nuevo programa.', 'error');
+      const res = await window.letopBridge.createProgramProfile(label);
+      if (res?.state) renderState(res.state, { forceForms: true });
+      if (res?.ok) {
+        els.programProfileNameInput.value = '';
+        showToast(`Perfil local "${label}" creado. Configura su ventana y calibra sus botones.`, 'success');
+      } else {
+        showToast(res?.message || 'No se pudo crear el perfil.', 'error');
+      }
+    });
+
+    els.deleteProgramProfileBtn.addEventListener('click', async () => {
+      const active = appState?.config?.programProfiles?.find((profile) => profile.id === appState.config.activeProgramProfileId);
+      if (!active || active.remoteManaged || appState.config.programProfiles.length <= 1) return;
+      if (!window.confirm(`¿Eliminar el perfil local "${active.label}" y sus calibraciones?`)) return;
+      const res = await window.letopBridge.deleteProgramProfile(active.id);
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast(res?.message || (res?.ok ? 'Perfil eliminado.' : 'No se pudo eliminar el perfil.'), res?.ok ? 'success' : 'error');
     });
 
     els.identityForm.addEventListener('submit', async (e) => {
@@ -1267,17 +1357,6 @@
       } finally {
         els.applySetupBtn.disabled = false;
       }
-    });
-
-    els.manualConfigForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const res = await window.letopBridge.saveConfig({
-        pairCode: els.pairCodeInput.value.trim(),
-        supabaseUrl: els.supabaseUrlInput.value.trim(),
-        supabaseKey: els.supabaseKeyInput.value.trim(),
-      });
-      if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
-      showToast(res?.message || 'Conexión guardada.', res?.ok ? 'success' : 'error');
     });
 
     els.detectWindowsBtn.addEventListener('click', async () => {
@@ -1391,7 +1470,7 @@
           } · UIPI=${r.permissions.uipiBlocked ? 'BLOQUEADO' : 'OK'}`,
           `Pantalla / DPI: DPI V2=${r.display.dpiAware ? 'Activo' : 'No'} · Escritorio virtual=${vsText}`,
           `Objetivo: ${r.target.found ? `${r.target.title} (${r.target.processName || '?'})` : 'No detectado'} · Botones calibrados: ${r.target.calibratedCount}/3`,
-          `Conexión Supabase: ${r.supabase.state}${r.supabase.pairCode ? ` (${r.supabase.pairCode})` : ''} · Regex telemetría: ${r.telemetryRulesValid ? 'Válidas' : 'Inválidas'}`,
+          `Conexión Supabase: ${r.supabase.state} · Sucursal=${r.supabase.branchId || 'sin emparejar'} · Regex telemetría: ${r.telemetryRulesValid ? 'Válidas' : 'Inválidas'}`,
         ];
         els.diagnosticsOutput.textContent = lines.join('\n');
         showToast(r.ok ? `Diagnóstico OK (${r.worker.avgLatencyMs} ms)` : 'Diagnóstico con advertencias.', r.ok ? 'success' : 'error');
