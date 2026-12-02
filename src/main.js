@@ -4805,7 +4805,7 @@ function bootstrap() {
     });
   }
 
-  function buildGoogleBranchPickerHtml({ branches, existingDevice, machineName, email = '' }) {
+  function buildGoogleBranchPickerHtml({ branches, printers = [], existingDevice, machineName, email = '' }) {
     const safeMachine = escapeLoopbackHtml(machineName || 'Esta PC');
     const safeEmail = escapeLoopbackHtml(email || '');
     const emailMeta = safeEmail
@@ -4813,11 +4813,12 @@ function bootstrap() {
       : '';
     const existingNotice = existingDevice
       ? `<div class="notice">
-          <strong>PC ya vinculada:</strong> actualmente está registrada en
+          <strong>Esta PC ya tiene sesión:</strong> actualmente está registrada en
           <span>${escapeLoopbackHtml(existingDevice.branchName || existingDevice.branchId)}${existingDevice.branchCode ? ` · ${escapeLoopbackHtml(existingDevice.branchCode)}` : ''}</span>.
-          Puedes cambiarla a otra sucursal o eliminar su vínculo.
+          Tu cuenta Google puede conectar tantas PCs, impresoras y celulares como quieras; aquí solo actualizas esta PC o eliminas su vínculo.
         </div>`
       : '';
+    const printersJson = JSON.stringify(Array.isArray(printers) ? printers : []).replace(/</g, '\\u003c');
     const optionsHtml = (Array.isArray(branches) ? branches : [])
       .map((branch, idx) => {
         const label = branch.code ? `${branch.name} (${branch.code})` : branch.name;
@@ -4970,6 +4971,8 @@ function bootstrap() {
       ${existingNotice}
       <label for="branchSelect">Sucursal</label>
       <select id="branchSelect">${optionsHtml}</select>
+      <label for="printerSelect">Impresora en Visual Corp</label>
+      <select id="printerSelect"></select>
       <div class="actions">
         <button id="confirmBtn" type="button" class="btn btn-primary">${primaryLabel}</button>
         ${deleteButtonHtml}
@@ -4978,16 +4981,51 @@ function bootstrap() {
       <div id="errorBox" class="error"></div>
     </div>
     <script>
+      const ALL_PRINTERS = ${printersJson};
+      const DEFAULT_AUTO_PRINTER_LABEL = ${JSON.stringify(`+ Crear o vincular impresora automática ("${String(machineName || 'Esta PC').trim()}")`).replace(/</g, '\\u003c')};
       const cardRoot = document.getElementById('cardRoot');
       const branchSelect = document.getElementById('branchSelect');
+      const printerSelect = document.getElementById('printerSelect');
       const confirmBtn = document.getElementById('confirmBtn');
       const deleteLinkBtn = document.getElementById('deleteLinkBtn');
       const errorBox = document.getElementById('errorBox');
+
+      function renderPrinters() {
+        if (!printerSelect || !branchSelect) return;
+        const parts = String(branchSelect.value || '').split('|');
+        const branchId = parts[1] || '';
+        const list = ALL_PRINTERS.filter((p) => p.branchId === branchId);
+        printerSelect.innerHTML = '';
+
+        const autoOpt = document.createElement('option');
+        autoOpt.value = '';
+        autoOpt.textContent = DEFAULT_AUTO_PRINTER_LABEL;
+        printerSelect.appendChild(autoOpt);
+
+        let selectedValue = '';
+        for (const p of list) {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          const suffix = p.isCurrentDevice
+            ? ' · Vinculada a esta PC'
+            : (p.assignedDeviceId ? ' · Ya asignada a otra PC' : ' · Disponible');
+          opt.textContent = p.name + (p.assetCode ? ' (' + p.assetCode + ')' : '') + suffix;
+          if (p.isCurrentDevice && !selectedValue) selectedValue = p.id;
+          printerSelect.appendChild(opt);
+        }
+        printerSelect.value = selectedValue;
+      }
+
+      if (branchSelect) {
+        branchSelect.addEventListener('change', renderPrinters);
+      }
+      renderPrinters();
 
       function setBusy(busy) {
         if (confirmBtn) confirmBtn.disabled = busy;
         if (deleteLinkBtn) deleteLinkBtn.disabled = busy;
         if (branchSelect) branchSelect.disabled = busy;
+        if (printerSelect) printerSelect.disabled = busy;
       }
 
       function showError(msg) {
@@ -5028,7 +5066,11 @@ function bootstrap() {
           const resp = await fetch('/confirm', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ organizationId, branchId }),
+            body: JSON.stringify({
+              organizationId,
+              branchId,
+              printerAssetId: printerSelect ? (printerSelect.value || null) : null,
+            }),
           });
           const data = await resp.json().catch(() => ({}));
           if (!resp.ok || !data.ok) {
@@ -5221,11 +5263,20 @@ function bootstrap() {
             const payload = await readLoopbackJsonBody(req);
             const selectedOrgId = String(payload?.organizationId || '').trim();
             const selectedBranchId = String(payload?.branchId || '').trim();
+            const selectedPrinterId = typeof payload?.printerAssetId === 'string' && isUuid(payload.printerAssetId.trim())
+              ? payload.printerAssetId.trim()
+              : null;
             if (!isUuid(selectedOrgId) || !isUuid(selectedBranchId)) {
               res.writeHead(400, noCacheHeaders('application/json; charset=utf-8'));
               res.end(JSON.stringify({ ok: false, error: 'Selecciona una sucursal válida.' }));
               return;
             }
+
+            const preferredDeviceLabel = String(config.deviceName || os.hostname()).trim() || os.hostname();
+            const rawPrinterName = String(config.printerName || '').trim();
+            const preferredPrinterLabel = rawPrinterName && rawPrinterName !== os.hostname()
+              ? rawPrinterName
+              : preferredDeviceLabel;
 
             const googleAccessToken = pendingGoogleToken;
             const enrollResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
@@ -5238,7 +5289,10 @@ function bootstrap() {
               body: JSON.stringify({
                 action: 'direct_google_enroll',
                 deviceId: config.deviceId,
-                hostname: os.hostname(),
+                hostname: preferredDeviceLabel,
+                printerName: preferredPrinterLabel,
+                printerAssetId: selectedPrinterId,
+                autoCreatePrinter: true,
                 organizationId: selectedOrgId,
                 branchId: selectedBranchId,
                 replaceExisting: true,
@@ -5422,6 +5476,7 @@ function bootstrap() {
           pendingGoogleToken = googleAccessToken;
           cachedPickerHtml = buildGoogleBranchPickerHtml({
             branches: listData.branches,
+            printers: Array.isArray(listData.printers) ? listData.printers : [],
             existingDevice: listData.existingDevice || null,
             machineName: config.deviceName || os.hostname(),
             email: signedInEmail,

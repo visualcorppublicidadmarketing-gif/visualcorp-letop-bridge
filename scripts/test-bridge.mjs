@@ -44,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.6.3', 'version debe ser 2.6.3');
+  assert.equal(pkg.version, '2.6.4', 'version debe ser 2.6.4');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1000,6 +1000,8 @@ await runTest('Selector de sucursal Google, migracion/eliminacion de vinculo y d
   assert.equal(mainSrc.includes('lastHandledAuthCode'), true, 'loopback debe tolerar recarga sin quemar PKCE');
   assert.equal(mainSrc.includes('signedInEmail'), true, 'loopback debe mostrar la cuenta Google detectada');
   assert.equal(mainSrc.includes('replaceExisting: true'), true, 'direct_google_enroll debe permitir migracion explicita');
+  assert.equal(mainSrc.includes('printerSelect'), true, 'picker debe permitir elegir o crear impresora en Visual Corp');
+  assert.equal(mainSrc.includes('autoCreatePrinter: true'), true, 'enroll Google debe auto-crear impresora si no existe');
   assert.equal(mainSrc.includes("ipcMain.handle('bridge:unlink-local-device'"), true, 'debe existir IPC unlink-local-device');
   assert.equal(preloadSrc.includes('unlinkLocalDevice'), true, 'preload debe exponer unlinkLocalDevice');
   assert.equal(htmlSrc.includes('id="unlinkLocalBtn"'), true, 'index.html debe incluir boton Desvincular esta PC');
