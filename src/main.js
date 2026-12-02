@@ -4434,9 +4434,10 @@ function bootstrap() {
   }
 
   function extractEnrollmentSessionFromResponse(result) {
-    const sessionSource = result?.supabaseSession && typeof result.supabaseSession === 'object'
-      ? { ...result, ...result.supabaseSession }
-      : result;
+    const nestedSession = (result?.session && typeof result.session === 'object' ? result.session : null)
+      || (result?.supabaseSession && typeof result.supabaseSession === 'object' ? result.supabaseSession : null)
+      || (result?.data?.session && typeof result.data.session === 'object' ? result.data.session : null);
+    const sessionSource = nestedSession ? { ...result, ...nestedSession } : result;
     return normalizeEnrollmentResponse(sessionSource);
   }
 

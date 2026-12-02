@@ -44,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.6.2', 'version debe ser 2.6.2');
+  assert.equal(pkg.version, '2.6.3', 'version debe ser 2.6.3');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -80,11 +80,24 @@ await runTest('Código corto VC y persistencia de credenciales Supabase', () => 
 await runTest('Respuesta de enrolamiento acepta camelCase y snake_case', () => {
   const camel = pairingCore.normalizeEnrollmentResponse({ accessToken: 'a', refreshToken: 'r' });
   const snake = pairingCore.normalizeEnrollmentResponse({ access_token: 'a', refresh_token: 'r' });
+  const nestedQr = pairingCore.normalizeEnrollmentResponse({
+    ok: true,
+    organizationId: 'org-1',
+    branchId: 'br-1',
+    deviceId: 'dev-1',
+    printerId: null,
+    session: { access_token: 'edge-a', refresh_token: 'edge-r' },
+  });
   assert.equal(camel.accessToken, 'a');
   assert.equal(camel.refreshToken, 'r');
   assert.equal(snake.accessToken, 'a');
   assert.equal(snake.refreshToken, 'r');
-  return 'ambas formas generan la sesión local esperada';
+  assert.equal(nestedQr.organizationId, 'org-1');
+  assert.equal(nestedQr.branchId, 'br-1');
+  assert.equal(nestedQr.deviceId, 'dev-1');
+  assert.equal(nestedQr.accessToken, 'edge-a');
+  assert.equal(nestedQr.refreshToken, 'edge-r');
+  return 'camelCase, snake_case y session anidada Edge generan la sesión local esperada';
 });
 
 // 2. RIP Presets Validation

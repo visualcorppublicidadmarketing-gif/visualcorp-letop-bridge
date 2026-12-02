@@ -27,13 +27,17 @@ function parseShortPairingCode(raw, fallback = {}) {
 }
 
 function normalizeEnrollmentResponse(result) {
+  const nestedSession = (result?.session && typeof result.session === 'object' ? result.session : null)
+    || (result?.supabaseSession && typeof result.supabaseSession === 'object' ? result.supabaseSession : null)
+    || (result?.data?.session && typeof result.data.session === 'object' ? result.data.session : null);
+  const merged = nestedSession ? { ...result, ...nestedSession } : result;
   return {
-    organizationId: String(result?.organizationId || result?.organization_id || '').trim(),
-    branchId: String(result?.branchId || result?.branch_id || '').trim(),
-    printerId: String(result?.printerId || result?.printer_id || '').trim(),
-    deviceId: String(result?.deviceId || result?.device_id || '').trim(),
-    accessToken: String(result?.accessToken || result?.access_token || '').trim(),
-    refreshToken: String(result?.refreshToken || result?.refresh_token || '').trim(),
+    organizationId: String(merged?.organizationId || merged?.organization_id || '').trim(),
+    branchId: String(merged?.branchId || merged?.branch_id || '').trim(),
+    printerId: String(merged?.printerId || merged?.printer_id || '').trim(),
+    deviceId: String(merged?.deviceId || merged?.device_id || '').trim(),
+    accessToken: String(merged?.accessToken || merged?.access_token || '').trim(),
+    refreshToken: String(merged?.refreshToken || merged?.refresh_token || '').trim(),
   };
 }
 
