@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 48" fill="none">
+  <defs>
+    <linearGradient id="vc-tricolor-wordmark" x1="4" y1="42" x2="230" y2="6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#009ee2" />
+      <stop offset="46%" stop-color="#e5007e" />
+      <stop offset="100%" stop-color="#ffec00" />
+    </linearGradient>
+  </defs>
+  <path
+    d="M4 9.5h8.2c1.2 0 2.3.7 2.8 1.9l7.7 21.8 7.5-21.6c.7-1.9 2.5-3.1 4.5-3.1H232v4.6H35.8L26.5 40c-.6 1.7-2.2 2.8-4 2.8s-3.4-1.1-4-2.8L8.4 13.8H4V9.5Z"
+    fill="url(#vc-tricolor-wordmark)"
+  />
+  <text
+    x="46"
+    y="37"
+    fill="#f8fafc"
+    font-family="'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    font-size="22.5"
+    font-weight="800"
+    letter-spacing="1.4"
+  >VISUAL CORP</text>
+</svg>

@@ -11,32 +11,22 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="ambient-bg" aria-hidden="true">
-      <div class="ambient-orb orb-cyan"></div>
-      <div class="ambient-orb orb-magenta"></div>
-    </div>
+    <div class="ambient-bg" aria-hidden="true"></div>
 
     <div class="workspace-shell">
-      <!-- Glassmorphism Sidebar -->
+      <!-- Obsidian Brand Sidebar -->
       <aside class="sidebar glass-panel" aria-label="Navegación principal">
         <div class="sidebar-brand">
-          <div class="brand-badge" aria-hidden="true">
-            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
-              <path
-                d="M7.5 8.5L16 24.5L24.5 8.5"
-                stroke="#ffffff"
-                stroke-width="3.6"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </div>
-          <div class="brand-text">
-            <div class="brand-title-line">
-              <span class="brand-name">Visual Corp</span>
-              <span id="versionPill" class="pill pill-mono">v2.3.1</span>
-            </div>
+          <img
+            src="assets/visualcorp-wordmark.svg"
+            alt="Visual Corp"
+            class="brand-wordmark"
+            width="184"
+            height="37"
+          />
+          <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Impresoras</span>
+            <span id="versionPill" class="pill pill-mono">v2.3.2</span>
           </div>
         </div>
 
@@ -117,8 +107,17 @@
             <span id="privilegePill" class="pill pill-neutral">Estándar</span>
             <span id="machineSubtitle" class="meta-muted">PC local</span>
           </div>
+          <button
+            id="sidebarWebsiteLink"
+            type="button"
+            class="sidebar-web-link"
+            title="Abrir página oficial de Visual Corp (visualcorp-suite.vercel.app)"
+          >
+            <span>Página Visual Corp</span>
+            <span aria-hidden="true">↗</span>
+          </button>
           <button id="sidebarCreditLink" type="button" class="credit-link" title="Abrir estebanico.com">
-            Desarrollado por Esteban Nicola · estebanico.com
+            Por Esteban Nicola · estebanico.com
           </button>
         </div>
       </aside>
@@ -145,10 +144,23 @@
               <button id="quickE2eBtn" type="button" class="btn btn-ghost btn-sm">Probar E2E</button>
               <button id="refreshStatusBtn" type="button" class="btn btn-ghost btn-sm">Verificar estado</button>
               <button id="focusAppBtn" type="button" class="btn btn-ghost btn-sm">Enfocar ventana</button>
+              <button id="launchRipBtn" type="button" class="btn btn-blue btn-sm hidden">Relanzar RIP</button>
             </div>
           </header>
 
           <div id="e2eQuickResult" class="mono-box hidden" role="status" aria-live="polite"></div>
+
+          <!-- Conditional Connection Health Alert -->
+          <div id="connectionBanner" class="alert-banner alert-amber hidden" role="alert">
+            <div class="alert-copy">
+              <strong id="connectionBannerTitle">Conexión con Visual Corp Suite interrumpida</strong>
+              <p id="connectionBannerMessage">Reintentando conexión automática con la sucursal...</p>
+            </div>
+            <div class="header-actions">
+              <button id="forceReconnectBtn" type="button" class="btn btn-amber btn-sm">Reconectar ahora</button>
+              <button id="goSettingsPairBtn" type="button" class="btn btn-ghost btn-sm">Ir a Ajustes</button>
+            </div>
+          </div>
 
           <!-- Conditional UIPI Alert -->
           <div id="uipiAlertBanner" class="alert-banner alert-amber hidden" role="alert">
@@ -221,6 +233,36 @@
             </div>
           </div>
 
+          <!-- Post-Cancel Non-Blocking Waste Prompt -->
+          <div id="cancelWastePrompt" class="glass-card hidden" role="region" aria-label="Registrar motivo de cancelación">
+            <div class="card-head">
+              <div>
+                <h2>¿Por qué se canceló la impresión?</h2>
+                <p class="card-desc">Registra la merma en 1 clic para llevar el control real de material perdido.</p>
+              </div>
+              <button id="quickWasteSkipBtn" type="button" class="btn btn-ghost btn-sm">Omitir</button>
+            </div>
+            <div class="maint-actions-row" style="flex-wrap: wrap; gap: 6px; margin-bottom: 10px;">
+              <button type="button" class="btn btn-ghost btn-sm" data-waste-reason="cabezal_tapado">Cabezal tapado</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-waste-reason="error_diseno">Error de diseño</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-waste-reason="sin_material">Sin material</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-waste-reason="atasco_alimentacion">Atasco / arruga</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-waste-reason="fallo_electrico_rip">Fallo RIP / luz</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-waste-reason="prueba_color">Prueba color</button>
+            </div>
+            <div class="form-row-wrap">
+              <div class="field-sm">
+                <label for="quickWasteMetersInput" class="field-label">Metros perdidos (m²)</label>
+                <input id="quickWasteMetersInput" type="number" step="0.1" min="0" max="500" value="0.5" class="input mono-input" />
+              </div>
+              <div class="field-grow">
+                <label for="quickWasteNotesInput" class="field-label">Nota opcional</label>
+                <input id="quickWasteNotesInput" type="text" maxlength="200" class="input" placeholder="Ej: Borde derecho raspó lona" />
+              </div>
+              <button id="quickWasteSaveBtn" type="button" class="btn btn-amber align-end">Guardar merma</button>
+            </div>
+          </div>
+
           <!-- Quick Live Preview + Snapshot -->
           <div class="glass-card">
             <div class="card-head">
@@ -250,6 +292,18 @@
             <div class="glass-stat">
               <span class="stat-label">Última acción</span>
               <strong id="ctrlLastAction" class="stat-value">Esperando comandos...</strong>
+            </div>
+          </div>
+
+          <!-- Live Bridge Health Strip -->
+          <div id="bridgeHealthStrip" class="summary-strip">
+            <div class="glass-stat">
+              <span class="stat-label">Salud de conexión</span>
+              <strong id="healthHeartbeatText" class="stat-value">Sin heartbeat aún</strong>
+            </div>
+            <div class="glass-stat">
+              <span class="stat-label">Estabilidad hoy</span>
+              <strong id="healthUptimeText" class="stat-value">Uptime -- · 0 reconexiones</strong>
             </div>
           </div>
         </section>
@@ -643,6 +697,170 @@
             </form>
           </div>
 
+          <!-- Loaded Roll / Substrate Tracker Card -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Rollo / Sustrato cargado</h2>
+                <p id="loadedRollMeta" class="card-desc">Controla los metros restantes del rollo instalado para evitar quedarte sin material a mitad de impresión.</p>
+              </div>
+              <span id="loadedRollStatusPill" class="pill pill-neutral">Sin configurar</span>
+            </div>
+
+            <div class="progress-track" aria-hidden="true" style="margin-bottom: 12px;">
+              <div id="loadedRollProgressBar" class="progress-bar" style="width: 0%;"></div>
+            </div>
+
+            <form id="loadedRollForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="rollMediaInput" class="field-label">Material / Sustrato</label>
+                <input id="rollMediaInput" type="text" maxlength="80" class="input" placeholder="Ej: Lona Frontlit 13oz" autocomplete="off" />
+              </div>
+              <div class="field-sm">
+                <label for="rollWidthInput" class="field-label">Ancho (m)</label>
+                <input id="rollWidthInput" type="number" step="0.05" min="0" max="5" class="input mono-input" placeholder="1.60" />
+              </div>
+              <div class="field-sm">
+                <label for="rollTotalInput" class="field-label">Total (m)</label>
+                <input id="rollTotalInput" type="number" step="0.5" min="0" max="500" class="input mono-input" placeholder="50" />
+              </div>
+              <div class="field-sm">
+                <label for="rollRemainingInput" class="field-label">Restante (m)</label>
+                <input id="rollRemainingInput" type="number" step="0.1" min="0" max="500" class="input mono-input" placeholder="32.5" />
+              </div>
+              <div class="field-sm">
+                <label for="rollLowAlertInput" class="field-label">Alerta (m)</label>
+                <input id="rollLowAlertInput" type="number" step="0.5" min="0" max="100" class="input mono-input" placeholder="5" />
+              </div>
+              <button type="submit" class="btn btn-blue align-end">Guardar rollo</button>
+            </form>
+
+            <div class="maint-actions-row" style="margin-top: 10px;">
+              <button id="rollSub1Btn" type="button" class="btn btn-ghost btn-sm">-1 m</button>
+              <button id="rollSub5Btn" type="button" class="btn btn-ghost btn-sm">-5 m</button>
+              <button id="rollResetFullBtn" type="button" class="btn btn-ghost btn-sm">Rollo nuevo lleno</button>
+            </div>
+          </div>
+
+          <!-- Shift Opening / Closing Checklist -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Checklist guiado de turno</h2>
+                <p id="shiftChecklistMeta" class="card-desc">Firma la apertura y el cierre de jornada en 3 clics para cuidar cabezales y tintas.</p>
+              </div>
+              <div class="header-actions">
+                <span id="shiftOpeningPill" class="pill pill-neutral">Apertura: Pend.</span>
+                <span id="shiftClosingPill" class="pill pill-neutral">Cierre: Pend.</span>
+              </div>
+            </div>
+
+            <form id="shiftChecklistForm" novalidate>
+              <div class="form-row-wrap" style="margin-bottom: 10px;">
+                <div class="field-sm">
+                  <label for="shiftTypeSelect" class="field-label">Turno</label>
+                  <select id="shiftTypeSelect" class="input select-input">
+                    <option value="apertura">Apertura</option>
+                    <option value="cierre">Cierre</option>
+                  </select>
+                </div>
+                <div class="field-grow">
+                  <label for="shiftOperatorInput" class="field-label">Operador responsable</label>
+                  <input id="shiftOperatorInput" type="text" maxlength="40" class="input" placeholder="Ej: Carlos / Turno mañana" />
+                </div>
+              </div>
+
+              <div class="toggles-stack" style="margin-bottom: 10px;">
+                <label class="toggle-row" for="chkNozzle">
+                  <input id="chkNozzle" type="checkbox" class="toggle-input" checked />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Test de inyectores (Nozzle check) OK</span>
+                </label>
+                <label class="toggle-row" for="chkCapping">
+                  <input id="chkCapping" type="checkbox" class="toggle-input" checked />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Capping station y wiper limpios / hidratados</span>
+                </label>
+                <label class="toggle-row" for="chkInk">
+                  <input id="chkInk" type="checkbox" class="toggle-input" checked />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Niveles de tinta C/M/Y/K/W verificados</span>
+                </label>
+                <label class="toggle-row" for="chkMedia">
+                  <input id="chkMedia" type="checkbox" class="toggle-input" checked />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Rollo sujetado / cabezal protegido en base</span>
+                </label>
+              </div>
+
+              <div class="form-row-wrap">
+                <div class="field-grow">
+                  <label for="shiftNotesInput" class="field-label">Observaciones del turno</label>
+                  <input id="shiftNotesInput" type="text" maxlength="240" class="input" placeholder="Ej: Falta medio litro de Cyan para mañana" />
+                </div>
+                <button type="submit" class="btn btn-primary align-end">Firmar checklist</button>
+              </div>
+            </form>
+
+            <div id="shiftHistoryList" class="card-desc" style="margin-top: 10px;"></div>
+          </div>
+
+          <!-- Waste & Cancellations Radar -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Radar de merma y cancelaciones</h2>
+                <p class="card-desc">Registra material perdido por cancelaciones o fallas; descuenta automáticamente del rollo cargado.</p>
+              </div>
+              <button id="clearWasteBtn" type="button" class="btn btn-ghost btn-sm">Limpiar historial</button>
+            </div>
+
+            <div class="kpi-grid" style="margin-bottom: 12px;">
+              <div class="kpi-box">
+                <span class="stat-label">Merma hoy</span>
+                <strong id="kpiWasteToday">0.0 m²</strong>
+              </div>
+              <div class="kpi-box">
+                <span class="stat-label">Cancelaciones hoy</span>
+                <strong id="kpiWasteCountToday">0</strong>
+              </div>
+              <div class="kpi-box">
+                <span class="stat-label">Merma mes</span>
+                <strong id="kpiWasteMonth">0.0 m²</strong>
+              </div>
+              <div class="kpi-box">
+                <span class="stat-label">Causa principal</span>
+                <strong id="kpiWasteTopReason">--</strong>
+              </div>
+            </div>
+
+            <form id="wasteForm" class="form-row-wrap" novalidate>
+              <div class="field-grow">
+                <label for="wasteReasonSelect" class="field-label">Motivo</label>
+                <select id="wasteReasonSelect" class="input select-input">
+                  <option value="cabezal_tapado">Cabezal tapado / Banding</option>
+                  <option value="error_diseno">Error de diseño / Medidas</option>
+                  <option value="sin_material">Se acabó el material</option>
+                  <option value="atasco_alimentacion">Atasco / Arruga de lona</option>
+                  <option value="fallo_electrico_rip">Fallo eléctrico o del RIP</option>
+                  <option value="prueba_color">Prueba de color / Muestra</option>
+                  <option value="otro">Otro motivo</option>
+                </select>
+              </div>
+              <div class="field-sm">
+                <label for="wasteMetersInput" class="field-label">Perdido (m²)</label>
+                <input id="wasteMetersInput" type="number" step="0.1" min="0" max="500" value="0.5" class="input mono-input" />
+              </div>
+              <div class="field-grow">
+                <label for="wasteNotesInput" class="field-label">Detalle</label>
+                <input id="wasteNotesInput" type="text" maxlength="200" class="input" placeholder="Ej: Lona cliente Juan 1.5x2m" />
+              </div>
+              <button type="submit" class="btn btn-amber align-end">Registrar merma</button>
+            </form>
+
+            <div id="wasteList" class="card-desc" style="margin-top: 10px;"></div>
+          </div>
+
           <!-- Voice TTS Card -->
           <div class="glass-card">
             <div class="card-head">
@@ -834,11 +1052,16 @@
 
             <form id="identityForm" class="form-row-wrap" novalidate>
               <div class="field-grow">
+                <label for="deviceNameInput" class="field-label">Nombre personalizado de esta PC</label>
+                <input id="deviceNameInput" type="text" class="input" maxlength="120" placeholder="Ej: PC Galaxy - Gran Formato" autocomplete="off" />
+              </div>
+              <div class="field-grow">
                 <label for="printerNameInput" class="field-label">Nombre de esta impresora</label>
                 <input id="printerNameInput" type="text" class="input" placeholder="Ej: Galaxy DX5 - Taller" autocomplete="off" />
               </div>
               <button id="saveIdentityBtn" type="submit" class="btn btn-blue align-end">Guardar nombre</button>
             </form>
+            <p class="card-desc">El nombre personalizado de la PC se sincroniza con Visual Corp Suite y no se sobrescribe al asignar impresoras.</p>
 
             <form id="quickSetupForm" class="form-row-wrap" novalidate>
               <div class="field-grow">
@@ -955,7 +1178,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.3.1</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.3.2</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -985,6 +1208,57 @@
             </div>
           </div>
 
+          <!-- Hands-Free Pedal / Global Shortcuts -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Control manos libres (Pedal USB / Atajos globales)</h2>
+                <p class="card-desc">Ejecuta Pausa, Play o Captura incluso cuando la ventana del RIP esté en primer plano. Compatible con pedales USB HID que envían teclas o combinaciones.</p>
+              </div>
+              <span id="handsFreeStatusPill" class="pill pill-neutral">Inactivo</span>
+            </div>
+
+            <form id="handsFreeForm" novalidate>
+              <label class="toggle-row" for="handsFreeEnabledCheckbox" style="margin-bottom: 12px;">
+                <input id="handsFreeEnabledCheckbox" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label">Activar atajos globales en Windows</span>
+              </label>
+
+              <div class="form-row-wrap" style="margin-bottom: 8px;">
+                <div class="field-grow">
+                  <label for="hfPauseInput" class="field-label">Atajo Pausa / Continuar</label>
+                  <input id="hfPauseInput" type="text" maxlength="60" class="input mono-input" placeholder="CommandOrControl+Alt+P o F13" />
+                </div>
+                <button type="button" class="btn btn-ghost align-end" data-hf-capture="hfPauseInput">Capturar tecla</button>
+                <div class="field-grow">
+                  <label for="hfPlayInput" class="field-label">Atajo Play / Print</label>
+                  <input id="hfPlayInput" type="text" maxlength="60" class="input mono-input" placeholder="Opcional (ej: F14)" />
+                </div>
+                <button type="button" class="btn btn-ghost align-end" data-hf-capture="hfPlayInput">Capturar tecla</button>
+              </div>
+
+              <div class="form-row-wrap">
+                <div class="field-grow">
+                  <label for="hfCaptureInput" class="field-label">Atajo Capturar vista</label>
+                  <input id="hfCaptureInput" type="text" maxlength="60" class="input mono-input" placeholder="CommandOrControl+Alt+S" />
+                </div>
+                <button type="button" class="btn btn-ghost align-end" data-hf-capture="hfCaptureInput">Capturar tecla</button>
+                <div class="field-grow">
+                  <label for="hfFocusInput" class="field-label">Atajo Enfocar RIP</label>
+                  <input id="hfFocusInput" type="text" maxlength="60" class="input mono-input" placeholder="Opcional (ej: F15)" />
+                </div>
+                <button type="button" class="btn btn-ghost align-end" data-hf-capture="hfFocusInput">Capturar tecla</button>
+                <div class="field-sm">
+                  <label for="hfCooldownInput" class="field-label">Anti-rebote (ms)</label>
+                  <input id="hfCooldownInput" type="number" min="300" max="10000" step="100" value="1200" class="input mono-input" />
+                </div>
+                <button type="submit" class="btn btn-blue align-end">Guardar atajos</button>
+              </div>
+            </form>
+            <p id="handsFreeStatusText" class="card-desc" style="margin-top: 8px;">Configura un atajo y presiona Guardar atajos.</p>
+          </div>
+
           <!-- Profile Portability & Self-Diagnostics -->
           <div class="glass-card">
             <div class="card-head">
@@ -995,6 +1269,8 @@
               <div class="header-actions">
                 <button id="exportProfileBtn" type="button" class="btn btn-ghost btn-sm">Exportar perfil</button>
                 <button id="importProfileBtn" type="button" class="btn btn-ghost btn-sm">Importar perfil</button>
+                <button id="exportFullBackupBtn" type="button" class="btn btn-ghost btn-sm">Exportar respaldo completo</button>
+                <button id="importFullBackupBtn" type="button" class="btn btn-ghost btn-sm">Restaurar respaldo</button>
                 <button id="testE2eBtn" type="button" class="btn btn-blue btn-sm">Probar conexión E2E</button>
                 <button id="runDiagnosticsBtn" type="button" class="btn btn-primary btn-sm">Auto-diagnóstico y latencia</button>
               </div>
@@ -1006,14 +1282,31 @@
           <!-- About / Credit -->
           <div class="glass-card about-card">
             <div class="card-head">
-              <div>
-                <h2>Acerca de</h2>
-                <p class="card-desc">Visual Corp Impresoras <span id="aboutVersionLabel">v2.3.1</span> · Puente Windows multi-impresora</p>
+              <div class="about-brand-head">
+                <img
+                  src="assets/visualcorp-symbol.svg"
+                  alt="Visual Corp"
+                  class="about-brand-symbol"
+                  width="40"
+                  height="40"
+                />
+                <div>
+                  <h2>Visual Corp Impresoras <span id="aboutVersionLabel" class="pill pill-mono">v2.3.2</span></h2>
+                  <p class="card-desc">Puente Windows multi-impresora · Arquitectura de taller Visual Corp</p>
+                </div>
               </div>
             </div>
             <div class="about-footer-row">
-              <button id="aboutCreditLink" type="button" class="credit-link credit-link-inline">
-                Desarrollado por Esteban Nicola · estebanico.com
+              <button
+                id="aboutWebsiteLink"
+                type="button"
+                class="btn btn-brand btn-sm"
+                title="Abrir página web oficial de Visual Corp"
+              >
+                Página de Visual Corp ↗
+              </button>
+              <button id="aboutCreditLink" type="button" class="btn btn-ghost btn-sm" title="Abrir estebanico.com">
+                Esteban Nicola · estebanico.com
               </button>
               <button id="aboutGithubLink" type="button" class="btn btn-ghost btn-sm">
                 GitHub Releases

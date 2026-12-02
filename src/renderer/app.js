@@ -21,6 +21,7 @@
     letopBadgeText: document.getElementById('letopBadgeText'),
     privilegePill: document.getElementById('privilegePill'),
     machineSubtitle: document.getElementById('machineSubtitle'),
+    sidebarWebsiteLink: document.getElementById('sidebarWebsiteLink'),
     sidebarCreditLink: document.getElementById('sidebarCreditLink'),
     toastBanner: document.getElementById('toastBanner'),
 
@@ -34,6 +35,12 @@
     e2eQuickResult: document.getElementById('e2eQuickResult'),
     refreshStatusBtn: document.getElementById('refreshStatusBtn'),
     focusAppBtn: document.getElementById('focusAppBtn'),
+    launchRipBtn: document.getElementById('launchRipBtn'),
+    connectionBanner: document.getElementById('connectionBanner'),
+    connectionBannerTitle: document.getElementById('connectionBannerTitle'),
+    connectionBannerMessage: document.getElementById('connectionBannerMessage'),
+    forceReconnectBtn: document.getElementById('forceReconnectBtn'),
+    goSettingsPairBtn: document.getElementById('goSettingsPairBtn'),
     uipiAlertBanner: document.getElementById('uipiAlertBanner'),
     restartAdminBtn: document.getElementById('restartAdminBtn'),
     watchdogAlertBanner: document.getElementById('watchdogAlertBanner'),
@@ -44,12 +51,20 @@
     ctrlPauseBtn: document.getElementById('ctrlPauseBtn'),
     ctrlCancelBtn: document.getElementById('ctrlCancelBtn'),
     ctrlFocusBtn: document.getElementById('ctrlFocusBtn'),
+    cancelWastePrompt: document.getElementById('cancelWastePrompt'),
+    quickWasteSkipBtn: document.getElementById('quickWasteSkipBtn'),
+    quickWasteMetersInput: document.getElementById('quickWasteMetersInput'),
+    quickWasteNotesInput: document.getElementById('quickWasteNotesInput'),
+    quickWasteSaveBtn: document.getElementById('quickWasteSaveBtn'),
+    wasteReasonButtons: Array.from(document.querySelectorAll('[data-waste-reason]')),
     captureScreenshotBtn: document.getElementById('captureScreenshotBtn'),
     screenshotImg: document.getElementById('screenshotImg'),
     screenshotEmpty: document.getElementById('screenshotEmpty'),
     screenshotMeta: document.getElementById('screenshotMeta'),
     ctrlJobTitle: document.getElementById('ctrlJobTitle'),
     ctrlLastAction: document.getElementById('ctrlLastAction'),
+    healthHeartbeatText: document.getElementById('healthHeartbeatText'),
+    healthUptimeText: document.getElementById('healthUptimeText'),
 
     // View 2: Macros & Sequences
     clickAnchorSelect: document.getElementById('clickAnchorSelect'),
@@ -113,6 +128,40 @@
     maintIntervalInput: document.getElementById('maintIntervalInput'),
     logMetersForm: document.getElementById('logMetersForm'),
     addMetersInput: document.getElementById('addMetersInput'),
+    loadedRollMeta: document.getElementById('loadedRollMeta'),
+    loadedRollStatusPill: document.getElementById('loadedRollStatusPill'),
+    loadedRollProgressBar: document.getElementById('loadedRollProgressBar'),
+    loadedRollForm: document.getElementById('loadedRollForm'),
+    rollMediaInput: document.getElementById('rollMediaInput'),
+    rollWidthInput: document.getElementById('rollWidthInput'),
+    rollTotalInput: document.getElementById('rollTotalInput'),
+    rollRemainingInput: document.getElementById('rollRemainingInput'),
+    rollLowAlertInput: document.getElementById('rollLowAlertInput'),
+    rollSub1Btn: document.getElementById('rollSub1Btn'),
+    rollSub5Btn: document.getElementById('rollSub5Btn'),
+    rollResetFullBtn: document.getElementById('rollResetFullBtn'),
+    shiftChecklistForm: document.getElementById('shiftChecklistForm'),
+    shiftTypeSelect: document.getElementById('shiftTypeSelect'),
+    shiftOperatorInput: document.getElementById('shiftOperatorInput'),
+    chkNozzle: document.getElementById('chkNozzle'),
+    chkCapping: document.getElementById('chkCapping'),
+    chkInk: document.getElementById('chkInk'),
+    chkMedia: document.getElementById('chkMedia'),
+    shiftNotesInput: document.getElementById('shiftNotesInput'),
+    shiftOpeningPill: document.getElementById('shiftOpeningPill'),
+    shiftClosingPill: document.getElementById('shiftClosingPill'),
+    shiftChecklistMeta: document.getElementById('shiftChecklistMeta'),
+    shiftHistoryList: document.getElementById('shiftHistoryList'),
+    kpiWasteToday: document.getElementById('kpiWasteToday'),
+    kpiWasteCountToday: document.getElementById('kpiWasteCountToday'),
+    kpiWasteMonth: document.getElementById('kpiWasteMonth'),
+    kpiWasteTopReason: document.getElementById('kpiWasteTopReason'),
+    wasteForm: document.getElementById('wasteForm'),
+    wasteReasonSelect: document.getElementById('wasteReasonSelect'),
+    wasteMetersInput: document.getElementById('wasteMetersInput'),
+    wasteNotesInput: document.getElementById('wasteNotesInput'),
+    wasteList: document.getElementById('wasteList'),
+    clearWasteBtn: document.getElementById('clearWasteBtn'),
     voiceTtsCheckbox: document.getElementById('voiceTtsCheckbox'),
     testTtsBtn: document.getElementById('testTtsBtn'),
     auditCountPill: document.getElementById('auditCountPill'),
@@ -147,11 +196,13 @@
     // View 6: Settings
     settingsVersionLabel: document.getElementById('settingsVersionLabel'),
     aboutVersionLabel: document.getElementById('aboutVersionLabel'),
+    aboutWebsiteLink: document.getElementById('aboutWebsiteLink'),
     aboutCreditLink: document.getElementById('aboutCreditLink'),
     aboutGithubLink: document.getElementById('aboutGithubLink'),
     autoSwitchProfileCheckbox: document.getElementById('autoSwitchProfileCheckbox'),
     printerIdPill: document.getElementById('printerIdPill'),
     identityForm: document.getElementById('identityForm'),
+    deviceNameInput: document.getElementById('deviceNameInput'),
     printerNameInput: document.getElementById('printerNameInput'),
     quickSetupForm: document.getElementById('quickSetupForm'),
     quickSetupInput: document.getElementById('quickSetupInput'),
@@ -178,6 +229,16 @@
     browseExeBtn: document.getElementById('browseExeBtn'),
     autoLaunchCheckbox: document.getElementById('autoLaunchCheckbox'),
     soundOnCommandCheckbox: document.getElementById('soundOnCommandCheckbox'),
+    handsFreeForm: document.getElementById('handsFreeForm'),
+    handsFreeEnabledCheckbox: document.getElementById('handsFreeEnabledCheckbox'),
+    hfPauseInput: document.getElementById('hfPauseInput'),
+    hfPlayInput: document.getElementById('hfPlayInput'),
+    hfCaptureInput: document.getElementById('hfCaptureInput'),
+    hfFocusInput: document.getElementById('hfFocusInput'),
+    hfCooldownInput: document.getElementById('hfCooldownInput'),
+    handsFreeStatusPill: document.getElementById('handsFreeStatusPill'),
+    handsFreeStatusText: document.getElementById('handsFreeStatusText'),
+    hfCaptureButtons: Array.from(document.querySelectorAll('[data-hf-capture]')),
     checkUpdatesBtn: document.getElementById('checkUpdatesBtn'),
     installUpdateBtn: document.getElementById('installUpdateBtn'),
     updateBanner: document.getElementById('updateBanner'),
@@ -186,17 +247,40 @@
     updateProgressBar: document.getElementById('updateProgressBar'),
     exportProfileBtn: document.getElementById('exportProfileBtn'),
     importProfileBtn: document.getElementById('importProfileBtn'),
+    exportFullBackupBtn: document.getElementById('exportFullBackupBtn'),
+    importFullBackupBtn: document.getElementById('importFullBackupBtn'),
     testE2eBtn: document.getElementById('testE2eBtn'),
     runDiagnosticsBtn: document.getElementById('runDiagnosticsBtn'),
     diagnosticsOutput: document.getElementById('diagnosticsOutput'),
   };
 
+  const ctrlKeyEls = Object.fromEntries(
+    ['play', 'pause_resume', 'cancel'].map((key) => [
+      key,
+      {
+        btn: document.querySelector(`[data-ctrl-key="${key}"]`),
+        meta: document.querySelector(`[data-ctrl-status="${key}"]`),
+      },
+    ])
+  );
+  const inkChannelEls = Object.fromEntries(
+    ['C', 'M', 'Y', 'K', 'W'].map((ch) => [
+      ch,
+      els.inkBreakdownGrid ? els.inkBreakdownGrid.querySelector(`[data-ink="${ch}"]`) : null,
+    ])
+  );
+
   let appState = null;
+  let activeView = 'control';
+  let lastRenderedScreenshotAt = null;
+  const renderMemo = {};
   let activeCalibrationTarget = null;
   let countdownTimerId = null;
   let toastTimeoutId = null;
   let formDirty = false;
   let draftSequenceSteps = [];
+  let selectedQuickWasteReason = 'cabezal_tapado';
+  let activeHfCaptureCleanup = null;
   let operatorLocked = (() => {
     try {
       return localStorage.getItem('vc_operator_locked') === '1';
@@ -204,6 +288,12 @@
       return false;
     }
   })();
+
+  function hasRenderChanged(key, sig) {
+    if (renderMemo[key] === sig) return false;
+    renderMemo[key] = sig;
+    return true;
+  }
 
   function showToast(message, kind = 'info') {
     if (!message) return;
@@ -260,6 +350,7 @@
   }
 
   function setActiveView(viewId) {
+    activeView = viewId;
     for (const btn of els.navItems) {
       const isMatch = btn.dataset.view === viewId;
       btn.classList.toggle('active', isMatch);
@@ -267,6 +358,10 @@
     }
     for (const pane of els.viewPanes) {
       pane.classList.toggle('active', pane.id === `view-${viewId}`);
+    }
+    if (appState) {
+      renderActiveView(appState, { forceForms: false });
+      applyOperatorLockUI();
     }
   }
 
@@ -295,7 +390,7 @@
   }
 
   function renderSidebarAndControl(state) {
-    const verText = `v${state.appVersion || '2.3.1'}`;
+    const verText = `v${state.appVersion || '2.3.2'}`;
     els.versionPill.textContent = verText;
     if (els.settingsVersionLabel) {
       els.settingsVersionLabel.textContent = verText;
@@ -305,8 +400,7 @@
     }
     const printerName = state.config?.printerName || state.machineName || 'Impresora local';
     els.sidebarPrinterName.textContent = printerName;
-    els.controlTitle.textContent = printerName;
-    els.machineSubtitle.textContent = state.machineName || 'PC local';
+    els.machineSubtitle.textContent = state.config?.deviceName || state.machineName || 'PC local';
     els.printerIdPill.textContent = `ID: ${state.config?.printerId || '--'}`;
 
     const st = state.appStatus || state.letop || {};
@@ -333,54 +427,114 @@
 
     if (st.uipiBlocked) {
       setStatusChip(els.letopBadge, els.letopBadgeText, 'error', 'Bloqueado UIPI');
+    } else if (st.found && st.minimized) {
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'warn', 'Minimizado');
+    } else if (st.found) {
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'ok', st.processName || st.title || 'Activo');
+    } else {
+      setStatusChip(els.letopBadge, els.letopBadgeText, 'neutral', 'Sin programa');
+    }
+
+    const alert = state.activeAlert || null;
+    els.navAlertDot.classList.toggle('hidden', !(st.uipiBlocked || alert));
+    if (els.navMaintDot) {
+      els.navMaintDot.classList.toggle('hidden', !Boolean(state.maintenance?.needsMaintenance));
+    }
+
+    if (activeView !== 'control') return;
+
+    els.controlTitle.textContent = printerName;
+    if (st.uipiBlocked) {
       els.controlTargetPill.textContent = 'Bloqueado por UIPI';
       els.controlTargetPill.className = 'pill pill-danger';
     } else if (st.found && st.minimized) {
-      setStatusChip(els.letopBadge, els.letopBadgeText, 'warn', `Minimizado`);
       els.controlTargetPill.textContent = `${st.title || st.processName} (Minimizado)`;
       els.controlTargetPill.className = 'pill pill-amber';
     } else if (st.found) {
-      setStatusChip(els.letopBadge, els.letopBadgeText, 'ok', st.processName || st.title || 'Activo');
       els.controlTargetPill.textContent = st.title || st.processName || 'Programa activo';
       els.controlTargetPill.className = 'pill pill-success';
     } else {
-      setStatusChip(els.letopBadge, els.letopBadgeText, 'neutral', 'Sin programa');
       els.controlTargetPill.textContent = 'Programa no detectado';
       els.controlTargetPill.className = 'pill pill-neutral';
     }
 
+    // Connection Banner & Launch RIP Button
+    if (els.launchRipBtn) {
+      const canLaunchRip = !st.found && Boolean(state.config?.targetProfile?.exePath);
+      els.launchRipBtn.classList.toggle('hidden', !canLaunchRip);
+    }
+    if (els.connectionBanner) {
+      const isConnected = sb.state === 'connected';
+      els.connectionBanner.classList.toggle('hidden', isConnected);
+      if (!isConnected) {
+        const hasPairing = Boolean(state.config?.organizationId && state.config?.branchId);
+        if (sb.state === 'unconfigured') {
+          els.connectionBanner.className = 'alert-banner alert-danger';
+          els.connectionBannerTitle.textContent = state.connectionHealth?.lastAuthDecryptFailed
+            ? 'Sesión cifrada ilegible — requiere re-emparejar'
+            : 'Puente sin emparejar';
+        } else if (sb.state === 'error') {
+          els.connectionBanner.className = 'alert-banner alert-danger';
+          els.connectionBannerTitle.textContent = 'Sin conexión con Visual Corp Suite';
+        } else {
+          els.connectionBanner.className = 'alert-banner alert-amber';
+          els.connectionBannerTitle.textContent = sb.state === 'connecting' ? 'Conectando con la sucursal...' : 'Canal Realtime cerrado';
+        }
+        els.connectionBannerMessage.textContent = sb.message || 'Verifica la red o reconecta manualmente.';
+        if (els.forceReconnectBtn) {
+          els.forceReconnectBtn.classList.toggle('hidden', !hasPairing);
+        }
+      }
+    }
+
+    // Live Bridge Health Strip
+    if (els.healthHeartbeatText && els.healthUptimeText) {
+      const ch = state.connectionHealth || {};
+      const hbAgeSec = ch.lastSuccessfulHeartbeatAt ? Math.max(0, Math.round((Date.now() - ch.lastSuccessfulHeartbeatAt) / 1000)) : null;
+      els.healthHeartbeatText.textContent =
+        hbAgeSec === null
+          ? 'Sin heartbeat confirmado aún'
+          : `Último heartbeat hace ${hbAgeSec < 60 ? `${hbAgeSec}s` : `${Math.round(hbAgeSec / 60)}m`} · ${ch.consecutiveHeartbeatFailures || 0} fallos`;
+      const uptimeMins = ch.sessionStartedAt ? Math.max(1, Math.round((Date.now() - ch.sessionStartedAt) / 60000)) : 1;
+      const uptimeText = uptimeMins >= 60 ? `${(uptimeMins / 60).toFixed(1)} h` : `${uptimeMins} min`;
+      els.healthUptimeText.textContent = `Sesión ${uptimeText} · ${ch.reconnectCountToday || 0} reconexiones hoy`;
+    }
+
     // Alerts
     els.uipiAlertBanner.classList.toggle('hidden', !st.uipiBlocked);
-    const alert = state.activeAlert || null;
     els.watchdogAlertBanner.classList.toggle('hidden', !alert);
     if (alert) {
       els.watchdogAlertTitle.textContent = `Watchdog (${alert.severity === 'critical' ? 'Crítico' : 'Aviso'}): ${alert.title}`;
       els.watchdogAlertMessage.textContent = alert.message || '';
     }
-    els.navAlertDot.classList.toggle('hidden', !(st.uipiBlocked || alert));
 
-    // Control deck calibration indicators
+    // Control deck calibration indicators (cached nodes)
     const points = state.config?.points || {};
     for (const key of ['play', 'pause_resume', 'cancel']) {
-      const btn = document.querySelector(`[data-ctrl-key="${key}"]`);
-      const meta = document.querySelector(`[data-ctrl-status="${key}"]`);
+      const pair = ctrlKeyEls[key];
+      if (!pair) continue;
       const calibrated = Boolean(points[key]);
       const lockedOut = operatorLocked && key === 'cancel';
-      if (btn) btn.disabled = !calibrated || lockedOut;
-      if (meta) {
-        meta.textContent = lockedOut ? 'Bloqueado (Candado)' : calibrated ? 'Listo para clic' : 'Sin calibrar';
+      if (pair.btn) pair.btn.disabled = !calibrated || lockedOut;
+      if (pair.meta) {
+        pair.meta.textContent = lockedOut ? 'Bloqueado (Candado)' : calibrated ? 'Listo para clic' : 'Sin calibrar';
       }
     }
 
-    // Screenshot preview
+    // Screenshot preview (skip re-decoding identical base64 payload)
     const shot = state.lastScreenshot;
     if (shot && shot.screenshotDataUrl) {
-      els.screenshotImg.src = shot.screenshotDataUrl;
+      const shotKey = `${shot.capturedAt || ''}|${shot.bytes || ''}|${shot.width || ''}x${shot.height || ''}`;
+      if (shotKey !== lastRenderedScreenshotAt) {
+        els.screenshotImg.src = shot.screenshotDataUrl;
+        lastRenderedScreenshotAt = shotKey;
+      }
       els.screenshotImg.classList.remove('hidden');
       els.screenshotEmpty.classList.add('hidden');
       const kb = shot.bytes ? `${Math.round(shot.bytes / 1024)} KB` : '';
       els.screenshotMeta.textContent = `Capturado a las ${formatTime(shot.capturedAt)} · ${shot.width}×${shot.height}px ${kb}`;
     } else {
+      lastRenderedScreenshotAt = null;
       els.screenshotImg.classList.add('hidden');
       els.screenshotEmpty.classList.remove('hidden');
     }
@@ -514,7 +668,16 @@
     }
 
     // Update maintenance macro select & sequence target select
+    renderMaintenanceMacroSelect(config);
+    syncSequenceTargetInput();
+  }
+
+  function renderMaintenanceMacroSelect(config) {
+    if (!els.maintMacroSelect) return;
+    const macros = Array.isArray(config?.customMacros) ? config.customMacros : [];
     const currentMaint = config?.maintenanceMacroId || '';
+    const sig = `${currentMaint}|${macros.map((m) => `${m.id}:${m.label}`).join(',')}`;
+    if (!hasRenderChanged('maintMacroSelect', sig)) return;
     const maintFrag = document.createDocumentFragment();
     const emptyOpt = document.createElement('option');
     emptyOpt.value = '';
@@ -528,8 +691,6 @@
     }
     els.maintMacroSelect.replaceChildren(maintFrag);
     els.maintMacroSelect.value = currentMaint;
-
-    syncSequenceTargetInput();
   }
 
   function syncSequenceTargetInput() {
@@ -700,7 +861,7 @@
 
     const ink = tele.inkBreakdown || {};
     for (const ch of ['C', 'M', 'Y', 'K', 'W']) {
-      const el = els.inkBreakdownGrid.querySelector(`[data-ink="${ch}"]`);
+      const el = inkChannelEls[ch];
       if (el) el.textContent = typeof ink[ch] === 'number' ? `${ink[ch]}%` : '--';
     }
 
@@ -737,61 +898,173 @@
     els.kpiIdleMins.textContent =
       m.idleMinutesSincePrint !== null && m.idleMinutesSincePrint !== undefined ? `${m.idleMinutesSincePrint} min` : '--';
 
-    // Audit table
+    // Loaded roll tracker
+    if (els.loadedRollStatusPill && els.loadedRollMeta && els.loadedRollProgressBar) {
+      const roll = state.config?.loadedRoll || {};
+      const hasRoll = Boolean(roll.mediaName || Number(roll.totalMeters) > 0 || Number(roll.remainingMeters) > 0);
+      const total = Number(roll.totalMeters || 0);
+      const rem = Number(roll.remainingMeters || 0);
+      const lowLimit = Number(roll.lowAlertMeters ?? 5);
+      const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((rem / total) * 100))) : 0;
+      els.loadedRollProgressBar.style.width = `${pct}%`;
+      if (!hasRoll) {
+        els.loadedRollStatusPill.textContent = 'Sin configurar';
+        els.loadedRollStatusPill.className = 'pill pill-neutral';
+        els.loadedRollMeta.textContent = 'Registra el rollo cargado para descontar metros y recibir alertas antes de quedarte sin material.';
+      } else if (rem <= 0) {
+        els.loadedRollStatusPill.textContent = 'Agotado (0 m)';
+        els.loadedRollStatusPill.className = 'pill pill-danger';
+        els.loadedRollMeta.textContent = `${roll.mediaName || 'Rollo'}${roll.widthMeters ? ` · ${roll.widthMeters}m ancho` : ''} — 0 / ${total} m`;
+      } else if (lowLimit > 0 && rem <= lowLimit) {
+        els.loadedRollStatusPill.textContent = `Rollo bajo (${rem} m)`;
+        els.loadedRollStatusPill.className = 'pill pill-amber';
+        els.loadedRollMeta.textContent = `${roll.mediaName || 'Rollo'}${roll.widthMeters ? ` · ${roll.widthMeters}m ancho` : ''} — quedan ${rem} de ${total} m (${pct}%)`;
+      } else {
+        els.loadedRollStatusPill.textContent = `${rem} m restantes`;
+        els.loadedRollStatusPill.className = 'pill pill-success';
+        els.loadedRollMeta.textContent = `${roll.mediaName || 'Rollo'}${roll.widthMeters ? ` · ${roll.widthMeters}m ancho` : ''} — ${rem} / ${total} m (${pct}%)`;
+      }
+    }
+
+    // Shift Checklist Status & History
+    if (els.shiftOpeningPill && els.shiftClosingPill) {
+      const sh = state.shiftStatus || {};
+      els.shiftOpeningPill.textContent = sh.openingDone ? 'Apertura: OK' : 'Apertura: Pend.';
+      els.shiftOpeningPill.className = sh.openingDone ? 'pill pill-success' : 'pill pill-amber';
+      els.shiftClosingPill.textContent = sh.closingDone ? 'Cierre: OK' : 'Cierre: Pend.';
+      els.shiftClosingPill.className = sh.closingDone ? 'pill pill-success' : 'pill pill-neutral';
+      if (els.shiftChecklistMeta && sh.lastAt) {
+        els.shiftChecklistMeta.textContent = `Última firma hoy: ${sh.lastType === 'cierre' ? 'Cierre' : 'Apertura'} por ${sh.lastOperator || 'Operador'} a las ${formatTime(sh.lastAt)}`;
+      }
+    }
+    if (els.shiftHistoryList) {
+      const shiftItems = Array.isArray(state.config?.shiftChecklists) ? state.config.shiftChecklists.slice(0, 5) : [];
+      const shiftSig = `${shiftItems.length}|${shiftItems[0]?.timestamp || ''}|${shiftItems[0]?.shiftType || ''}`;
+      if (hasRenderChanged('shiftHistory', shiftSig)) {
+        if (!shiftItems.length) {
+          els.shiftHistoryList.textContent = 'Sin checklists firmados todavía.';
+        } else {
+          const frag = document.createDocumentFragment();
+          for (const item of shiftItems) {
+            const line = document.createElement('div');
+            const word = item.shiftType === 'cierre' ? 'Cierre' : 'Apertura';
+            line.textContent = `${item.dateKey || ''} ${formatTime(item.timestamp)} · ${word} · ${item.operatorName} · ${item.allPassed ? '4/4 OK' : 'Con pendientes'}${item.notes ? ` — ${item.notes}` : ''}`;
+            frag.appendChild(line);
+          }
+          els.shiftHistoryList.replaceChildren(frag);
+        }
+      }
+    }
+
+    // Waste Radar KPIs & List
+    if (els.kpiWasteToday && els.kpiWasteMonth) {
+      const ws = state.wasteStats || {};
+      els.kpiWasteToday.textContent = `${Number(ws.wasteMetersToday || 0).toFixed(1)} m²`;
+      els.kpiWasteCountToday.textContent = String(ws.wasteCountToday || 0);
+      els.kpiWasteMonth.textContent = `${Number(ws.wasteMetersMonth || 0).toFixed(1)} m²`;
+      els.kpiWasteTopReason.textContent = ws.topReasonLabel || '--';
+    }
+    if (els.wasteList) {
+      const wasteItems = Array.isArray(state.config?.wasteLog) ? state.config.wasteLog.slice(0, 6) : [];
+      const wasteSig = `${wasteItems.length}|${wasteItems[0]?.timestamp || ''}|${wasteItems[0]?.lostMeters || ''}`;
+      if (hasRenderChanged('wasteList', wasteSig)) {
+        if (!wasteItems.length) {
+          els.wasteList.textContent = 'Sin mermas registradas.';
+        } else {
+          const frag = document.createDocumentFragment();
+          for (const item of wasteItems) {
+            const line = document.createElement('div');
+            line.textContent = `${item.dateKey || ''} ${formatTime(item.timestamp)} · ${item.reasonLabel} · ${Number(item.lostMeters || 0).toFixed(1)} m²${item.notes ? ` — ${item.notes}` : ''}`;
+            frag.appendChild(line);
+          }
+          els.wasteList.replaceChildren(frag);
+        }
+      }
+    }
+
+    // Hands-Free Status Pill
+    if (els.handsFreeStatusPill && els.handsFreeStatusText) {
+      const hfCfg = state.config?.handsFree || {};
+      const hfSt = state.handsFreeStatus || { active: false, registered: [], failed: [] };
+      if (!hfCfg.enabled) {
+        els.handsFreeStatusPill.textContent = 'Inactivo';
+        els.handsFreeStatusPill.className = 'pill pill-neutral';
+        els.handsFreeStatusText.textContent = 'Activa el interruptor y guarda para registrar atajos globales en Windows.';
+      } else if (hfSt.failed?.length) {
+        els.handsFreeStatusPill.textContent = 'Con avisos';
+        els.handsFreeStatusPill.className = 'pill pill-amber';
+        els.handsFreeStatusText.textContent = `No registrados: ${hfSt.failed.map((f) => `${f.accelerator} (${f.reason})`).join(' · ')}`;
+      } else {
+        els.handsFreeStatusPill.textContent = `Activo (${hfSt.registered?.length || 0})`;
+        els.handsFreeStatusPill.className = 'pill pill-success';
+        els.handsFreeStatusText.textContent = (hfSt.registered || []).map((r) => `${r.action}: ${r.accelerator}`).join(' · ') || 'Sin teclas asignadas.';
+      }
+    }
+
+    // Audit table (memoized)
     const entries = Array.isArray(state.auditLog) ? state.auditLog : [];
     els.auditCountPill.textContent = `${entries.length} ${entries.length === 1 ? 'registro' : 'registros'}`;
-    if (!entries.length) {
-      els.auditTableBody.innerHTML =
-        '<tr><td colspan="6" class="empty-cell">Aún no hay comandos registrados en la bitácora.</td></tr>';
-    } else {
-      const frag = document.createDocumentFragment();
-      for (const item of entries) {
-        const tr = document.createElement('tr');
-        const tdTime = document.createElement('td');
-        tdTime.textContent = formatTime(item.timestamp);
-        const tdOp = document.createElement('td');
-        tdOp.textContent = item.operatorName || 'Operador';
-        const tdSrc = document.createElement('td');
-        tdSrc.textContent = item.source || 'pc';
-        const tdAct = document.createElement('td');
-        tdAct.textContent = item.label || item.action || '';
-        const tdOk = document.createElement('td');
-        const pill = document.createElement('span');
-        pill.className = item.ok ? 'pill pill-success' : 'pill pill-danger';
-        pill.textContent = item.ok ? 'OK' : 'Error';
-        tdOk.appendChild(pill);
-        const tdMsg = document.createElement('td');
-        tdMsg.textContent = item.message || '';
-        tr.append(tdTime, tdOp, tdSrc, tdAct, tdOk, tdMsg);
-        frag.appendChild(tr);
+    const auditSig = `${entries.length}|${entries[0]?.timestamp || ''}|${entries[entries.length - 1]?.timestamp || ''}`;
+    if (hasRenderChanged('auditLog', auditSig)) {
+      if (!entries.length) {
+        els.auditTableBody.innerHTML =
+          '<tr><td colspan="6" class="empty-cell">Aún no hay comandos registrados en la bitácora.</td></tr>';
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const item of entries) {
+          const tr = document.createElement('tr');
+          const tdTime = document.createElement('td');
+          tdTime.textContent = formatTime(item.timestamp);
+          const tdOp = document.createElement('td');
+          tdOp.textContent = item.operatorName || 'Operador';
+          const tdSrc = document.createElement('td');
+          tdSrc.textContent = item.source || 'pc';
+          const tdAct = document.createElement('td');
+          tdAct.textContent = item.label || item.action || '';
+          const tdOk = document.createElement('td');
+          const pill = document.createElement('span');
+          pill.className = item.ok ? 'pill pill-success' : 'pill pill-danger';
+          pill.textContent = item.ok ? 'OK' : 'Error';
+          tdOk.appendChild(pill);
+          const tdMsg = document.createElement('td');
+          tdMsg.textContent = item.message || '';
+          tr.append(tdTime, tdOp, tdSrc, tdAct, tdOk, tdMsg);
+          frag.appendChild(tr);
+        }
+        els.auditTableBody.replaceChildren(frag);
       }
-      els.auditTableBody.replaceChildren(frag);
     }
+  }
+
+  function createLogRowElement(item) {
+    const row = document.createElement('div');
+    row.className = 'log-item';
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'log-time';
+    timeSpan.textContent = formatTime(item.timestamp);
+    const level = ['success', 'info', 'warn', 'error'].includes(item.level) ? item.level : 'info';
+    const tagSpan = document.createElement('span');
+    tagSpan.className = `log-tag tag-${level}`;
+    tagSpan.textContent = level === 'success' ? 'OK' : level === 'warn' ? 'AVISO' : level === 'error' ? 'ERROR' : 'INFO';
+    const msgSpan = document.createElement('span');
+    msgSpan.className = 'log-msg';
+    msgSpan.textContent = item.message || '';
+    row.append(timeSpan, tagSpan, msgSpan);
+    return row;
   }
 
   function renderLogs(logs) {
     const entries = Array.isArray(logs) ? logs : [];
     els.logsCountPill.textContent = `${entries.length} ${entries.length === 1 ? 'evento' : 'eventos'}`;
+    const logsSig = `${entries.length}|${entries[0]?.timestamp || ''}|${entries[0]?.message || ''}`;
+    if (!hasRenderChanged('logs', logsSig)) return;
     if (!entries.length) {
       els.logsContainer.innerHTML = '<div class="empty-box">Esperando actividad del puente...</div>';
       return;
     }
     const frag = document.createDocumentFragment();
     for (const item of entries) {
-      const row = document.createElement('div');
-      row.className = 'log-item';
-      const timeSpan = document.createElement('span');
-      timeSpan.className = 'log-time';
-      timeSpan.textContent = formatTime(item.timestamp);
-      const level = ['success', 'info', 'warn', 'error'].includes(item.level) ? item.level : 'info';
-      const tagSpan = document.createElement('span');
-      tagSpan.className = `log-tag tag-${level}`;
-      tagSpan.textContent = level === 'success' ? 'OK' : level === 'warn' ? 'AVISO' : level === 'error' ? 'ERROR' : 'INFO';
-      const msgSpan = document.createElement('span');
-      msgSpan.className = 'log-msg';
-      msgSpan.textContent = item.message || '';
-      row.append(timeSpan, tagSpan, msgSpan);
-      frag.appendChild(row);
+      frag.appendChild(createLogRowElement(item));
     }
     els.logsContainer.replaceChildren(frag);
   }
@@ -836,6 +1109,7 @@
     if (formDirty && !force) return;
     const active = document.activeElement;
     const editableInputs = [
+      els.deviceNameInput,
       els.printerNameInput,
       els.processNameInput,
       els.windowMatchInput,
@@ -848,11 +1122,49 @@
       els.metersRegexInput,
       els.progressRegexInput,
       els.pcUsageNotesInput,
+      els.rollMediaInput,
+      els.rollWidthInput,
+      els.rollTotalInput,
+      els.rollRemainingInput,
+      els.rollLowAlertInput,
+      els.shiftOperatorInput,
+      els.shiftNotesInput,
+      els.wasteMetersInput,
+      els.wasteNotesInput,
+      els.hfPauseInput,
+      els.hfPlayInput,
+      els.hfCaptureInput,
+      els.hfFocusInput,
+      els.hfCooldownInput,
     ];
     if (active && editableInputs.includes(active) && !force) return;
 
     const prof = config.targetProfile || {};
     const rules = config.telemetryRules || {};
+    const formsSig = JSON.stringify({
+      d: config.deviceName || '',
+      p: config.printerName || '',
+      r: config.ripPresetId || 'custom',
+      prof,
+      rules,
+      al: Boolean(config.autoLaunch),
+      sc: Boolean(config.soundOnCommand),
+      vt: Boolean(config.voiceTtsEnabled),
+      ca: config.clickAnchor,
+      te: Boolean(config.telemetryEnabled),
+      lf: config.logFolderPath || '',
+      we: Boolean(config.watchdogEnabled),
+      wk: config.watchdogKeywords,
+      wu: config.webcamUrl || '',
+      mi: config.maintenanceIntervalHours,
+      ur: config.pcUsageRole,
+      un: config.pcUsageNotes || '',
+      as: Boolean(config.autoSwitchProfile),
+      lr: config.loadedRoll,
+      hf: config.handsFree,
+    });
+    if (!force && !hasRenderChanged('formsConfig', formsSig)) return;
+    if (force) renderMemo.formsConfig = formsSig;
     if (els.pcUsageRoleSelect) {
       els.pcUsageRoleSelect.value = config.pcUsageRole || 'impresion_rip';
     }
@@ -861,6 +1173,20 @@
     }
     if (els.autoSwitchProfileCheckbox) {
       els.autoSwitchProfileCheckbox.checked = Boolean(config.autoSwitchProfile);
+    }
+    if (els.rollMediaInput && config.loadedRoll) {
+      els.rollMediaInput.value = config.loadedRoll.mediaName || '';
+      els.rollWidthInput.value = config.loadedRoll.widthMeters ? String(config.loadedRoll.widthMeters) : '';
+      els.rollTotalInput.value = config.loadedRoll.totalMeters ? String(config.loadedRoll.totalMeters) : '';
+      els.rollRemainingInput.value =
+        config.loadedRoll.remainingMeters !== undefined && config.loadedRoll.remainingMeters !== null
+          ? String(config.loadedRoll.remainingMeters)
+          : '';
+      els.rollLowAlertInput.value =
+        config.loadedRoll.lowAlertMeters !== undefined ? String(config.loadedRoll.lowAlertMeters) : '5';
+    }
+    if (els.deviceNameInput) {
+      els.deviceNameInput.value = config.deviceName || '';
     }
     els.printerNameInput.value = config.printerName || '';
     els.ripPresetSelect.value = config.ripPresetId || 'custom';
@@ -881,31 +1207,53 @@
     els.watchdogKeywordsInput.value = Array.isArray(config.watchdogKeywords) ? config.watchdogKeywords.join(', ') : '';
     els.webcamUrlInput.value = config.webcamUrl || '';
     els.maintIntervalInput.value = String(config.maintenanceIntervalHours || 6);
+    if (els.handsFreeEnabledCheckbox && config.handsFree) {
+      els.handsFreeEnabledCheckbox.checked = Boolean(config.handsFree.enabled);
+      els.hfPauseInput.value = config.handsFree.pauseShortcut || '';
+      els.hfPlayInput.value = config.handsFree.playShortcut || '';
+      els.hfCaptureInput.value = config.handsFree.captureShortcut || '';
+      els.hfFocusInput.value = config.handsFree.focusShortcut || '';
+      els.hfCooldownInput.value = String(config.handsFree.cooldownMs || 1200);
+    }
     formDirty = false;
+  }
+
+  function renderActiveView(state, { forceForms = false } = {}) {
+    if (!state) return;
+    if (activeView === 'macros') {
+      renderCalibrationCards(state.config);
+      renderMacros(state.config);
+      renderSequences(state.config);
+    } else if (activeView === 'telemetry') {
+      renderTelemetry(state.telemetry);
+    } else if (activeView === 'maintenance') {
+      renderMaintenanceMacroSelect(state.config);
+      renderMaintenanceAndAudit(state);
+      renderLogs(state.logs);
+    } else if (activeView === 'hardware') {
+      renderHardwareAudit(state.lastHardwareAudit);
+    } else if (activeView === 'settings') {
+      renderTargetSummary(state);
+      renderProgramProfiles(state.config);
+    }
   }
 
   function renderState(nextState, { forceForms = false } = {}) {
     if (!nextState) return;
     appState = nextState;
     renderSidebarAndControl(nextState);
-    renderTargetSummary(nextState);
     renderPrinterTargets(nextState.config);
-    renderProgramProfiles(nextState.config);
     renderUpdateStatus(nextState.updateStatus);
     populateForms(nextState.config, forceForms);
-    renderCalibrationCards(nextState.config);
-    renderMacros(nextState.config);
-    renderSequences(nextState.config);
-    renderTelemetry(nextState.telemetry);
-    renderMaintenanceAndAudit(nextState);
-    renderHardwareAudit(nextState.lastHardwareAudit);
-    renderLogs(nextState.logs);
+    renderActiveView(nextState, { forceForms });
     applyOperatorLockUI();
   }
 
   function renderPrinterTargets(config) {
     const targets = Array.isArray(config?.printerTargets) ? config.printerTargets : [];
     const activeKey = String(config?.activePrinterTargetId || config?.targetId || config?.printerId || '');
+    const targetSig = `${activeKey}|${targets.map((t) => `${t.targetId || t.printerId}:${t.printerName}:${t.assetCode || ''}:${Boolean(t.assigned)}`).join(',')}`;
+    if (!hasRenderChanged('printerTargets', targetSig)) return;
     const buildOptions = () => {
       const frag = document.createDocumentFragment();
       for (const target of targets) {
@@ -962,6 +1310,10 @@
 
   function renderHardwareAudit(audit) {
     if (!els.hwScoreRing || !els.hwComponentsGrid || !els.hwRecommendationsList) return;
+    const hwSig = audit && audit.ok
+      ? `${audit.collectedAt || ''}|${audit.overallScore}|${audit.uploadedAt || ''}|${Boolean(audit.aiReviewPending)}|${Boolean(audit.hardwareChanged)}|${appState?.config?.pcUsageRole || ''}`
+      : 'empty';
+    if (!hasRenderChanged('hardwareAudit', hwSig)) return;
     const circumference = 263.89;
     const gradeMeta = {
       optimo: { label: 'Óptimo', pill: 'pill-success', stroke: '#22c55e' },
@@ -1323,6 +1675,7 @@
     }
 
     for (const input of [
+      els.deviceNameInput,
       els.printerNameInput,
       els.processNameInput,
       els.windowMatchInput,
@@ -1335,6 +1688,20 @@
       els.metersRegexInput,
       els.progressRegexInput,
       els.pcUsageNotesInput,
+      els.rollMediaInput,
+      els.rollWidthInput,
+      els.rollTotalInput,
+      els.rollRemainingInput,
+      els.rollLowAlertInput,
+      els.shiftOperatorInput,
+      els.shiftNotesInput,
+      els.wasteMetersInput,
+      els.wasteNotesInput,
+      els.hfPauseInput,
+      els.hfPlayInput,
+      els.hfCaptureInput,
+      els.hfFocusInput,
+      els.hfCooldownInput,
     ]) {
       if (!input) continue;
       input.addEventListener('input', () => {
@@ -1353,8 +1720,14 @@
         showToast(err?.message || 'No se pudo abrir el enlace externo.', 'error');
       }
     };
+    if (els.sidebarWebsiteLink) {
+      els.sidebarWebsiteLink.addEventListener('click', () => openSafeExternal('https://visualcorp-suite.vercel.app'));
+    }
     if (els.sidebarCreditLink) {
       els.sidebarCreditLink.addEventListener('click', () => openSafeExternal('https://estebanico.com'));
+    }
+    if (els.aboutWebsiteLink) {
+      els.aboutWebsiteLink.addEventListener('click', () => openSafeExternal('https://visualcorp-suite.vercel.app'));
     }
     if (els.aboutCreditLink) {
       els.aboutCreditLink.addEventListener('click', () => openSafeExternal('https://estebanico.com'));
@@ -1406,6 +1779,44 @@
       showToast(res?.appStatus?.found ? `Detectado: ${res.appStatus.title}` : 'Programa no detectado.', 'info');
     });
 
+    if (els.launchRipBtn) {
+      els.launchRipBtn.addEventListener('click', async () => {
+        els.launchRipBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.launchRipApp();
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Lanzando programa RIP...', res?.ok ? 'success' : 'error');
+        } finally {
+          els.launchRipBtn.disabled = false;
+        }
+      });
+    }
+
+    if (els.forceReconnectBtn) {
+      els.forceReconnectBtn.addEventListener('click', async () => {
+        els.forceReconnectBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.forceReconnect();
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Reconexión iniciada.', res?.ok ? 'success' : 'info');
+        } finally {
+          els.forceReconnectBtn.disabled = false;
+        }
+      });
+    }
+
+    if (els.goSettingsPairBtn) {
+      els.goSettingsPairBtn.addEventListener('click', () => {
+        setActiveView('settings');
+      });
+    }
+
+    window.addEventListener('online', () => {
+      window.letopBridge.notifyNetworkOnline().then((res) => {
+        if (res?.state) renderState(res.state);
+      }).catch(() => {});
+    });
+
     const handleFocus = async () => {
       const res = await window.letopBridge.focusTargetApp();
       showToast(res?.message || (res?.ok ? 'Ventana enfocada.' : 'No se pudo enfocar.'), res?.ok ? 'success' : 'error');
@@ -1421,9 +1832,47 @@
           const res = await window.letopBridge.testButtonPoint(key);
           if (res?.state) renderState(res.state);
           showToast(res?.message || 'Acción ejecutada.', res?.ok ? 'success' : 'error');
+          if (key === 'cancel' && res?.ok && els.cancelWastePrompt) {
+            els.cancelWastePrompt.classList.remove('hidden');
+          }
         } finally {
           if (appState) renderSidebarAndControl(appState);
         }
+      });
+    }
+
+    const syncWasteChipSelection = () => {
+      for (const chip of els.wasteReasonButtons) {
+        const active = chip.dataset.wasteReason === selectedQuickWasteReason;
+        chip.className = active ? 'btn btn-amber btn-sm' : 'btn btn-ghost btn-sm';
+      }
+    };
+    syncWasteChipSelection();
+    for (const chip of els.wasteReasonButtons) {
+      chip.addEventListener('click', () => {
+        selectedQuickWasteReason = chip.dataset.wasteReason || 'otro';
+        syncWasteChipSelection();
+      });
+    }
+    if (els.quickWasteSkipBtn && els.cancelWastePrompt) {
+      els.quickWasteSkipBtn.addEventListener('click', () => {
+        els.cancelWastePrompt.classList.add('hidden');
+      });
+    }
+    if (els.quickWasteSaveBtn && els.cancelWastePrompt) {
+      els.quickWasteSaveBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.logWaste({
+          reasonKey: selectedQuickWasteReason,
+          lostMeters: Number(els.quickWasteMetersInput?.value || 0),
+          notes: els.quickWasteNotesInput?.value?.trim() || '',
+          source: 'pc-cancel',
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        if (res?.ok) {
+          els.cancelWastePrompt.classList.add('hidden');
+          if (els.quickWasteNotesInput) els.quickWasteNotesInput.value = '';
+        }
+        showToast(res?.message || 'Merma guardada.', res?.ok ? 'success' : 'error');
       });
     }
 
@@ -1733,11 +2182,23 @@
 
     els.identityForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = els.printerNameInput.value.trim();
-      if (!name) return showToast('Escribe un nombre para la impresora.', 'error');
-      const res = await window.letopBridge.saveConfig({ printerName: name });
+      const deviceName = els.deviceNameInput ? els.deviceNameInput.value.trim() : '';
+      const printerName = els.printerNameInput.value.trim();
+      if (!deviceName && !printerName) {
+        return showToast('Escribe un nombre personalizado para la PC o la impresora.', 'error');
+      }
+      const payload = { deviceName };
+      if (printerName) payload.printerName = printerName;
+      const res = await window.letopBridge.saveConfig(payload);
       if (res?.state) renderState(res.state, { forceForms: true });
-      showToast(res?.ok ? `Nombre guardado: "${name}".` : res?.message, res?.ok ? 'success' : 'error');
+      if (!res?.ok) {
+        return showToast(res?.message || 'No se pudo guardar el nombre.', 'error');
+      }
+      if (res.deviceNameSyncWarning) {
+        return showToast(res.message, 'info');
+      }
+      const label = deviceName || printerName;
+      showToast(`Nombre guardado: "${label}".`, 'success');
     });
 
     els.quickSetupForm.addEventListener('submit', async (e) => {
@@ -1828,6 +2289,183 @@
       if (!res?.ok) showToast(res?.message || 'No hay actualización lista.', 'error');
     });
 
+    if (els.loadedRollForm) {
+      els.loadedRollForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await window.letopBridge.saveLoadedRoll({
+          mediaName: els.rollMediaInput.value.trim(),
+          widthMeters: Number(els.rollWidthInput.value || 0),
+          totalMeters: Number(els.rollTotalInput.value || 0),
+          remainingMeters: Number(els.rollRemainingInput.value || 0),
+          lowAlertMeters: Number(els.rollLowAlertInput.value || 5),
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.message || 'Rollo guardado.', res?.ok ? 'success' : 'error');
+      });
+    }
+
+    if (els.rollSub1Btn) {
+      els.rollSub1Btn.addEventListener('click', async () => {
+        const res = await window.letopBridge.saveLoadedRoll({ deltaMeters: -1 });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.ok ? 'Descontado 1 m del rollo.' : res?.message, res?.ok ? 'info' : 'error');
+      });
+    }
+
+    if (els.rollSub5Btn) {
+      els.rollSub5Btn.addEventListener('click', async () => {
+        const res = await window.letopBridge.saveLoadedRoll({ deltaMeters: -5 });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.ok ? 'Descontados 5 m del rollo.' : res?.message, res?.ok ? 'info' : 'error');
+      });
+    }
+
+    if (els.rollResetFullBtn) {
+      els.rollResetFullBtn.addEventListener('click', async () => {
+        const total = Number(els.rollTotalInput?.value || appState?.config?.loadedRoll?.totalMeters || 50);
+        const res = await window.letopBridge.saveLoadedRoll({
+          totalMeters: total,
+          remainingMeters: total,
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.ok ? `Rollo recargado a ${total} m.` : res?.message, res?.ok ? 'success' : 'error');
+      });
+    }
+
+    if (els.shiftChecklistForm) {
+      els.shiftChecklistForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await window.letopBridge.saveShiftChecklist({
+          shiftType: els.shiftTypeSelect.value,
+          operatorName: els.shiftOperatorInput.value.trim() || 'Operador',
+          items: {
+            nozzleCheckOk: els.chkNozzle.checked,
+            cappingCleanOk: els.chkCapping.checked,
+            inkLevelOk: els.chkInk.checked,
+            mediaSecuredOk: els.chkMedia.checked,
+          },
+          notes: els.shiftNotesInput.value.trim(),
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        if (res?.ok && els.shiftNotesInput) els.shiftNotesInput.value = '';
+        showToast(res?.message || 'Checklist guardado.', res?.ok ? 'success' : 'error');
+      });
+    }
+
+    if (els.wasteForm) {
+      els.wasteForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await window.letopBridge.logWaste({
+          reasonKey: els.wasteReasonSelect.value,
+          lostMeters: Number(els.wasteMetersInput.value || 0),
+          notes: els.wasteNotesInput.value.trim(),
+          source: 'pc',
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        if (res?.ok && els.wasteNotesInput) els.wasteNotesInput.value = '';
+        showToast(res?.message || 'Merma registrada.', res?.ok ? 'success' : 'error');
+      });
+    }
+
+    if (els.clearWasteBtn) {
+      els.clearWasteBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.clearWasteLog();
+        if (res?.state) renderState(res.state);
+        showToast(res?.message || 'Historial de mermas limpiado.', 'info');
+      });
+    }
+
+    const keyboardEventToAccelerator = (event) => {
+      const ignoreKeys = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'Dead', 'Process']);
+      if (ignoreKeys.has(event.key)) return '';
+      const mods = [];
+      if (event.ctrlKey || event.metaKey) mods.push('CommandOrControl');
+      if (event.altKey) mods.push('Alt');
+      if (event.shiftKey) mods.push('Shift');
+
+      let keyName = '';
+      if (/^F([1-9]|1[0-9]|2[0-4])$/i.test(event.key)) {
+        keyName = event.key.toUpperCase();
+      } else if (event.key === ' ') {
+        keyName = 'Space';
+      } else if (event.key === 'MediaPlayPause' || event.key === 'MediaStop' || event.key === 'MediaNextTrack' || event.key === 'MediaPreviousTrack') {
+        keyName = event.key;
+      } else if (event.key.length === 1) {
+        keyName = event.key.toUpperCase();
+      } else {
+        const map = {
+          ArrowUp: 'Up',
+          ArrowDown: 'Down',
+          ArrowLeft: 'Left',
+          ArrowRight: 'Right',
+          Enter: 'Return',
+          Escape: 'Escape',
+          Insert: 'Insert',
+          Delete: 'Delete',
+          Home: 'Home',
+          End: 'End',
+          PageUp: 'PageUp',
+          PageDown: 'PageDown',
+        };
+        keyName = map[event.key] || event.key;
+      }
+      if (!keyName) return '';
+      return [...mods, keyName].join('+');
+    };
+
+    for (const capBtn of els.hfCaptureButtons) {
+      capBtn.addEventListener('click', () => {
+        const targetId = capBtn.dataset.hfCapture;
+        const targetInput = targetId ? document.getElementById(targetId) : null;
+        if (!targetInput) return;
+        if (activeHfCaptureCleanup) {
+          activeHfCaptureCleanup();
+        }
+        const prevText = capBtn.textContent;
+        capBtn.textContent = 'Pulsa tecla...';
+        capBtn.classList.add('btn-amber');
+
+        const cleanup = () => {
+          window.removeEventListener('keydown', onKeyDown, true);
+          capBtn.textContent = prevText;
+          capBtn.classList.remove('btn-amber');
+          activeHfCaptureCleanup = null;
+        };
+        const onKeyDown = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
+            cleanup();
+            return;
+          }
+          const accel = keyboardEventToAccelerator(ev);
+          if (!accel) return;
+          targetInput.value = accel;
+          formDirty = true;
+          cleanup();
+          showToast(`Atajo capturado: ${accel}`, 'info');
+        };
+        activeHfCaptureCleanup = cleanup;
+        window.addEventListener('keydown', onKeyDown, true);
+      });
+    }
+
+    if (els.handsFreeForm) {
+      els.handsFreeForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await window.letopBridge.saveHandsFree({
+          enabled: Boolean(els.handsFreeEnabledCheckbox?.checked),
+          pauseShortcut: els.hfPauseInput?.value?.trim() || '',
+          playShortcut: els.hfPlayInput?.value?.trim() || '',
+          captureShortcut: els.hfCaptureInput?.value?.trim() || '',
+          focusShortcut: els.hfFocusInput?.value?.trim() || '',
+          cooldownMs: Number(els.hfCooldownInput?.value || 1200),
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.message || 'Atajos guardados.', res?.ok ? 'success' : 'info');
+      });
+    }
+
     els.exportProfileBtn.addEventListener('click', async () => {
       const res = await window.letopBridge.exportPrinterProfile();
       if (!res?.canceled) {
@@ -1842,6 +2480,25 @@
         showToast(res?.message || 'Perfil importado.', res?.ok ? 'success' : 'error');
       }
     });
+
+    if (els.exportFullBackupBtn) {
+      els.exportFullBackupBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.exportFullBackup();
+        if (!res?.canceled) {
+          showToast(res?.message || 'Respaldo completo exportado.', res?.ok ? 'success' : 'error');
+        }
+      });
+    }
+
+    if (els.importFullBackupBtn) {
+      els.importFullBackupBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.importFullBackup();
+        if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
+        if (!res?.canceled) {
+          showToast(res?.message || 'Respaldo completo restaurado.', res?.ok ? 'success' : 'error');
+        }
+      });
+    }
 
     if (els.autoSwitchProfileCheckbox) {
       els.autoSwitchProfileCheckbox.addEventListener('change', async () => {
@@ -1984,9 +2641,19 @@
     window.letopBridge.onStateChange((state) => renderState(state));
     window.letopBridge.onUpdateStatus((status) => renderUpdateStatus(status));
     window.letopBridge.onLog((entry) => {
-      if (!appState) return;
+      if (!appState || !entry) return;
       appState.logs = [entry, ...(appState.logs || [])].slice(0, 80);
-      renderLogs(appState.logs);
+      if (activeView !== 'maintenance') return;
+      els.logsCountPill.textContent = `${appState.logs.length} ${appState.logs.length === 1 ? 'evento' : 'eventos'}`;
+      if (appState.logs.length === 1 || els.logsContainer.querySelector('.empty-box')) {
+        renderLogs(appState.logs);
+        return;
+      }
+      els.logsContainer.prepend(createLogRowElement(entry));
+      while (els.logsContainer.children.length > 80) {
+        els.logsContainer.removeChild(els.logsContainer.lastElementChild);
+      }
+      renderMemo.logs = `${appState.logs.length}|${appState.logs[0]?.timestamp || ''}|${appState.logs[0]?.message || ''}`;
     });
     window.letopBridge.onTtsAnnounce((payload) => {
       if (payload?.text) speakText(payload.text);

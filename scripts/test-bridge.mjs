@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -43,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.3.1', 'version debe ser 2.3.1');
+  assert.equal(pkg.version, '2.3.2', 'version debe ser 2.3.2');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -523,6 +524,209 @@ await runTest('Worker win32-letop.ps1 (-Mode worker): arranque, comandos, latenc
   assert.equal(exitCode, 0, `Worker debe cerrar con código 0 (recibido ${exitCode})`);
 
   return `cold=${coldStartMs}ms, diagnostics=${diagMs}ms, list_windows=${listWinMs}ms (${winRes.count} ventanas), check_popups=${popupsMs}ms, telemetry=${teleMs}ms, exit=0`;
+});
+
+await runTest('Resiliencia de auth, reconexión y nombre personalizado de PC', () => {
+  assert.equal(bridgeCore.sanitizeDeviceName('  PC   Galaxy  -  Taller  '), 'PC Galaxy - Taller');
+  assert.equal(bridgeCore.sanitizeDeviceName('   '), '');
+  assert.equal(bridgeCore.sanitizeDeviceName('A'.repeat(150)).length, 120);
+
+  assert.equal(bridgeCore.isRetryableAuthError({ name: 'AuthRetryableFetchError', message: 'fetch failed' }), true);
+  assert.equal(bridgeCore.isRetryableAuthError({ status: 0, message: 'network timeout' }), true);
+  assert.equal(bridgeCore.isRetryableAuthError({ status: 400, message: 'invalid_grant' }), false);
+  assert.equal(bridgeCore.isRetryableAuthError({ status: 401, message: 'refresh_token_already_used' }), false);
+
+  assert.equal(bridgeCore.isAuthFailureError({ status: 401, message: 'JWT expired' }), true);
+  assert.equal(bridgeCore.isAuthFailureError({ code: 'PGRST301', message: 'JWSError' }), true);
+  assert.equal(bridgeCore.isAuthFailureError({ status: 503, message: 'fetch failed' }), false);
+
+  assert.equal(bridgeCore.computeReconnectDelayMs(0), 3000);
+  assert.equal(bridgeCore.computeReconnectDelayMs(1), 6000);
+  assert.equal(bridgeCore.computeReconnectDelayMs(2), 12000);
+  assert.equal(bridgeCore.computeReconnectDelayMs(10), 60000);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-bridge-atomic-'));
+  try {
+    const targetFile = path.join(tmpDir, 'config.json');
+    bridgeCore.writeFileAtomicWithBackup(targetFile, '{"v":1}', 'utf8');
+    assert.equal(fs.readFileSync(targetFile, 'utf8'), '{"v":1}');
+    bridgeCore.writeFileAtomicWithBackup(targetFile, '{"v":2}', 'utf8');
+    assert.equal(fs.readFileSync(targetFile, 'utf8'), '{"v":2}');
+    assert.equal(fs.readFileSync(`${targetFile}.bak`, 'utf8'), '{"v":1}');
+    const leftoverTmps = fs.readdirSync(tmpDir).filter((name) => name.endsWith('.tmp'));
+    assert.equal(leftoverTmps.length, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  return 'helpers de reconexión, auth y escritura atómica con respaldo validados';
+});
+
+await runTest('Rollo cargado, respaldo completo sin secretos, red e inactividad', () => {
+  const roll = bridgeCore.sanitizeLoadedRoll({
+    mediaName: 'Lona Frontlit 13oz',
+    widthMeters: 1.6,
+    totalMeters: 50,
+    remainingMeters: 62,
+    lowAlertMeters: 5,
+  });
+  assert.equal(roll.mediaName, 'Lona Frontlit 13oz');
+  assert.equal(roll.remainingMeters, 50, 'remainingMeters no puede superar totalMeters');
+
+  const backup = bridgeCore.buildFullBridgeBackup(
+    {
+      supabaseUrl: 'https://secret.supabase.co',
+      supabaseKey: 'anon-key',
+      deviceId: '11111111-1111-4111-8111-111111111111',
+      organizationId: '22222222-2222-4222-8222-222222222222',
+      branchId: '33333333-3333-4333-8333-333333333333',
+      deviceName: 'PC Galaxy - Taller',
+      pcUsageRole: 'impresion_rip',
+      loadedRoll: roll,
+      printerTargets: [{ printerName: 'Galaxy 210', assetCode: 'IMP-01', activeProgramProfileId: 'p1', programProfiles: [] }],
+    },
+    '2.3.1'
+  );
+  assert.equal(backup.schema, 'visualcorp-bridge-backup-v1');
+  assert.equal('supabaseUrl' in backup, false);
+  assert.equal('supabaseKey' in backup, false);
+  assert.equal('deviceId' in backup, false);
+  assert.equal(backup.deviceName, 'PC Galaxy - Taller');
+
+  const merged = bridgeCore.mergeFullBridgeBackup(
+    {
+      supabaseUrl: 'https://local.supabase.co',
+      supabaseKey: 'local-key',
+      deviceId: '99999999-9999-4999-8999-999999999999',
+      deviceName: '',
+      telemetryRules: {},
+    },
+    backup
+  );
+  assert.equal(merged.deviceId, '99999999-9999-4999-8999-999999999999');
+  assert.equal(merged.supabaseUrl, 'https://local.supabase.co');
+  assert.equal(merged.deviceName, 'PC Galaxy - Taller');
+  assert.equal(merged.loadedRoll.mediaName, 'Lona Frontlit 13oz');
+
+  const sig1 = bridgeCore.getNetworkInterfacesSignature({
+    lo: [{ internal: true, family: 'IPv4', address: '127.0.0.1' }],
+    Ethernet: [{ internal: false, family: 'IPv4', address: '192.168.1.50' }],
+  });
+  const sig2 = bridgeCore.getNetworkInterfacesSignature({
+    lo: [{ internal: true, family: 'IPv4', address: '127.0.0.1' }],
+    Ethernet: [{ internal: false, family: 'IPv4', address: '192.168.1.88' }],
+  });
+  assert.equal(sig1, 'Ethernet:192.168.1.50');
+  assert.notEqual(sig1, sig2);
+
+  const now = Date.now();
+  assert.equal(bridgeCore.isHeartbeatStale(now - 60000, now, 180000), false);
+  assert.equal(bridgeCore.isHeartbeatStale(now - 185000, now, 180000), true);
+  return 'rollo, respaldo v1, firma de red y watchdog de heartbeat validados';
+});
+
+await runTest('Radar de merma, checklist de turno y atajos manos libres', () => {
+  const w1 = bridgeCore.sanitizeWasteEntry({
+    reasonKey: 'cabezal_tapado',
+    lostMeters: 2.4,
+    dateKey: '2026-12-02',
+    timestamp: '2026-12-02T09:00:00Z',
+  });
+  const w2 = bridgeCore.sanitizeWasteEntry({
+    reasonKey: 'error_diseno',
+    lostMeters: 1.1,
+    dateKey: '2026-12-01',
+    timestamp: '2026-12-01T15:00:00Z',
+  });
+  assert.equal(w1.reasonLabel, 'Cabezal tapado / Banding');
+  const stats = bridgeCore.computeWasteStats([w1, w2], '2026-12-02');
+  assert.equal(stats.wasteMetersToday, 2.4);
+  assert.equal(stats.wasteCountToday, 1);
+  assert.equal(stats.wasteMetersMonth, 3.5);
+  assert.equal(stats.topReasonLabel, 'Cabezal tapado / Banding');
+
+  const sh1 = bridgeCore.sanitizeShiftChecklistEntry({
+    shiftType: 'apertura',
+    operatorName: 'Carlos',
+    dateKey: '2026-12-02',
+    timestamp: '2026-12-02T08:05:00Z',
+    items: { nozzleCheckOk: true, cappingCleanOk: true, inkLevelOk: true, mediaSecuredOk: true },
+  });
+  assert.equal(sh1.allPassed, true);
+  const shStatus = bridgeCore.computeTodayShiftStatus([sh1], '2026-12-02');
+  assert.equal(shStatus.openingDone, true);
+  assert.equal(shStatus.closingDone, false);
+  assert.equal(shStatus.lastOperator, 'Carlos');
+
+  const hf = bridgeCore.sanitizeHandsFreeConfig({
+    enabled: true,
+    pauseShortcut: '  F13  ',
+    cooldownMs: 100,
+  });
+  assert.equal(hf.enabled, true);
+  assert.equal(hf.pauseShortcut, 'F13');
+  assert.equal(hf.cooldownMs, 300, 'cooldownMs debe ajustarse al mínimo de 300ms');
+
+  const fullBackup = bridgeCore.buildFullBridgeBackup({
+    wasteLog: [w1],
+    shiftChecklists: [sh1],
+    handsFree: hf,
+    printerTargets: [],
+  });
+  assert.equal(fullBackup.wasteLog.length, 1);
+  assert.equal(fullBackup.shiftChecklists.length, 1);
+  assert.equal(fullBackup.handsFree.pauseShortcut, 'F13');
+  const merged = bridgeCore.mergeFullBridgeBackup({ telemetryRules: {} }, fullBackup);
+  assert.equal(merged.wasteLog.length, 1);
+  assert.equal(merged.shiftChecklists.length, 1);
+  assert.equal(merged.handsFree.pauseShortcut, 'F13');
+  return 'merma, checklist de turno y manos libres validados';
+});
+
+await runTest('Enlaces externos, firma de presencia estable y logos Visual Corp SVG', () => {
+  assert.equal(bridgeCore.isAllowedExternalUrl('https://visualcorp-suite.vercel.app'), true);
+  assert.equal(bridgeCore.isAllowedExternalUrl('https://estebanico.com'), true);
+  assert.equal(bridgeCore.isAllowedExternalUrl('https://malicioso.example.com'), false);
+
+  const basePayload = {
+    role: 'bridge',
+    status: 'online',
+    updatedAt: '2026-12-02T01:00:00.000Z',
+    telemetry: { statusHint: 'printing', updatedAt: '2026-12-02T01:00:00.000Z', capturedAt: '2026-12-02T01:00:00.000Z' },
+    targets: [
+      { targetId: 't-1', status: 'online', updatedAt: '2026-12-02T01:00:00.000Z', telemetry: { updatedAt: 't1' } },
+    ],
+  };
+  const sameStateLater = {
+    role: 'bridge',
+    status: 'online',
+    updatedAt: '2026-12-02T01:00:10.000Z',
+    telemetry: { statusHint: 'printing', updatedAt: '2026-12-02T01:00:10.000Z', capturedAt: '2026-12-02T01:00:10.000Z' },
+    targets: [
+      { targetId: 't-1', status: 'online', updatedAt: '2026-12-02T01:00:10.000Z', telemetry: { updatedAt: 't2' } },
+    ],
+  };
+  const changedTargetState = {
+    ...sameStateLater,
+    targets: [{ targetId: 't-1', status: 'offline', updatedAt: '2026-12-02T01:00:10.000Z' }],
+  };
+  assert.equal(
+    bridgeCore.computePresenceSignature(basePayload),
+    bridgeCore.computePresenceSignature(sameStateLater),
+    'computePresenceSignature debe ignorar updatedAt dentro de targets[*]'
+  );
+  assert.notEqual(
+    bridgeCore.computePresenceSignature(basePayload),
+    bridgeCore.computePresenceSignature(changedTargetState),
+    'computePresenceSignature debe detectar cambios reales de targets[*].status'
+  );
+
+  const symPath = path.join(ROOT, 'src', 'renderer', 'assets', 'visualcorp-symbol.svg');
+  const wmPath = path.join(ROOT, 'src', 'renderer', 'assets', 'visualcorp-wordmark.svg');
+  const symSvg = fs.readFileSync(symPath, 'utf8');
+  const wmSvg = fs.readFileSync(wmPath, 'utf8');
+  assert.ok(symSvg.includes('<svg') && symSvg.includes('#009ee2'), 'visualcorp-symbol.svg debe ser SVG válido con colores de marca');
+  assert.ok(wmSvg.includes('<svg') && wmSvg.includes('VISUAL CORP'), 'visualcorp-wordmark.svg debe contener wordmark VISUAL CORP');
+  return 'whitelist web, hash de targets y activos SVG verificados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);
