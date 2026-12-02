@@ -31,7 +31,7 @@ const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_3NXz4lgwzTae9dC2S5NMLA_
 const SUITE_APP_BASE_URL = 'https://visualcorp-suite.vercel.app';
 const LAN_DISCOVERY_PORT = 47822;
 const QR_POLL_INTERVAL_MS = 2500;
-const GOOGLE_AUTH_TIMEOUT_MS = 180000;
+const GOOGLE_AUTH_TIMEOUT_MS = 300000;
 const VALID_BUTTON_KEYS = new Set(['play', 'pause_resume', 'cancel']);
 const VALID_TILE_ICONS = new Set([
   'sparkles', 'droplets', 'play', 'pause', 'folder', 'wrench', 'zap',
@@ -4650,10 +4650,20 @@ function bootstrap() {
     };
   }
 
-  function buildGoogleLoopbackHtml({ ok, title, subtitle }) {
+  function buildGoogleLoopbackHtml({ ok, title, subtitle, email = '', allowRetry = false }) {
     const badgeColor = ok ? '#22c55e' : '#ef4444';
-    const safeTitle = String(title || '').replace(/[<>&"]/g, '');
-    const safeSubtitle = String(subtitle || '').replace(/[<>&"]/g, '');
+    const safeTitle = escapeLoopbackHtml(title || '');
+    const safeSubtitle = escapeLoopbackHtml(subtitle || '');
+    const safeEmail = escapeLoopbackHtml(email || '');
+    const emailPill = safeEmail
+      ? `<div class="email-pill">Cuenta detectada: <strong>${safeEmail}</strong></div>`
+      : '';
+    const retryActions = allowRetry
+      ? `<div class="actions">
+          <a class="btn btn-primary" href="/retry-google">Elegir otra cuenta de Google</a>
+          <a class="btn btn-ghost" href="/cancel">Cancelar</a>
+        </div>`
+      : '';
     return `<!doctype html>
 <html lang="es">
   <head>
@@ -4661,6 +4671,7 @@ function bootstrap() {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${safeTitle} · Visual Corp</title>
     <style>
+      * { box-sizing: border-box; }
       body {
         margin: 0;
         min-height: 100vh;
@@ -4673,13 +4684,14 @@ function bootstrap() {
         padding: 24px;
       }
       .card {
-        max-width: 440px;
+        max-width: 460px;
         width: 100%;
         padding: 32px 28px;
         border-radius: 20px;
-        background: rgba(15, 23, 42, 0.85);
+        background: rgba(15, 23, 42, 0.86);
+        backdrop-filter: blur(18px);
         border: 1px solid rgba(148, 163, 184, 0.22);
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
         text-align: center;
       }
       .dot {
@@ -4695,15 +4707,45 @@ function bootstrap() {
         font-size: 26px;
         font-weight: 700;
       }
+      .email-pill {
+        display: inline-block;
+        margin: 0 auto 14px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.14);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        color: #cbd5e1;
+        font-size: 12.5px;
+      }
+      .email-pill strong { color: #f8fafc; }
       h1 { margin: 0 0 10px; font-size: 21px; font-weight: 700; }
       p { margin: 0; color: #94a3b8; font-size: 14px; line-height: 1.5; }
+      .actions { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+      .btn {
+        display: block;
+        width: 100%;
+        text-decoration: none;
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); color: #fff; }
+      .btn-ghost {
+        background: rgba(148, 163, 184, 0.12);
+        color: #cbd5e1;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+      }
     </style>
   </head>
   <body>
     <div class="card">
       <div class="dot">${ok ? '✓' : '!'}</div>
+      ${emailPill}
       <h1>${safeTitle}</h1>
       <p>${safeSubtitle}</p>
+      ${retryActions}
     </div>
   </body>
 </html>`;
@@ -4762,8 +4804,12 @@ function bootstrap() {
     });
   }
 
-  function buildGoogleBranchPickerHtml({ branches, existingDevice, machineName }) {
+  function buildGoogleBranchPickerHtml({ branches, existingDevice, machineName, email = '' }) {
     const safeMachine = escapeLoopbackHtml(machineName || 'Esta PC');
+    const safeEmail = escapeLoopbackHtml(email || '');
+    const emailMeta = safeEmail
+      ? `<div class="account-badge">Sesión Google: <strong>${safeEmail}</strong></div>`
+      : '';
     const existingNotice = existingDevice
       ? `<div class="notice">
           <strong>PC ya vinculada:</strong> actualmente está registrada en
@@ -4878,6 +4924,24 @@ function bootstrap() {
         color: #fca5a5;
         border: 1px solid rgba(239, 68, 68, 0.4);
       }
+      .btn-ghost {
+        display: block;
+        text-align: center;
+        text-decoration: none;
+        background: rgba(148, 163, 184, 0.12);
+        color: #cbd5e1;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+      }
+      .account-badge {
+        margin-bottom: 14px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(56, 189, 248, 0.08);
+        border: 1px solid rgba(56, 189, 248, 0.22);
+        color: #bae6fd;
+        font-size: 12.5px;
+      }
+      .account-badge strong { color: #f8fafc; }
       .error {
         margin-top: 12px;
         padding: 10px 12px;
@@ -4901,12 +4965,14 @@ function bootstrap() {
       <div class="pill">Visual Corp · Enlace Google</div>
       <h1>Elige la sucursal para ${safeMachine}</h1>
       <p class="sub">Selecciona a qué sucursal pertenece esta computadora antes de activar el puente.</p>
+      ${emailMeta}
       ${existingNotice}
       <label for="branchSelect">Sucursal</label>
       <select id="branchSelect">${optionsHtml}</select>
       <div class="actions">
         <button id="confirmBtn" type="button" class="btn btn-primary">${primaryLabel}</button>
         ${deleteButtonHtml}
+        <a id="switchAccountLink" class="btn btn-ghost" href="/retry-google">Cambiar cuenta de Google</a>
       </div>
       <div id="errorBox" class="error"></div>
     </div>
@@ -5024,18 +5090,38 @@ function bootstrap() {
     }
 
     const { supabaseUrl, supabaseKey } = resolveSupabaseCredentials(config);
-    const codeVerifier = crypto.randomBytes(32).toString('base64url');
-    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    let currentCodeVerifier = '';
+    let currentCodeChallenge = '';
+    const rotatePkce = () => {
+      currentCodeVerifier = crypto.randomBytes(32).toString('base64url');
+      currentCodeChallenge = crypto.createHash('sha256').update(currentCodeVerifier).digest('base64url');
+    };
+    rotatePkce();
+
+    const buildGoogleAuthorizeUrl = (redirectTo) => (
+      `${supabaseUrl}/auth/v1/authorize?provider=google&prompt=select_account&redirect_to=${encodeURIComponent(redirectTo)}&code_challenge=${encodeURIComponent(currentCodeChallenge)}&code_challenge_method=S256`
+    );
+
+    const noCacheHeaders = (contentType) => ({
+      'Content-Type': contentType,
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      Pragma: 'no-cache',
+    });
 
     return new Promise((resolve) => {
       let settled = false;
       let timeoutHandle = null;
       let pendingGoogleToken = '';
+      let cachedPickerHtml = '';
+      let lastHandledAuthCode = '';
+      let activeRedirectTo = '';
 
       const finish = (outcome) => {
         if (settled) return;
         settled = true;
         pendingGoogleToken = '';
+        cachedPickerHtml = '';
+        lastHandledAuthCode = '';
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
           timeoutHandle = null;
@@ -5051,6 +5137,21 @@ function bootstrap() {
         resolve(outcome);
       };
 
+      const resetTimeout = () => {
+        if (settled) return;
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
+        timeoutHandle = setTimeout(() => {
+          finish({
+            ok: false,
+            message: 'Tiempo de espera agotado (5 min) esperando confirmación de Google.',
+            state: getSnapshot(),
+          });
+        }, GOOGLE_AUTH_TIMEOUT_MS);
+      };
+
       const cancelPending = (reason) => {
         finish({ ok: false, message: reason || 'Conexión con Google cancelada.', state: getSnapshot() });
       };
@@ -5060,23 +5161,59 @@ function bootstrap() {
         try {
           const address = server.address();
           const port = typeof address === 'object' && address ? address.port : 0;
+          if (!activeRedirectTo && port) {
+            activeRedirectTo = `http://127.0.0.1:${port}/callback`;
+          }
           reqUrl = new URL(req.url || '/', `http://127.0.0.1:${port}`);
         } catch {
-          res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.writeHead(400, noCacheHeaders('text/plain; charset=utf-8'));
           res.end('Bad Request');
           return;
         }
 
         if (reqUrl.pathname === '/favicon.ico') {
-          res.writeHead(204);
+          res.writeHead(204, noCacheHeaders('text/plain; charset=utf-8'));
           res.end();
+          return;
+        }
+
+        if (req.method === 'GET' && reqUrl.pathname === '/retry-google') {
+          pendingGoogleToken = '';
+          cachedPickerHtml = '';
+          lastHandledAuthCode = '';
+          rotatePkce();
+          resetTimeout();
+          const redirectTo = activeRedirectTo || `http://127.0.0.1:${reqUrl.port || 0}/callback`;
+          appendLog('info', 'Reabriendo selector de cuenta de Google (prompt=select_account)...');
+          res.writeHead(302, {
+            Location: buildGoogleAuthorizeUrl(redirectTo),
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            Pragma: 'no-cache',
+          });
+          res.end();
+          return;
+        }
+
+        if (req.method === 'GET' && reqUrl.pathname === '/cancel') {
+          pendingGoogleToken = '';
+          cachedPickerHtml = '';
+          lastHandledAuthCode = '';
+          res.writeHead(200, noCacheHeaders('text/html; charset=utf-8'));
+          res.end(buildGoogleLoopbackHtml({
+            ok: false,
+            title: 'Conexión cancelada',
+            subtitle: 'Puedes cerrar esta pestaña y volver a intentarlo desde la app cuando quieras.',
+          }));
+          setTimeout(() => {
+            finish({ ok: false, message: 'Conexión con Google cancelada.', state: getSnapshot() });
+          }, 250);
           return;
         }
 
         if (req.method === 'POST' && reqUrl.pathname === '/confirm') {
           if (!pendingGoogleToken) {
-            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'La autorización de Google expiró. Vuelve a iniciar desde la app.' }));
+            res.writeHead(401, noCacheHeaders('application/json; charset=utf-8'));
+            res.end(JSON.stringify({ ok: false, error: 'La autorización de Google expiró. Pulsa "Cambiar cuenta de Google" o vuelve a iniciar desde la app.' }));
             return;
           }
           try {
@@ -5084,14 +5221,12 @@ function bootstrap() {
             const selectedOrgId = String(payload?.organizationId || '').trim();
             const selectedBranchId = String(payload?.branchId || '').trim();
             if (!isUuid(selectedOrgId) || !isUuid(selectedBranchId)) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.writeHead(400, noCacheHeaders('application/json; charset=utf-8'));
               res.end(JSON.stringify({ ok: false, error: 'Selecciona una sucursal válida.' }));
               return;
             }
 
             const googleAccessToken = pendingGoogleToken;
-            pendingGoogleToken = '';
-
             const enrollResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
               method: 'POST',
               headers: {
@@ -5115,6 +5250,9 @@ function bootstrap() {
               throw new Error(String(enrollData?.message || enrollData?.error || `Autorización denegada (HTTP ${enrollResp.status}).`));
             }
 
+            pendingGoogleToken = '';
+            cachedPickerHtml = '';
+            lastHandledAuthCode = '';
             const normalized = extractEnrollmentSessionFromResponse(enrollData);
             cancelQrConnect({ silent: true });
             await applyBridgeEnrollmentSession({
@@ -5130,7 +5268,7 @@ function bootstrap() {
             });
 
             const branchLabel = String(enrollData?.branchName || '').trim() || normalized.branchId;
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(200, noCacheHeaders('application/json; charset=utf-8'));
             res.end(JSON.stringify({
               ok: true,
               title: 'PC conectada a Visual Corp',
@@ -5147,23 +5285,20 @@ function bootstrap() {
           } catch (err) {
             const errMsg = err?.message || 'No se pudo completar la vinculación con Google.';
             appendLog('warn', `Confirmación Google falló: ${errMsg}`);
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(400, noCacheHeaders('application/json; charset=utf-8'));
             res.end(JSON.stringify({ ok: false, error: errMsg }));
-            setTimeout(() => finish({ ok: false, message: errMsg, state: getSnapshot() }), 250);
           }
           return;
         }
 
         if (req.method === 'POST' && reqUrl.pathname === '/delete-link') {
           if (!pendingGoogleToken) {
-            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'La autorización de Google expiró. Vuelve a iniciar desde la app.' }));
+            res.writeHead(401, noCacheHeaders('application/json; charset=utf-8'));
+            res.end(JSON.stringify({ ok: false, error: 'La autorización de Google expiró. Pulsa "Cambiar cuenta de Google" o vuelve a iniciar desde la app.' }));
             return;
           }
           try {
             const googleAccessToken = pendingGoogleToken;
-            pendingGoogleToken = '';
-
             const delResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
               method: 'POST',
               headers: {
@@ -5183,12 +5318,15 @@ function bootstrap() {
               throw new Error(String(delData?.message || delData?.error || `No se pudo eliminar el vínculo (HTTP ${delResp.status}).`));
             }
 
+            pendingGoogleToken = '';
+            cachedPickerHtml = '';
+            lastHandledAuthCode = '';
             cancelQrConnect({ silent: true });
             await disconnectBridgeSession({
               reason: 'Vínculo de esta PC eliminado desde Google. Lista para volver a vincular.',
             });
 
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(200, noCacheHeaders('application/json; charset=utf-8'));
             res.end(JSON.stringify({
               ok: true,
               title: 'Vínculo eliminado',
@@ -5205,33 +5343,43 @@ function bootstrap() {
           } catch (err) {
             const errMsg = err?.message || 'No se pudo eliminar el vínculo de esta PC.';
             appendLog('warn', `Eliminación de vínculo Google falló: ${errMsg}`);
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.writeHead(400, noCacheHeaders('application/json; charset=utf-8'));
             res.end(JSON.stringify({ ok: false, error: errMsg }));
-            setTimeout(() => finish({ ok: false, message: errMsg, state: getSnapshot() }), 250);
           }
           return;
         }
 
         if (reqUrl.pathname !== '/callback') {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.writeHead(404, noCacheHeaders('text/plain; charset=utf-8'));
           res.end('Not found');
           return;
         }
 
+        resetTimeout();
         const oauthError = reqUrl.searchParams.get('error_description') || reqUrl.searchParams.get('error') || '';
         const authCode = String(reqUrl.searchParams.get('code') || '').trim();
         if (oauthError || !authCode) {
+          pendingGoogleToken = '';
+          cachedPickerHtml = '';
+          lastHandledAuthCode = '';
           const errMsg = oauthError || 'Google no devolvió un código de autorización válido.';
-          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.writeHead(400, noCacheHeaders('text/html; charset=utf-8'));
           res.end(buildGoogleLoopbackHtml({
             ok: false,
             title: 'No se pudo conectar con Google',
             subtitle: errMsg,
+            allowRetry: true,
           }));
-          finish({ ok: false, message: errMsg, state: getSnapshot() });
           return;
         }
 
+        if (authCode === lastHandledAuthCode && pendingGoogleToken && cachedPickerHtml) {
+          res.writeHead(200, noCacheHeaders('text/html; charset=utf-8'));
+          res.end(cachedPickerHtml);
+          return;
+        }
+
+        let signedInEmail = '';
         try {
           const tokenResp = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=pkce`, {
             method: 'POST',
@@ -5241,11 +5389,12 @@ function bootstrap() {
             },
             body: JSON.stringify({
               auth_code: authCode,
-              code_verifier: codeVerifier,
+              code_verifier: currentCodeVerifier,
             }),
             signal: AbortSignal.timeout(15000),
           });
           const tokenData = await tokenResp.json().catch(() => ({}));
+          signedInEmail = String(tokenData?.user?.email || tokenData?.user?.user_metadata?.email || '').trim();
           const googleAccessToken = String(tokenData?.access_token || '').trim();
           if (!tokenResp.ok || !googleAccessToken) {
             throw new Error(String(tokenData?.error_description || tokenData?.msg || tokenData?.error || 'No se pudo validar el código de Google.'));
@@ -5266,27 +5415,33 @@ function bootstrap() {
           });
           const listData = await listResp.json().catch(() => ({}));
           if (!listResp.ok || !Array.isArray(listData?.branches) || listData.branches.length === 0) {
-            throw new Error(String(listData?.message || listData?.error || 'No se pudieron obtener las sucursales disponibles para tu cuenta.'));
+            throw new Error(String(listData?.message || listData?.error || 'No se pudieron obtener las sucursales disponibles para esta cuenta Google.'));
           }
 
           pendingGoogleToken = googleAccessToken;
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(buildGoogleBranchPickerHtml({
+          cachedPickerHtml = buildGoogleBranchPickerHtml({
             branches: listData.branches,
             existingDevice: listData.existingDevice || null,
             machineName: config.deviceName || os.hostname(),
-          }));
+            email: signedInEmail,
+          });
+          lastHandledAuthCode = authCode;
+          res.writeHead(200, noCacheHeaders('text/html; charset=utf-8'));
+          res.end(cachedPickerHtml);
         } catch (err) {
           pendingGoogleToken = '';
+          cachedPickerHtml = '';
+          lastHandledAuthCode = '';
           const errMsg = err?.message || 'Error al autorizar esta PC con Google.';
-          appendLog('warn', `Conexión con Google falló: ${errMsg}`);
-          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          appendLog('warn', `Conexión con Google falló${signedInEmail ? ` (${signedInEmail})` : ''}: ${errMsg}`);
+          res.writeHead(400, noCacheHeaders('text/html; charset=utf-8'));
           res.end(buildGoogleLoopbackHtml({
             ok: false,
             title: 'No se pudo autorizar esta PC',
             subtitle: errMsg,
+            email: signedInEmail,
+            allowRetry: true,
           }));
-          finish({ ok: false, message: errMsg, state: getSnapshot() });
         }
       });
       activeGoogleLoopbackCleanup = cancelPending;
@@ -5299,17 +5454,11 @@ function bootstrap() {
         const address = server.address();
         const port = typeof address === 'object' && address ? address.port : 0;
         const redirectTo = `http://127.0.0.1:${port}/callback`;
-        const authUrl = `${supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`;
+        activeRedirectTo = redirectTo;
+        const authUrl = buildGoogleAuthorizeUrl(redirectTo);
 
-        timeoutHandle = setTimeout(() => {
-          finish({
-            ok: false,
-            message: 'Tiempo de espera agotado (3 min) esperando confirmación de Google.',
-            state: getSnapshot(),
-          });
-        }, GOOGLE_AUTH_TIMEOUT_MS);
-
-        appendLog('info', 'Abriendo navegador para conectar esta PC con Google...');
+        resetTimeout();
+        appendLog('info', 'Abriendo navegador para elegir cuenta Google...');
         shell.openExternal(authUrl).catch((err) => {
           finish({
             ok: false,

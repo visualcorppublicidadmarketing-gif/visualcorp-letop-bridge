@@ -2037,6 +2037,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         val authUrl = Uri.parse("${configStore.supabaseUrl}/auth/v1/authorize")
             .buildUpon()
             .appendQueryParameter("provider", "google")
+            .appendQueryParameter("prompt", "select_account")
             .appendQueryParameter("redirect_to", "visualcorp-remote://auth/callback")
             .appendQueryParameter("code_challenge", codeChallenge)
             .appendQueryParameter("code_challenge_method", "S256")
