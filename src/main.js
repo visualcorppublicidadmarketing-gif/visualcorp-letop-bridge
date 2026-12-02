@@ -4709,6 +4709,307 @@ function bootstrap() {
 </html>`;
   }
 
+  async function disconnectBridgeSession({ reason = 'Vínculo del puente eliminado en esta PC.' } = {}) {
+    await teardownSupabase();
+    clearEncryptedAuthSession();
+    persistConfig({
+      ...config,
+      organizationId: '',
+      branchId: '',
+      targetId: '',
+      pairCode: '',
+    });
+    supabaseState = 'unconfigured';
+    supabaseMessage = reason;
+    lastAuthDecryptFailed = false;
+    reconnectAttempts = 0;
+    appendLog('info', reason);
+    emitState();
+    return getSnapshot();
+  }
+
+  function escapeLoopbackHtml(value) {
+    return String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function readLoopbackJsonBody(req, maxBytes = 8192) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          reject(new Error('Solicitud demasiado grande.'));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve(text ? JSON.parse(text) : {});
+        } catch {
+          reject(new Error('Cuerpo JSON inválido.'));
+        }
+      });
+      req.on('error', (err) => reject(err));
+    });
+  }
+
+  function buildGoogleBranchPickerHtml({ branches, existingDevice, machineName }) {
+    const safeMachine = escapeLoopbackHtml(machineName || 'Esta PC');
+    const existingNotice = existingDevice
+      ? `<div class="notice">
+          <strong>PC ya vinculada:</strong> actualmente está registrada en
+          <span>${escapeLoopbackHtml(existingDevice.branchName || existingDevice.branchId)}${existingDevice.branchCode ? ` · ${escapeLoopbackHtml(existingDevice.branchCode)}` : ''}</span>.
+          Puedes cambiarla a otra sucursal o eliminar su vínculo.
+        </div>`
+      : '';
+    const optionsHtml = (Array.isArray(branches) ? branches : [])
+      .map((branch, idx) => {
+        const label = branch.code ? `${branch.name} (${branch.code})` : branch.name;
+        const val = `${branch.organizationId}|${branch.id}`;
+        return `<option value="${escapeLoopbackHtml(val)}"${idx === 0 ? ' selected' : ''}>${escapeLoopbackHtml(label)}</option>`;
+      })
+      .join('\n');
+    const primaryLabel = existingDevice
+      ? 'Conectar o migrar a esta sucursal'
+      : 'Conectar esta PC a esta sucursal';
+    const deleteButtonHtml = existingDevice
+      ? `<button id="deleteLinkBtn" type="button" class="btn btn-danger">Eliminar vínculo de esta PC</button>`
+      : '';
+
+    return `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Elegir sucursal · Visual Corp</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at top right, #082f49, #05080f 65%);
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding: 24px;
+      }
+      .card {
+        max-width: 490px;
+        width: 100%;
+        padding: 28px 26px;
+        border-radius: 22px;
+        background: rgba(15, 23, 42, 0.86);
+        backdrop-filter: blur(18px);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      .pill {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #38bdf8;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        padding: 4px 10px;
+        border-radius: 999px;
+        margin-bottom: 12px;
+      }
+      h1 { margin: 0 0 8px; font-size: 21px; font-weight: 700; }
+      .sub { margin: 0 0 18px; color: #94a3b8; font-size: 13.5px; line-height: 1.5; }
+      .notice {
+        margin-bottom: 16px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: rgba(245, 158, 11, 0.12);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        color: #fde68a;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .notice span { color: #fff; font-weight: 600; }
+      label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #cbd5e1;
+      }
+      select {
+        width: 100%;
+        padding: 11px 13px;
+        border-radius: 12px;
+        background: rgba(2, 6, 23, 0.78);
+        color: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        font-size: 14px;
+        outline: none;
+        margin-bottom: 16px;
+      }
+      select:focus { border-color: #38bdf8; }
+      .actions { display: flex; flex-direction: column; gap: 10px; }
+      .btn {
+        width: 100%;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 0.15s ease, transform 0.1s ease;
+      }
+      .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+      .btn:active:not(:disabled) { transform: scale(0.99); }
+      .btn-primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); color: #fff; }
+      .btn-danger {
+        background: rgba(239, 68, 68, 0.16);
+        color: #fca5a5;
+        border: 1px solid rgba(239, 68, 68, 0.4);
+      }
+      .error {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: #fecaca;
+        font-size: 13px;
+        display: none;
+      }
+      .done-box { text-align: center; padding: 8px 0; }
+      .dot {
+        width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 999px;
+        display: grid; place-items: center; font-size: 26px; font-weight: 700;
+        background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.45); color: #22c55e;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="cardRoot">
+      <div class="pill">Visual Corp · Enlace Google</div>
+      <h1>Elige la sucursal para ${safeMachine}</h1>
+      <p class="sub">Selecciona a qué sucursal pertenece esta computadora antes de activar el puente.</p>
+      ${existingNotice}
+      <label for="branchSelect">Sucursal</label>
+      <select id="branchSelect">${optionsHtml}</select>
+      <div class="actions">
+        <button id="confirmBtn" type="button" class="btn btn-primary">${primaryLabel}</button>
+        ${deleteButtonHtml}
+      </div>
+      <div id="errorBox" class="error"></div>
+    </div>
+    <script>
+      const cardRoot = document.getElementById('cardRoot');
+      const branchSelect = document.getElementById('branchSelect');
+      const confirmBtn = document.getElementById('confirmBtn');
+      const deleteLinkBtn = document.getElementById('deleteLinkBtn');
+      const errorBox = document.getElementById('errorBox');
+
+      function setBusy(busy) {
+        if (confirmBtn) confirmBtn.disabled = busy;
+        if (deleteLinkBtn) deleteLinkBtn.disabled = busy;
+        if (branchSelect) branchSelect.disabled = busy;
+      }
+
+      function showError(msg) {
+        errorBox.textContent = msg || 'No se pudo completar la operación.';
+        errorBox.style.display = 'block';
+      }
+
+      function showSuccess(title, subtitle) {
+        cardRoot.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'done-box';
+        const dot = document.createElement('div');
+        dot.className = 'dot';
+        dot.textContent = '✓';
+        const h1 = document.createElement('h1');
+        h1.textContent = title;
+        const p = document.createElement('p');
+        p.className = 'sub';
+        p.style.marginBottom = '0';
+        p.textContent = subtitle;
+        box.append(dot, h1, p);
+        cardRoot.appendChild(box);
+      }
+
+      confirmBtn.addEventListener('click', async () => {
+        errorBox.style.display = 'none';
+        const raw = String(branchSelect.value || '');
+        const parts = raw.split('|');
+        const organizationId = parts[0] || '';
+        const branchId = parts[1] || '';
+        if (!organizationId || !branchId) {
+          showError('Elige una sucursal válida.');
+          return;
+        }
+        setBusy(true);
+        confirmBtn.textContent = 'Conectando PC...';
+        try {
+          const resp = await fetch('/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ organizationId, branchId }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.error || 'No se pudo conectar esta PC.');
+          }
+          showSuccess(data.title || 'PC conectada a Visual Corp', data.subtitle || 'Ya puedes cerrar esta pestaña.');
+        } catch (err) {
+          showError(err.message);
+          setBusy(false);
+          confirmBtn.textContent = '${primaryLabel}';
+        }
+      });
+
+      if (deleteLinkBtn) {
+        let armed = false;
+        deleteLinkBtn.addEventListener('click', async () => {
+          errorBox.style.display = 'none';
+          if (!armed) {
+            armed = true;
+            deleteLinkBtn.textContent = '¿Seguro? Haz clic otra vez para eliminar vínculo';
+            return;
+          }
+          setBusy(true);
+          deleteLinkBtn.textContent = 'Eliminando vínculo...';
+          try {
+            const resp = await fetch('/delete-link', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({}),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.ok) {
+              throw new Error(data.error || 'No se pudo eliminar el vínculo.');
+            }
+            showSuccess(data.title || 'Vínculo eliminado', data.subtitle || 'Ya puedes cerrar esta pestaña.');
+          } catch (err) {
+            armed = false;
+            showError(err.message);
+            setBusy(false);
+            deleteLinkBtn.textContent = 'Eliminar vínculo de esta PC';
+          }
+        });
+      }
+    </script>
+  </body>
+</html>`;
+  }
+
   async function connectWithGoogle() {
     if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
       throw new Error('Windows no ofrece almacenamiento cifrado. No se puede guardar la sesión del puente.');
@@ -4729,6 +5030,30 @@ function bootstrap() {
     return new Promise((resolve) => {
       let settled = false;
       let timeoutHandle = null;
+      let pendingGoogleToken = '';
+
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        pendingGoogleToken = '';
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
+        if (activeGoogleLoopbackCleanup === cancelPending) {
+          activeGoogleLoopbackCleanup = null;
+        }
+        try {
+          server.close();
+        } catch {
+          // Ignore server close error
+        }
+        resolve(outcome);
+      };
+
+      const cancelPending = (reason) => {
+        finish({ ok: false, message: reason || 'Conexión con Google cancelada.', state: getSnapshot() });
+      };
 
       const server = http.createServer(async (req, res) => {
         let reqUrl;
@@ -4747,6 +5072,146 @@ function bootstrap() {
           res.end();
           return;
         }
+
+        if (req.method === 'POST' && reqUrl.pathname === '/confirm') {
+          if (!pendingGoogleToken) {
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'La autorización de Google expiró. Vuelve a iniciar desde la app.' }));
+            return;
+          }
+          try {
+            const payload = await readLoopbackJsonBody(req);
+            const selectedOrgId = String(payload?.organizationId || '').trim();
+            const selectedBranchId = String(payload?.branchId || '').trim();
+            if (!isUuid(selectedOrgId) || !isUuid(selectedBranchId)) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'Selecciona una sucursal válida.' }));
+              return;
+            }
+
+            const googleAccessToken = pendingGoogleToken;
+            pendingGoogleToken = '';
+
+            const enrollResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
+              method: 'POST',
+              headers: {
+                apikey: supabaseKey,
+                Authorization: `Bearer ${googleAccessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                action: 'direct_google_enroll',
+                deviceId: config.deviceId,
+                hostname: os.hostname(),
+                organizationId: selectedOrgId,
+                branchId: selectedBranchId,
+                replaceExisting: true,
+              }),
+              signal: AbortSignal.timeout(20000),
+            });
+
+            const enrollData = await enrollResp.json().catch(() => ({}));
+            if (!enrollResp.ok) {
+              throw new Error(String(enrollData?.message || enrollData?.error || `Autorización denegada (HTTP ${enrollResp.status}).`));
+            }
+
+            const normalized = extractEnrollmentSessionFromResponse(enrollData);
+            cancelQrConnect({ silent: true });
+            await applyBridgeEnrollmentSession({
+              supabaseUrl: enrollData?.supabaseUrl || enrollData?.supabase_url || supabaseUrl,
+              supabaseKey: enrollData?.anonKey || enrollData?.anon_key || enrollData?.supabaseKey || enrollData?.supabase_key || supabaseKey,
+              organizationId: normalized.organizationId,
+              branchId: normalized.branchId,
+              printerId: normalized.printerId,
+              deviceId: normalized.deviceId || config.deviceId,
+              accessToken: normalized.accessToken,
+              refreshToken: normalized.refreshToken,
+              sourceLabel: 'Google (1 clic)',
+            });
+
+            const branchLabel = String(enrollData?.branchName || '').trim() || normalized.branchId;
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({
+              ok: true,
+              title: 'PC conectada a Visual Corp',
+              subtitle: `Sucursal asignada: ${branchLabel}. Ya puedes cerrar esta pestaña.`,
+            }));
+            showMainWindow();
+            setTimeout(() => {
+              finish({
+                ok: true,
+                message: `PC conectada a ${branchLabel} con Google.`,
+                state: getSnapshot(),
+              });
+            }, 250);
+          } catch (err) {
+            const errMsg = err?.message || 'No se pudo completar la vinculación con Google.';
+            appendLog('warn', `Confirmación Google falló: ${errMsg}`);
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: errMsg }));
+            setTimeout(() => finish({ ok: false, message: errMsg, state: getSnapshot() }), 250);
+          }
+          return;
+        }
+
+        if (req.method === 'POST' && reqUrl.pathname === '/delete-link') {
+          if (!pendingGoogleToken) {
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'La autorización de Google expiró. Vuelve a iniciar desde la app.' }));
+            return;
+          }
+          try {
+            const googleAccessToken = pendingGoogleToken;
+            pendingGoogleToken = '';
+
+            const delResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
+              method: 'POST',
+              headers: {
+                apikey: supabaseKey,
+                Authorization: `Bearer ${googleAccessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                action: 'delete_device',
+                deviceId: config.deviceId,
+              }),
+              signal: AbortSignal.timeout(20000),
+            });
+
+            const delData = await delResp.json().catch(() => ({}));
+            if (!delResp.ok && delResp.status !== 404) {
+              throw new Error(String(delData?.message || delData?.error || `No se pudo eliminar el vínculo (HTTP ${delResp.status}).`));
+            }
+
+            cancelQrConnect({ silent: true });
+            await disconnectBridgeSession({
+              reason: 'Vínculo de esta PC eliminado desde Google. Lista para volver a vincular.',
+            });
+
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({
+              ok: true,
+              title: 'Vínculo eliminado',
+              subtitle: 'Esta PC quedó desvinculada de Visual Corp. Ya puedes cerrar esta pestaña.',
+            }));
+            showMainWindow();
+            setTimeout(() => {
+              finish({
+                ok: true,
+                message: 'Vínculo de esta PC eliminado en Visual Corp.',
+                state: getSnapshot(),
+              });
+            }, 250);
+          } catch (err) {
+            const errMsg = err?.message || 'No se pudo eliminar el vínculo de esta PC.';
+            appendLog('warn', `Eliminación de vínculo Google falló: ${errMsg}`);
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: errMsg }));
+            setTimeout(() => finish({ ok: false, message: errMsg, state: getSnapshot() }), 250);
+          }
+          return;
+        }
+
         if (reqUrl.pathname !== '/callback') {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Not found');
@@ -4781,12 +5246,12 @@ function bootstrap() {
             signal: AbortSignal.timeout(15000),
           });
           const tokenData = await tokenResp.json().catch(() => ({}));
-          let googleAccessToken = String(tokenData?.access_token || '').trim();
+          const googleAccessToken = String(tokenData?.access_token || '').trim();
           if (!tokenResp.ok || !googleAccessToken) {
             throw new Error(String(tokenData?.error_description || tokenData?.msg || tokenData?.error || 'No se pudo validar el código de Google.'));
           }
 
-          const enrollResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
+          const listResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
             method: 'POST',
             headers: {
               apikey: supabaseKey,
@@ -4794,47 +5259,25 @@ function bootstrap() {
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              action: 'direct_google_enroll',
+              action: 'list_branches',
               deviceId: config.deviceId,
-              hostname: os.hostname(),
             }),
             signal: AbortSignal.timeout(20000),
           });
-          // Discard personal Google token immediately after requesting bridge enrollment.
-          googleAccessToken = '';
-
-          const enrollData = await enrollResp.json().catch(() => ({}));
-          if (!enrollResp.ok) {
-            throw new Error(String(enrollData?.message || enrollData?.error || `Autorización denegada (HTTP ${enrollResp.status}).`));
+          const listData = await listResp.json().catch(() => ({}));
+          if (!listResp.ok || !Array.isArray(listData?.branches) || listData.branches.length === 0) {
+            throw new Error(String(listData?.message || listData?.error || 'No se pudieron obtener las sucursales disponibles para tu cuenta.'));
           }
 
-          const normalized = extractEnrollmentSessionFromResponse(enrollData);
-          cancelQrConnect({ silent: true });
-          await applyBridgeEnrollmentSession({
-            supabaseUrl: enrollData?.supabaseUrl || enrollData?.supabase_url || supabaseUrl,
-            supabaseKey: enrollData?.anonKey || enrollData?.anon_key || enrollData?.supabaseKey || enrollData?.supabase_key || supabaseKey,
-            organizationId: normalized.organizationId,
-            branchId: normalized.branchId,
-            printerId: normalized.printerId,
-            deviceId: normalized.deviceId || config.deviceId,
-            accessToken: normalized.accessToken,
-            refreshToken: normalized.refreshToken,
-            sourceLabel: 'Google (1 clic)',
-          });
-
+          pendingGoogleToken = googleAccessToken;
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(buildGoogleLoopbackHtml({
-            ok: true,
-            title: 'PC conectada a Visual Corp',
-            subtitle: 'PC conectada a Visual Corp. Ya puedes cerrar esta pestaña.',
+          res.end(buildGoogleBranchPickerHtml({
+            branches: listData.branches,
+            existingDevice: listData.existingDevice || null,
+            machineName: config.deviceName || os.hostname(),
           }));
-          showMainWindow();
-          finish({
-            ok: true,
-            message: 'PC conectada a Visual Corp con Google.',
-            state: getSnapshot(),
-          });
         } catch (err) {
+          pendingGoogleToken = '';
           const errMsg = err?.message || 'Error al autorizar esta PC con Google.';
           appendLog('warn', `Conexión con Google falló: ${errMsg}`);
           res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -4846,28 +5289,6 @@ function bootstrap() {
           finish({ ok: false, message: errMsg, state: getSnapshot() });
         }
       });
-
-      const finish = (outcome) => {
-        if (settled) return;
-        settled = true;
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-          timeoutHandle = null;
-        }
-        if (activeGoogleLoopbackCleanup === cancelPending) {
-          activeGoogleLoopbackCleanup = null;
-        }
-        try {
-          server.close();
-        } catch {
-          // Ignore server close error
-        }
-        resolve(outcome);
-      };
-
-      const cancelPending = (reason) => {
-        finish({ ok: false, message: reason || 'Conexión con Google cancelada.', state: getSnapshot() });
-      };
       activeGoogleLoopbackCleanup = cancelPending;
 
       server.on('error', (err) => {
@@ -10022,6 +10443,22 @@ function bootstrap() {
     ipcMain.handle('bridge:connect-with-google', async () => {
       try {
         return await connectWithGoogle();
+      } catch (error) {
+        appendLog('warn', error.message);
+        return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:unlink-local-device', async () => {
+      try {
+        const snapshot = await disconnectBridgeSession({
+          reason: 'PC desvinculada localmente desde Ajustes.',
+        });
+        return {
+          ok: true,
+          message: 'Sesión local de esta PC desvinculada.',
+          state: snapshot,
+        };
       } catch (error) {
         appendLog('warn', error.message);
         return { ok: false, message: error.message, state: getSnapshot() };

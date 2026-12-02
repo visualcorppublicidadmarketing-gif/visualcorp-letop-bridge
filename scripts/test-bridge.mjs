@@ -44,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.6.0', 'version debe ser 2.6.0');
+  assert.equal(pkg.version, '2.6.1', 'version debe ser 2.6.1');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -965,6 +965,24 @@ await runTest('Botonera Stream Deck, rutinas multi-paso, resumen público y plan
   assert.equal(dupByMacro.duplicate, true);
 
   return 'v2.6.0 metadata, open_folder, system_action, summaries y plantillas validados';
+});
+
+await runTest('Selector de sucursal Google, migracion/eliminacion de vinculo y desvincular local (v2.6.1)', () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+
+  assert.equal(mainSrc.includes("action: 'list_branches'"), true, 'connectWithGoogle debe consultar list_branches');
+  assert.equal(mainSrc.includes("reqUrl.pathname === '/confirm'"), true, 'loopback debe exponer POST /confirm');
+  assert.equal(mainSrc.includes("reqUrl.pathname === '/delete-link'"), true, 'loopback debe exponer POST /delete-link');
+  assert.equal(mainSrc.includes('replaceExisting: true'), true, 'direct_google_enroll debe permitir migracion explicita');
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:unlink-local-device'"), true, 'debe existir IPC unlink-local-device');
+  assert.equal(preloadSrc.includes('unlinkLocalDevice'), true, 'preload debe exponer unlinkLocalDevice');
+  assert.equal(htmlSrc.includes('id="unlinkLocalBtn"'), true, 'index.html debe incluir boton Desvincular esta PC');
+  assert.equal(appSrc.includes('unlinkLocalBtn'), true, 'app.js debe enlazar unlinkLocalBtn');
+
+  return 'Google branch picker, /confirm, /delete-link y desvincular local validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

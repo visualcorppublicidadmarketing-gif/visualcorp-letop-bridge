@@ -293,6 +293,7 @@
     applySetupBtn: document.getElementById('applySetupBtn'),
     startQrConnectBtn: document.getElementById('startQrConnectBtn'),
     connectGoogleBtn: document.getElementById('connectGoogleBtn'),
+    unlinkLocalBtn: document.getElementById('unlinkLocalBtn'),
     qrConnectPanel: document.getElementById('qrConnectPanel'),
     qrSvgContainer: document.getElementById('qrSvgContainer'),
     qrShortCodeText: document.getElementById('qrShortCodeText'),
@@ -673,6 +674,10 @@
     }
     if (els.unpairedConnectCard) {
       els.unpairedConnectCard.classList.toggle('hidden', sb.state !== 'unconfigured');
+    }
+    if (els.unlinkLocalBtn) {
+      const isPaired = Boolean(state.config?.organizationId && state.config?.branchId);
+      els.unlinkLocalBtn.classList.toggle('hidden', !isPaired);
     }
 
     // Live Bridge Health Strip
@@ -2949,6 +2954,20 @@
     }
     if (els.ctrlGoogleConnectBtn) {
       els.ctrlGoogleConnectBtn.addEventListener('click', handleGoogleConnect);
+    }
+    if (els.unlinkLocalBtn) {
+      els.unlinkLocalBtn.addEventListener('click', async () => {
+        const okConfirm = window.confirm('¿Desvincular esta PC localmente? Podrás volver a conectarla a cualquier sucursal con Google o QR.');
+        if (!okConfirm) return;
+        els.unlinkLocalBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.unlinkLocalDevice();
+          if (res?.state) renderState(res.state, { forceForms: true });
+          showToast(res?.message || (res?.ok ? 'PC desvinculada.' : 'No se pudo desvincular.'), res?.ok ? 'info' : 'error');
+        } finally {
+          els.unlinkLocalBtn.disabled = false;
+        }
+      });
     }
     if (els.cancelQrConnectBtn) {
       els.cancelQrConnectBtn.addEventListener('click', async () => {
