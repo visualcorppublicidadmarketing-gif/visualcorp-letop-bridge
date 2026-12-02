@@ -5,6 +5,60 @@
     cancel: 'Cancelar',
   };
 
+  const TILE_ICON_OPTIONS = [
+    { key: 'zap', label: 'Rayo', paths: ['M13 2 3 14h9l-1 8 10-12h-9l1-8Z'] },
+    { key: 'sparkles', label: 'Rutina', paths: ['M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3Z', 'M5 16l.9 2.1L8 19l-2.1.9L5 22l-.9-2.1L2 19l2.1-.9L5 16Z'] },
+    { key: 'droplets', label: 'Limpieza', paths: ['M12 2.7 6.3 9.4A6.5 6.5 0 1 0 17.7 9.4L12 2.7Z'] },
+    { key: 'play', label: 'Play', paths: ['M7 5l12 7-12 7V5Z'] },
+    { key: 'pause', label: 'Pausa', paths: ['M7 5h4v14H7z', 'M13 5h4v14h-4z'] },
+    { key: 'folder', label: 'Carpeta', paths: ['M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z'] },
+    { key: 'wrench', label: 'Ajuste', paths: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z'] },
+    { key: 'camera', label: 'Cámara', paths: ['M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z', 'M12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z'] },
+    { key: 'sun', label: 'Inicio', paths: ['M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41'] },
+    { key: 'moon', label: 'Cierre', paths: ['M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z'] },
+    { key: 'printer', label: 'Impresora', paths: ['M6 9V3h12v6', 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2', 'M6 14h12v7H6z'] },
+    { key: 'scissors', label: 'Corte', paths: ['M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12'] },
+    { key: 'check', label: 'Listo', paths: ['M20 6 9 17l-5-5'] },
+    { key: 'shield', label: 'Seguro', paths: ['M12 3 4 7v6c0 5 3.4 7.7 8 9 4.6-1.3 8-4 8-9V7l-8-4Z'] },
+  ];
+  const TILE_ICON_MAP = Object.fromEntries(TILE_ICON_OPTIONS.map((item) => [item.key, item]));
+
+  const TILE_COLOR_OPTIONS = [
+    { key: 'cyan', label: 'Cyan', hex: '#06b6d4' },
+    { key: 'violet', label: 'Violeta', hex: '#8b5cf6' },
+    { key: 'emerald', label: 'Esmeralda', hex: '#10b981' },
+    { key: 'amber', label: 'Ámbar', hex: '#f59e0b' },
+    { key: 'rose', label: 'Rosa', hex: '#f43f5e' },
+    { key: 'blue', label: 'Azul', hex: '#3b82f6' },
+  ];
+  const TILE_COLOR_MAP = Object.fromEntries(TILE_COLOR_OPTIONS.map((item) => [item.key, item]));
+
+  const SYSTEM_ACTION_LABELS = {
+    safe_cleanup: 'Limpieza segura PC',
+    pause_and_capture: 'Pausar y capturar',
+    hardware_audit: 'Auditoría hardware',
+  };
+
+  function createTileIconSvg(iconKey, size = 18) {
+    const def = TILE_ICON_MAP[iconKey] || TILE_ICON_MAP.zap;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of def.paths) {
+      const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      pathEl.setAttribute('d', d);
+      svg.appendChild(pathEl);
+    }
+    return svg;
+  }
+
   const els = {
     // Sidebar & navigation
     versionPill: document.getElementById('versionPill'),
@@ -30,10 +84,16 @@
     controlTitle: document.getElementById('controlTitle'),
     controlSubtitle: document.getElementById('controlSubtitle'),
     controlTargetPill: document.getElementById('controlTargetPill'),
+    quickNewTileBtn: document.getElementById('quickNewTileBtn'),
+    quickQrModalBtn: document.getElementById('quickQrModalBtn'),
+    quickTtsToggleBtn: document.getElementById('quickTtsToggleBtn'),
+    quickCleanupBtn: document.getElementById('quickCleanupBtn'),
+    quickCleanupResultBanner: document.getElementById('quickCleanupResultBanner'),
+    quickCleanupResultText: document.getElementById('quickCleanupResultText'),
+    closeQuickCleanupBannerBtn: document.getElementById('closeQuickCleanupBannerBtn'),
     operatorLockBtn: document.getElementById('operatorLockBtn'),
     operatorLockLabel: document.getElementById('operatorLockLabel'),
     quickE2eBtn: document.getElementById('quickE2eBtn'),
-    controlSupportBtn: document.getElementById('controlSupportBtn'),
     e2eQuickResult: document.getElementById('e2eQuickResult'),
     refreshStatusBtn: document.getElementById('refreshStatusBtn'),
     focusAppBtn: document.getElementById('focusAppBtn'),
@@ -56,12 +116,17 @@
     ctrlPauseBtn: document.getElementById('ctrlPauseBtn'),
     ctrlCancelBtn: document.getElementById('ctrlCancelBtn'),
     ctrlFocusBtn: document.getElementById('ctrlFocusBtn'),
+    controlDeckCountPill: document.getElementById('controlDeckCountPill'),
+    deckNewTileBtn: document.getElementById('deckNewTileBtn'),
+    controlQuickDeckGrid: document.getElementById('controlQuickDeckGrid'),
+    routineTemplateChips: Array.from(document.querySelectorAll('[data-routine-template]')),
     cancelWastePrompt: document.getElementById('cancelWastePrompt'),
     quickWasteSkipBtn: document.getElementById('quickWasteSkipBtn'),
     quickWasteMetersInput: document.getElementById('quickWasteMetersInput'),
     quickWasteNotesInput: document.getElementById('quickWasteNotesInput'),
     quickWasteSaveBtn: document.getElementById('quickWasteSaveBtn'),
     wasteReasonButtons: Array.from(document.querySelectorAll('[data-waste-reason]')),
+    autoCaptureToggle: document.getElementById('autoCaptureToggle'),
     captureScreenshotBtn: document.getElementById('captureScreenshotBtn'),
     screenshotImg: document.getElementById('screenshotImg'),
     screenshotEmpty: document.getElementById('screenshotEmpty'),
@@ -77,10 +142,21 @@
     addMacroForm: document.getElementById('addMacroForm'),
     macroLabelInput: document.getElementById('macroLabelInput'),
     macroTypeSelect: document.getElementById('macroTypeSelect'),
+    macroIconSelect: document.getElementById('macroIconSelect'),
+    macroColorSelect: document.getElementById('macroColorSelect'),
+    macroPinnedCheckbox: document.getElementById('macroPinnedCheckbox'),
     macroHotkeyGroup: document.getElementById('macroHotkeyGroup'),
     macroHotkeyInput: document.getElementById('macroHotkeyInput'),
+    macroFolderGroup: document.getElementById('macroFolderGroup'),
+    macroFolderInput: document.getElementById('macroFolderInput'),
+    pickMacroFolderBtn: document.getElementById('pickMacroFolderBtn'),
+    macroSystemActionGroup: document.getElementById('macroSystemActionGroup'),
+    macroSystemActionSelect: document.getElementById('macroSystemActionSelect'),
     macrosList: document.getElementById('macrosList'),
     seqLabelInput: document.getElementById('seqLabelInput'),
+    seqIconSelect: document.getElementById('seqIconSelect'),
+    seqColorSelect: document.getElementById('seqColorSelect'),
+    seqPinnedCheckbox: document.getElementById('seqPinnedCheckbox'),
     seqStepTypeSelect: document.getElementById('seqStepTypeSelect'),
     seqStepDelayLabel: document.getElementById('seqStepDelayLabel'),
     seqLaunchHint: document.getElementById('seqLaunchHint'),
@@ -299,6 +375,39 @@
     submitSupportTicketBtn: document.getElementById('submitSupportTicketBtn'),
     closeSupportModalBtn: document.getElementById('closeSupportModalBtn'),
     cancelSupportModalBtn: document.getElementById('cancelSupportModalBtn'),
+
+    // Quick Tile Modal (+ Botón)
+    quickTileModalOverlay: document.getElementById('quickTileModalOverlay'),
+    closeQuickTileModalBtn: document.getElementById('closeQuickTileModalBtn'),
+    cancelQuickTileModalBtn: document.getElementById('cancelQuickTileModalBtn'),
+    quickTileForm: document.getElementById('quickTileForm'),
+    qtLabelInput: document.getElementById('qtLabelInput'),
+    qtTypeSelect: document.getElementById('qtTypeSelect'),
+    qtIconPicker: document.getElementById('qtIconPicker'),
+    qtColorPicker: document.getElementById('qtColorPicker'),
+    qtHotkeyGroup: document.getElementById('qtHotkeyGroup'),
+    qtHotkeyInput: document.getElementById('qtHotkeyInput'),
+    qtFolderGroup: document.getElementById('qtFolderGroup'),
+    qtFolderInput: document.getElementById('qtFolderInput'),
+    qtPickFolderBtn: document.getElementById('qtPickFolderBtn'),
+    qtSystemActionGroup: document.getElementById('qtSystemActionGroup'),
+    qtSystemActionSelect: document.getElementById('qtSystemActionSelect'),
+    qtClickHint: document.getElementById('qtClickHint'),
+    qtPinnedCheckbox: document.getElementById('qtPinnedCheckbox'),
+    qtSaveAndCalibBtn: document.getElementById('qtSaveAndCalibBtn'),
+    qtSaveBtn: document.getElementById('qtSaveBtn'),
+
+    // Quick QR Modal
+    quickQrModalOverlay: document.getElementById('quickQrModalOverlay'),
+    closeQuickQrModalBtn: document.getElementById('closeQuickQrModalBtn'),
+    quickQrGenBtn: document.getElementById('quickQrGenBtn'),
+    quickQrTallerFrame: document.getElementById('quickQrTallerFrame'),
+    quickQrShortCode: document.getElementById('quickQrShortCode'),
+    quickQrTallerStatus: document.getElementById('quickQrTallerStatus'),
+    quickQrCopyBtn: document.getElementById('quickQrCopyBtn'),
+    quickQrLanPill: document.getElementById('quickQrLanPill'),
+    quickQrLanFrame: document.getElementById('quickQrLanFrame'),
+    quickQrLanUri: document.getElementById('quickQrLanUri'),
   };
 
   const ctrlKeyEls = Object.fromEntries(
@@ -328,6 +437,10 @@
   let draftSequenceSteps = [];
   let selectedQuickWasteReason = 'cabezal_tapado';
   let activeHfCaptureCleanup = null;
+  let autoCaptureIntervalId = null;
+  let autoCaptureInFlight = false;
+  let qtSelectedIcon = 'zap';
+  let qtSelectedColor = 'cyan';
   let operatorLocked = (() => {
     try {
       return localStorage.getItem('vc_operator_locked') === '1';
@@ -396,6 +509,30 @@
     }
   }
 
+  function isAutoCaptureActive() {
+    return Boolean(els.autoCaptureToggle?.checked) && activeView === 'control' && !document.hidden;
+  }
+
+  function syncAutoCaptureTimer() {
+    if (autoCaptureIntervalId) {
+      clearInterval(autoCaptureIntervalId);
+      autoCaptureIntervalId = null;
+    }
+    if (!isAutoCaptureActive()) return;
+    autoCaptureIntervalId = setInterval(async () => {
+      if (!isAutoCaptureActive() || autoCaptureInFlight) return;
+      autoCaptureInFlight = true;
+      try {
+        const res = await window.letopBridge.captureScreenshot();
+        if (res?.state) renderState(res.state);
+      } catch {
+        // Ignore transient auto-capture failures
+      } finally {
+        autoCaptureInFlight = false;
+      }
+    }, 6000);
+  }
+
   function setActiveView(viewId) {
     activeView = viewId;
     for (const btn of els.navItems) {
@@ -406,6 +543,7 @@
     for (const pane of els.viewPanes) {
       pane.classList.toggle('active', pane.id === `view-${viewId}`);
     }
+    syncAutoCaptureTimer();
     if (appState) {
       renderActiveView(appState, { forceForms: false });
       applyOperatorLockUI();
@@ -571,6 +709,15 @@
       }
     }
 
+    if (els.quickTtsToggleBtn) {
+      const ttsOn = Boolean(state.config?.voiceTtsEnabled);
+      els.quickTtsToggleBtn.textContent = ttsOn ? 'Voz: ON' : 'Voz: OFF';
+      els.quickTtsToggleBtn.setAttribute('aria-pressed', String(ttsOn));
+      els.quickTtsToggleBtn.classList.toggle('btn-tts-active', ttsOn);
+    }
+
+    renderControlQuickDeck(state.config);
+
     // Screenshot preview (skip re-decoding identical base64 payload)
     const shot = state.lastScreenshot;
     if (shot && shot.screenshotDataUrl) {
@@ -633,6 +780,150 @@
     }
   }
 
+  function isMacroReady(m) {
+    if (!m) return false;
+    if (m.type === 'hotkey') return Boolean(m.hotkey);
+    if (m.type === 'open_folder') return Boolean(m.folderPath);
+    if (m.type === 'system_action') return Boolean(m.systemAction);
+    return Boolean(m.point);
+  }
+
+  function describeMacroMeta(m) {
+    if (!m) return '';
+    if (m.type === 'hotkey') return m.hotkey ? `Atajo: ${m.hotkey}` : 'Atajo sin definir';
+    if (m.type === 'open_folder') return m.folderPath ? `Carpeta: ${m.folderPath}` : 'Sin carpeta';
+    if (m.type === 'system_action') return SYSTEM_ACTION_LABELS[m.systemAction] || 'Acción sistema';
+    if (m.point) return `Clic · ${m.point.offsetX},${m.point.offsetY}px`;
+    return 'Pendiente de calibrar';
+  }
+
+  function renderControlQuickDeck(config) {
+    if (!els.controlQuickDeckGrid) return;
+    const macros = (Array.isArray(config?.customMacros) ? config.customMacros : []).filter((m) => m.pinned !== false);
+    const seqs = (Array.isArray(config?.macroSequences) ? config.macroSequences : []).filter((s) => s.pinned !== false);
+    const total = macros.length + seqs.length;
+
+    if (els.controlDeckCountPill) {
+      els.controlDeckCountPill.textContent = `${total} ${total === 1 ? 'botón' : 'botones'}`;
+    }
+
+    const sig = JSON.stringify({
+      operatorLocked,
+      macros: macros.map((m) => [m.id, m.label, m.type, m.icon, m.color, isMacroReady(m), m.hotkey, m.folderPath, m.systemAction]),
+      seqs: seqs.map((s) => [s.id, s.label, s.icon, s.color, s.steps?.length || 0]),
+    });
+    if (!hasRenderChanged('controlQuickDeck', sig)) return;
+
+    if (!total) {
+      els.controlQuickDeckGrid.innerHTML =
+        '<div class="empty-box">Crea un botón personalizado con <strong>+ Nuevo botón</strong> o agrega una rutina sugerida abajo.</div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+
+    for (const m of macros) {
+      const ready = isMacroReady(m);
+      const colorKey = TILE_COLOR_MAP[m.color] ? m.color : 'cyan';
+      const iconKey = TILE_ICON_MAP[m.icon] ? m.icon : 'zap';
+
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = `deck-tile tile-accent-${colorKey}`;
+      tile.title = `${m.label} — ${describeMacroMeta(m)}`;
+
+      const top = document.createElement('div');
+      top.className = 'deck-tile-top';
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'deck-tile-icon';
+      iconWrap.appendChild(createTileIconSvg(iconKey, 18));
+
+      const badge = document.createElement('span');
+      badge.className = `deck-tile-badge ${ready ? 'ready' : 'pending'}`;
+      badge.textContent = ready ? 'Listo' : 'Calibrar';
+
+      top.append(iconWrap, badge);
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'deck-tile-label';
+      labelEl.textContent = m.label;
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'deck-tile-meta';
+      metaEl.textContent = describeMacroMeta(m);
+
+      tile.append(top, labelEl, metaEl);
+      tile.addEventListener('click', async () => {
+        if (!ready) {
+          if (m.type === 'click' && !operatorLocked) {
+            setActiveView('macros');
+            startCalibrationCountdown('macro', m.id, m.label);
+            return;
+          }
+          showToast(`Completa la configuración de "${m.label}" en Macros y Secuencias.`, 'error');
+          return;
+        }
+        tile.disabled = true;
+        try {
+          const res = await window.letopBridge.testCustomMacro(m.id);
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || `"${m.label}" ejecutado.`, res?.ok ? 'success' : 'error');
+        } finally {
+          tile.disabled = false;
+        }
+      });
+      frag.appendChild(tile);
+    }
+
+    for (const seq of seqs) {
+      const colorKey = TILE_COLOR_MAP[seq.color] ? seq.color : 'violet';
+      const iconKey = TILE_ICON_MAP[seq.icon] ? seq.icon : 'sparkles';
+      const stepsLen = Array.isArray(seq.steps) ? seq.steps.length : 0;
+
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = `deck-tile tile-accent-${colorKey}`;
+      tile.title = `Rutina: ${seq.label} (${stepsLen} pasos)`;
+
+      const top = document.createElement('div');
+      top.className = 'deck-tile-top';
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'deck-tile-icon';
+      iconWrap.appendChild(createTileIconSvg(iconKey, 18));
+
+      const badge = document.createElement('span');
+      badge.className = 'deck-tile-badge ready';
+      badge.textContent = `${stepsLen} pasos`;
+
+      top.append(iconWrap, badge);
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'deck-tile-label';
+      labelEl.textContent = seq.label;
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'deck-tile-meta';
+      metaEl.textContent = 'Rutina multi-paso';
+
+      tile.append(top, labelEl, metaEl);
+      tile.addEventListener('click', async () => {
+        tile.disabled = true;
+        try {
+          const res = await window.letopBridge.runSequence(seq.id);
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || `Rutina "${seq.label}" ejecutada.`, res?.ok ? 'success' : 'error');
+        } finally {
+          tile.disabled = false;
+        }
+      });
+      frag.appendChild(tile);
+    }
+
+    els.controlQuickDeckGrid.replaceChildren(frag);
+  }
+
   function renderMacros(config) {
     const macros = Array.isArray(config?.customMacros) ? config.customMacros : [];
     const anyCalibrating = Boolean(activeCalibrationTarget);
@@ -651,17 +942,21 @@
 
         const title = document.createElement('div');
         title.className = 'list-row-title';
-        title.textContent = m.label;
+        const dot = document.createElement('span');
+        dot.className = 'macro-badge-dot';
+        dot.style.backgroundColor = (TILE_COLOR_MAP[m.color] || TILE_COLOR_MAP.cyan).hex;
+        title.append(dot, document.createTextNode(m.label));
+        if (m.pinned !== false) {
+          const pinSpan = document.createElement('span');
+          pinSpan.className = 'pill pill-cyan';
+          pinSpan.style.marginLeft = '8px';
+          pinSpan.textContent = 'Fijado en Control';
+          title.appendChild(pinSpan);
+        }
 
         const meta = document.createElement('div');
         meta.className = 'list-row-meta';
-        if (m.type === 'hotkey') {
-          meta.textContent = `Atajo: ${m.hotkey || 'Sin definir'}`;
-        } else if (m.point) {
-          meta.textContent = `Clic · ${m.point.offsetX},${m.point.offsetY}px`;
-        } else {
-          meta.textContent = 'Pendiente de calibrar';
-        }
+        meta.textContent = `${(TILE_ICON_MAP[m.icon]?.label || 'Rayo')} · ${describeMacroMeta(m)}`;
 
         const countdown = document.createElement('div');
         countdown.className = 'calib-countdown hidden';
@@ -687,7 +982,7 @@
         testBtn.type = 'button';
         testBtn.className = 'btn btn-ghost btn-sm';
         testBtn.textContent = 'Probar';
-        testBtn.disabled = anyCalibrating || (m.type === 'click' ? !m.point : !m.hotkey);
+        testBtn.disabled = anyCalibrating || !isMacroReady(m);
         testBtn.addEventListener('click', async () => {
           testBtn.disabled = true;
           try {
@@ -743,12 +1038,33 @@
     els.maintMacroSelect.value = currentMaint;
   }
 
+  const TARGETLESS_STEP_TYPES = new Set([
+    'wait', 'launch_app', 'focus_app', 'capture_screenshot', 'register_cleaning', 'safe_cleanup',
+  ]);
+  const STEP_TYPE_DISPLAY = {
+    focus_app: 'Enfocar ventana RIP',
+    capture_screenshot: 'Capturar vista previa',
+    register_cleaning: 'Registrar limpieza de cabezal',
+    safe_cleanup: 'Limpieza segura PC',
+  };
+
+  function syncMacroFormInputs() {
+    const type = els.macroTypeSelect?.value || 'click';
+    if (els.macroHotkeyGroup) els.macroHotkeyGroup.classList.toggle('hidden', type !== 'hotkey');
+    if (els.macroFolderGroup) els.macroFolderGroup.classList.toggle('hidden', type !== 'open_folder');
+    if (els.macroSystemActionGroup) els.macroSystemActionGroup.classList.toggle('hidden', type !== 'system_action');
+  }
+
   function syncSequenceTargetInput() {
     const type = els.seqStepTypeSelect.value;
-    if (type === 'wait' || type === 'launch_app') {
+    if (TARGETLESS_STEP_TYPES.has(type)) {
       els.seqStepTargetWrap.classList.add('hidden');
       els.seqLaunchHint.classList.toggle('hidden', type !== 'launch_app');
-      els.seqStepDelayLabel.textContent = type === 'launch_app' ? 'Espera máxima de inicio (ms)' : 'Duración de espera (ms)';
+      els.seqStepDelayLabel.textContent = type === 'launch_app'
+        ? 'Espera máxima de inicio (ms)'
+        : type === 'wait'
+          ? 'Duración de espera (ms)'
+          : 'Espera tras el paso (ms)';
       if (type === 'launch_app' && Number(els.seqStepDelayInput.value) === 800) {
         els.seqStepDelayInput.value = '15000';
       }
@@ -768,7 +1084,7 @@
     els.seqStepTargetInput.classList.add('hidden');
 
     const frag = document.createDocumentFragment();
-    if (type === 'action') {
+    if (type === 'action' || type === 'main') {
       const opts = [
         { value: 'play', label: 'Play / Print' },
         { value: 'pause_resume', label: 'Pausa / Continuar' },
@@ -816,7 +1132,9 @@
           ? `Paso ${idx + 1}: Esperar ${step.delayMs} ms`
           : step.type === 'launch_app'
             ? `Paso ${idx + 1}: Abrir y verificar programa (hasta ${step.waitMs} ms)`
-          : `Paso ${idx + 1}: [${step.type.toUpperCase()}] ${step.displayLabel || step.target} (pausa ${step.delayMs} ms)`;
+            : STEP_TYPE_DISPLAY[step.type]
+              ? `Paso ${idx + 1}: ${STEP_TYPE_DISPLAY[step.type]} (pausa ${step.delayMs} ms)`
+              : `Paso ${idx + 1}: [${step.type.toUpperCase()}] ${step.displayLabel || step.target} (pausa ${step.delayMs} ms)`;
       info.textContent = label;
       const rmBtn = document.createElement('button');
       rmBtn.type = 'button';
@@ -847,10 +1165,20 @@
       info.className = 'list-row-info';
       const title = document.createElement('div');
       title.className = 'list-row-title';
-      title.textContent = seq.label;
+      const dot = document.createElement('span');
+      dot.className = 'macro-badge-dot';
+      dot.style.backgroundColor = (TILE_COLOR_MAP[seq.color] || TILE_COLOR_MAP.violet).hex;
+      title.append(dot, document.createTextNode(seq.label));
+      if (seq.pinned !== false) {
+        const pinSpan = document.createElement('span');
+        pinSpan.className = 'pill pill-cyan';
+        pinSpan.style.marginLeft = '8px';
+        pinSpan.textContent = 'Fijado en Control';
+        title.appendChild(pinSpan);
+      }
       const meta = document.createElement('div');
       meta.className = 'list-row-meta';
-      meta.textContent = `${seq.steps.length} pasos · ${seq.steps.map((s) => (s.type === 'wait' ? `espera ${s.delayMs}ms` : s.type === 'launch_app' ? `inicio verificado ≤${s.waitMs || 15000}ms` : s.target)).join(' → ')}`;
+      meta.textContent = `${seq.steps.length} pasos · ${seq.steps.map((s) => (s.type === 'wait' ? `espera ${s.delayMs}ms` : s.type === 'launch_app' ? `inicio verificado ≤${s.waitMs || 15000}ms` : STEP_TYPE_DISPLAY[s.type] || s.target)).join(' → ')}`;
       info.append(title, meta);
 
       const actions = document.createElement('div');
@@ -1445,6 +1773,45 @@
     }
   }
 
+  function renderQuickQrModal(state) {
+    if (!els.quickQrModalOverlay || els.quickQrModalOverlay.classList.contains('hidden')) return;
+    const qr = state?.qrConnect || {};
+    const showTallerQr = Boolean(qr.active && qr.qrSvg);
+    if (els.quickQrTallerFrame) {
+      els.quickQrTallerFrame.classList.toggle('hidden', !showTallerQr);
+      renderSvgIntoContainer(els.quickQrTallerFrame, showTallerQr ? qr.qrSvg : '');
+    }
+    if (els.quickQrShortCode) {
+      els.quickQrShortCode.classList.toggle('hidden', !showTallerQr);
+      els.quickQrShortCode.textContent = qr.shortCode || 'VC-XXXX';
+    }
+    if (els.quickQrTallerStatus) {
+      els.quickQrTallerStatus.textContent = showTallerQr
+        ? (qr.message || 'Escanea con tu celular para aprobar esta PC al instante.')
+        : (qr.message || 'Pulsa Generar QR para enlazar esta PC en 1 toque.');
+    }
+    if (els.quickQrCopyBtn) {
+      els.quickQrCopyBtn.classList.toggle('hidden', !Boolean(qr.approveUrl));
+      els.quickQrCopyBtn.dataset.approveUrl = qr.approveUrl || '';
+    }
+
+    const lan = state?.lanInfo || {};
+    const showLanQr = Boolean(lan.enabled && lan.qrSvg && lan.qrUri);
+    if (els.quickQrLanPill) {
+      els.quickQrLanPill.textContent = lan.listening ? `Activo :${lan.port}` : (lan.enabled ? 'Sin señal' : 'Inactivo');
+      els.quickQrLanPill.className = lan.listening ? 'pill pill-success' : 'pill pill-neutral';
+    }
+    if (els.quickQrLanFrame) {
+      els.quickQrLanFrame.classList.toggle('hidden', !showLanQr);
+      renderSvgIntoContainer(els.quickQrLanFrame, showLanQr ? lan.qrSvg : '');
+    }
+    if (els.quickQrLanUri) {
+      els.quickQrLanUri.textContent = showLanQr
+        ? String(lan.qrUri).replace(/token=[^&]+/i, 'token=••••')
+        : 'Habilita el servidor LAN en Ajustes para generar QR local.';
+    }
+  }
+
   function renderState(nextState, { forceForms = false } = {}) {
     if (!nextState) return;
     appState = nextState;
@@ -1453,6 +1820,7 @@
     renderRipPresets(nextState);
     renderQrConnectState(nextState);
     renderLanInfo(nextState);
+    renderQuickQrModal(nextState);
     renderUpdateStatus(nextState.updateStatus);
     populateForms(nextState.config, forceForms);
     renderActiveView(nextState, { forceForms });
@@ -2097,6 +2465,74 @@
       }
     });
 
+    if (els.autoCaptureToggle) {
+      els.autoCaptureToggle.addEventListener('change', () => {
+        syncAutoCaptureTimer();
+        if (els.autoCaptureToggle.checked) {
+          showToast('Auto-captura cada 6s activada en Control.', 'info');
+        }
+      });
+      document.addEventListener('visibilitychange', syncAutoCaptureTimer);
+    }
+
+    if (els.quickTtsToggleBtn) {
+      els.quickTtsToggleBtn.addEventListener('click', async () => {
+        const api = window.vcBridge?.toggleTts ? window.vcBridge : window.letopBridge;
+        const res = await api.toggleTts();
+        if (res?.state) renderState(res.state, { forceForms: true });
+        if (res?.ttsEnabled) speakText('Confirmación por voz activada.');
+        showToast(res?.message || 'Estado de voz actualizado.', res?.ok ? 'success' : 'error');
+      });
+    }
+
+    if (els.quickCleanupBtn) {
+      els.quickCleanupBtn.addEventListener('click', async () => {
+        els.quickCleanupBtn.disabled = true;
+        const prevText = els.quickCleanupBtn.textContent;
+        els.quickCleanupBtn.textContent = 'Limpiando...';
+        try {
+          const api = window.vcBridge?.runSafeCleanup ? window.vcBridge : window.letopBridge;
+          const res = await api.runSafeCleanup({ includeRecycleBin: false });
+          if (res?.state) renderState(res.state);
+          if (res?.ok && els.quickCleanupResultBanner && els.quickCleanupResultText) {
+            els.quickCleanupResultText.textContent = `${Number(res.freedMb || 0).toFixed(2)} MB liberados (${res.filesDeleted || 0} archivos, ${res.foldersCleaned || 0} carpetas). Disco libre: ${Number(res.diskFreeAfterGb || 0).toFixed(2)} GB.`;
+            els.quickCleanupResultBanner.classList.remove('hidden');
+          }
+          showToast(
+            res?.ok
+              ? `Limpieza lista: ${Number(res.freedMb || 0).toFixed(2)} MB liberados.`
+              : (res?.message || 'No se pudo completar la limpieza.'),
+            res?.ok ? 'success' : 'error'
+          );
+        } finally {
+          els.quickCleanupBtn.disabled = false;
+          els.quickCleanupBtn.textContent = prevText;
+        }
+      });
+    }
+
+    if (els.closeQuickCleanupBannerBtn && els.quickCleanupResultBanner) {
+      els.closeQuickCleanupBannerBtn.addEventListener('click', () => {
+        els.quickCleanupResultBanner.classList.add('hidden');
+      });
+    }
+
+    for (const chip of els.routineTemplateChips) {
+      chip.addEventListener('click', async () => {
+        const tplKey = chip.dataset.routineTemplate;
+        if (!tplKey) return;
+        chip.disabled = true;
+        try {
+          const api = window.vcBridge?.addRoutineTemplate ? window.vcBridge : window.letopBridge;
+          const res = await api.addRoutineTemplate(tplKey);
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Rutina procesada.', res?.ok ? 'success' : (res?.duplicate ? 'info' : 'error'));
+        } finally {
+          chip.disabled = false;
+        }
+      });
+    }
+
     els.restartAdminBtn.addEventListener('click', async () => {
       const res = await window.letopBridge.restartAsAdmin();
       showToast(res?.message || 'Reiniciando como Administrador...', res?.ok ? 'info' : 'error');
@@ -2129,20 +2565,46 @@
       });
     }
 
-    els.macroTypeSelect.addEventListener('change', () => {
-      els.macroHotkeyGroup.classList.toggle('hidden', els.macroTypeSelect.value !== 'hotkey');
-    });
+    els.macroTypeSelect.addEventListener('change', syncMacroFormInputs);
+    syncMacroFormInputs();
+
+    if (els.pickMacroFolderBtn) {
+      els.pickMacroFolderBtn.addEventListener('click', async () => {
+        const api = window.vcBridge?.pickFolder ? window.vcBridge : window.letopBridge;
+        const res = await api.pickFolder();
+        if (!res?.canceled && res?.folderPath && els.macroFolderInput) {
+          els.macroFolderInput.value = res.folderPath;
+        } else if (res && !res.canceled && res.ok === false) {
+          showToast(res.message || 'Ruta de carpeta inválida.', 'error');
+        }
+      });
+    }
 
     els.addMacroForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const label = els.macroLabelInput.value.trim();
       const type = els.macroTypeSelect.value;
+      const icon = els.macroIconSelect?.value || 'zap';
+      const color = els.macroColorSelect?.value || 'cyan';
+      const pinned = els.macroPinnedCheckbox ? Boolean(els.macroPinnedCheckbox.checked) : true;
       const hotkey = els.macroHotkeyInput.value.trim();
-      const res = await window.letopBridge.saveCustomMacro({ label, type, hotkey });
+      const folderPath = els.macroFolderInput?.value?.trim() || '';
+      const systemAction = els.macroSystemActionSelect?.value || '';
+      const res = await window.letopBridge.saveCustomMacro({
+        label,
+        type,
+        icon,
+        color,
+        pinned,
+        hotkey,
+        folderPath,
+        systemAction,
+      });
       if (res?.state) renderState(res.state);
       if (res?.ok) {
         els.macroLabelInput.value = '';
         els.macroHotkeyInput.value = '';
+        if (els.macroFolderInput) els.macroFolderInput.value = '';
         showToast(`Macro "${label}" agregada.`, 'success');
       } else {
         showToast(res?.message || 'No se pudo agregar la macro.', 'error');
@@ -2165,6 +2627,9 @@
         target = '';
         waitMs = Math.max(1000, delayMs || 15000);
         displayLabel = 'Iniciar aplicación del perfil y verificar ventana';
+      } else if (TARGETLESS_STEP_TYPES.has(type)) {
+        target = '';
+        displayLabel = STEP_TYPE_DISPLAY[type] || type;
       } else if (type === 'hotkey') {
         target = els.seqStepTargetInput.value.trim();
         displayLabel = target;
@@ -2174,7 +2639,7 @@
         displayLabel = opt ? opt.textContent : target;
       }
 
-      if (type !== 'wait' && type !== 'launch_app' && !target) {
+      if (!TARGETLESS_STEP_TYPES.has(type) && !target) {
         showToast('Selecciona o escribe un objetivo válido para el paso.', 'error');
         return;
       }
@@ -2202,7 +2667,13 @@
         delayMs,
         ...(type === 'launch_app' ? { waitMs } : {}),
       }));
-      const res = await window.letopBridge.saveSequence({ label, steps });
+      const res = await window.letopBridge.saveSequence({
+        label,
+        icon: els.seqIconSelect?.value || 'sparkles',
+        color: els.seqColorSelect?.value || 'violet',
+        pinned: els.seqPinnedCheckbox ? Boolean(els.seqPinnedCheckbox.checked) : true,
+        steps,
+      });
       if (res?.state) renderState(res.state);
       if (res?.ok) {
         draftSequenceSteps = [];
@@ -3019,9 +3490,6 @@
     if (els.sidebarSupportBtn) {
       els.sidebarSupportBtn.addEventListener('click', openSupportModal);
     }
-    if (els.controlSupportBtn) {
-      els.controlSupportBtn.addEventListener('click', openSupportModal);
-    }
     if (els.closeSupportModalBtn) {
       els.closeSupportModalBtn.addEventListener('click', closeSupportModal);
     }
@@ -3033,9 +3501,198 @@
         if (ev.target === els.supportModalOverlay) closeSupportModal();
       });
     }
+
+    // Quick Tile Modal (+ Botón)
+    const renderQuickTilePickers = () => {
+      if (els.qtIconPicker) {
+        const frag = document.createDocumentFragment();
+        for (const item of TILE_ICON_OPTIONS) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `picker-chip ${qtSelectedIcon === item.key ? 'active' : ''}`;
+          btn.setAttribute('role', 'radio');
+          btn.setAttribute('aria-checked', String(qtSelectedIcon === item.key));
+          btn.append(createTileIconSvg(item.key, 14), document.createTextNode(item.label));
+          btn.addEventListener('click', () => {
+            qtSelectedIcon = item.key;
+            renderQuickTilePickers();
+          });
+          frag.appendChild(btn);
+        }
+        els.qtIconPicker.replaceChildren(frag);
+      }
+      if (els.qtColorPicker) {
+        const frag = document.createDocumentFragment();
+        for (const item of TILE_COLOR_OPTIONS) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `picker-chip ${qtSelectedColor === item.key ? 'active' : ''}`;
+          btn.setAttribute('role', 'radio');
+          btn.setAttribute('aria-checked', String(qtSelectedColor === item.key));
+          const swatch = document.createElement('span');
+          swatch.className = 'color-swatch';
+          swatch.style.backgroundColor = item.hex;
+          btn.append(swatch, document.createTextNode(item.label));
+          btn.addEventListener('click', () => {
+            qtSelectedColor = item.key;
+            renderQuickTilePickers();
+          });
+          frag.appendChild(btn);
+        }
+        els.qtColorPicker.replaceChildren(frag);
+      }
+    };
+
+    const syncQuickTileTypeFields = () => {
+      const type = els.qtTypeSelect?.value || 'click';
+      if (els.qtHotkeyGroup) els.qtHotkeyGroup.classList.toggle('hidden', type !== 'hotkey');
+      if (els.qtFolderGroup) els.qtFolderGroup.classList.toggle('hidden', type !== 'open_folder');
+      if (els.qtSystemActionGroup) els.qtSystemActionGroup.classList.toggle('hidden', type !== 'system_action');
+      if (els.qtClickHint) els.qtClickHint.classList.toggle('hidden', type !== 'click');
+      if (els.qtSaveAndCalibBtn) els.qtSaveAndCalibBtn.classList.toggle('hidden', type !== 'click');
+    };
+
+    const openQuickTileModal = () => {
+      if (!els.quickTileModalOverlay) return;
+      qtSelectedIcon = 'zap';
+      qtSelectedColor = 'cyan';
+      if (els.qtLabelInput) els.qtLabelInput.value = '';
+      if (els.qtTypeSelect) els.qtTypeSelect.value = 'click';
+      if (els.qtHotkeyInput) els.qtHotkeyInput.value = '';
+      if (els.qtFolderInput) els.qtFolderInput.value = '';
+      if (els.qtPinnedCheckbox) els.qtPinnedCheckbox.checked = true;
+      renderQuickTilePickers();
+      syncQuickTileTypeFields();
+      els.quickTileModalOverlay.classList.remove('hidden');
+      if (els.qtLabelInput) els.qtLabelInput.focus();
+    };
+
+    const closeQuickTileModal = () => {
+      if (els.quickTileModalOverlay) els.quickTileModalOverlay.classList.add('hidden');
+    };
+
+    const submitQuickTile = async ({ calibrateAfter = false } = {}) => {
+      const label = els.qtLabelInput?.value?.trim() || '';
+      const type = els.qtTypeSelect?.value || 'click';
+      const hotkey = els.qtHotkeyInput?.value?.trim() || '';
+      const folderPath = els.qtFolderInput?.value?.trim() || '';
+      const systemAction = els.qtSystemActionSelect?.value || '';
+      const pinned = els.qtPinnedCheckbox ? Boolean(els.qtPinnedCheckbox.checked) : true;
+      const res = await window.letopBridge.saveCustomMacro({
+        label,
+        type,
+        icon: qtSelectedIcon,
+        color: qtSelectedColor,
+        pinned,
+        hotkey,
+        folderPath,
+        systemAction,
+      });
+      if (res?.state) renderState(res.state);
+      if (!res?.ok) {
+        showToast(res?.message || 'No se pudo crear el botón.', 'error');
+        return;
+      }
+      closeQuickTileModal();
+      showToast(`Botón "${label}" guardado.`, 'success');
+      if (calibrateAfter && type === 'click' && res.macro?.id) {
+        setActiveView('macros');
+        startCalibrationCountdown('macro', res.macro.id, res.macro.label);
+      }
+    };
+
+    if (els.quickNewTileBtn) els.quickNewTileBtn.addEventListener('click', openQuickTileModal);
+    if (els.deckNewTileBtn) els.deckNewTileBtn.addEventListener('click', openQuickTileModal);
+    if (els.closeQuickTileModalBtn) els.closeQuickTileModalBtn.addEventListener('click', closeQuickTileModal);
+    if (els.cancelQuickTileModalBtn) els.cancelQuickTileModalBtn.addEventListener('click', closeQuickTileModal);
+    if (els.qtTypeSelect) els.qtTypeSelect.addEventListener('change', syncQuickTileTypeFields);
+    if (els.qtPickFolderBtn) {
+      els.qtPickFolderBtn.addEventListener('click', async () => {
+        const api = window.vcBridge?.pickFolder ? window.vcBridge : window.letopBridge;
+        const res = await api.pickFolder();
+        if (!res?.canceled && res?.folderPath && els.qtFolderInput) {
+          els.qtFolderInput.value = res.folderPath;
+        } else if (res && !res.canceled && res.ok === false) {
+          showToast(res.message || 'Ruta de carpeta inválida.', 'error');
+        }
+      });
+    }
+    if (els.qtSaveAndCalibBtn) {
+      els.qtSaveAndCalibBtn.addEventListener('click', () => submitQuickTile({ calibrateAfter: true }));
+    }
+    if (els.quickTileForm) {
+      els.quickTileForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitQuickTile({ calibrateAfter: false });
+      });
+    }
+    if (els.quickTileModalOverlay) {
+      els.quickTileModalOverlay.addEventListener('click', (ev) => {
+        if (ev.target === els.quickTileModalOverlay) closeQuickTileModal();
+      });
+    }
+
+    // Quick QR Modal (QR Rápido)
+    const closeQuickQrModal = () => {
+      if (els.quickQrModalOverlay) els.quickQrModalOverlay.classList.add('hidden');
+    };
+    const openQuickQrModal = async () => {
+      if (!els.quickQrModalOverlay) return;
+      els.quickQrModalOverlay.classList.remove('hidden');
+      if (appState) renderQuickQrModal(appState);
+      if (!appState?.qrConnect?.active) {
+        const api = window.vcBridge?.startQrConnect ? window.vcBridge : window.letopBridge;
+        try {
+          const res = await api.startQrConnect();
+          if (res?.state) renderState(res.state);
+        } catch {
+          // LAN QR still displays even if offline
+        }
+      }
+    };
+    if (els.quickQrModalBtn) els.quickQrModalBtn.addEventListener('click', openQuickQrModal);
+    if (els.closeQuickQrModalBtn) els.closeQuickQrModalBtn.addEventListener('click', closeQuickQrModal);
+    if (els.quickQrModalOverlay) {
+      els.quickQrModalOverlay.addEventListener('click', (ev) => {
+        if (ev.target === els.quickQrModalOverlay) closeQuickQrModal();
+      });
+    }
+    if (els.quickQrGenBtn) {
+      els.quickQrGenBtn.addEventListener('click', async () => {
+        els.quickQrGenBtn.disabled = true;
+        try {
+          const api = window.vcBridge?.startQrConnect ? window.vcBridge : window.letopBridge;
+          const res = await api.startQrConnect();
+          if (res?.state) renderState(res.state);
+          if (!res?.ok) showToast(res?.message || 'No se pudo generar el QR Taller.', 'error');
+        } finally {
+          els.quickQrGenBtn.disabled = false;
+        }
+      });
+    }
+    if (els.quickQrCopyBtn) {
+      els.quickQrCopyBtn.addEventListener('click', async () => {
+        const url = els.quickQrCopyBtn.dataset.approveUrl || appState?.qrConnect?.approveUrl || '';
+        if (!url) return;
+        try {
+          await navigator.clipboard.writeText(url);
+          showToast('Enlace de aprobación copiado.', 'success');
+        } catch {
+          showToast('No se pudo copiar el enlace.', 'error');
+        }
+      });
+    }
+
     window.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && els.supportModalOverlay && !els.supportModalOverlay.classList.contains('hidden')) {
+      if (ev.key !== 'Escape') return;
+      if (els.supportModalOverlay && !els.supportModalOverlay.classList.contains('hidden')) {
         closeSupportModal();
+      }
+      if (els.quickTileModalOverlay && !els.quickTileModalOverlay.classList.contains('hidden')) {
+        closeQuickTileModal();
+      }
+      if (els.quickQrModalOverlay && !els.quickQrModalOverlay.classList.contains('hidden')) {
+        closeQuickQrModal();
       }
     });
 

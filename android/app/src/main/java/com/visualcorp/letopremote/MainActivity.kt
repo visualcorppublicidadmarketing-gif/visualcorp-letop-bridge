@@ -27,7 +27,9 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.Base64
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
@@ -125,6 +127,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnPlayPrint: MaterialButton
     private lateinit var btnCancelPrint: MaterialButton
     private lateinit var btnPauseAllEmergency: MaterialButton
+    private lateinit var cardQuickDeck: LinearLayout
+    private lateinit var tvQuickDeckCount: TextView
+    private lateinit var llQuickDeckContainer: LinearLayout
     private lateinit var switchVolumeTrigger: SwitchMaterial
     private lateinit var tvStatus: TextView
     private lateinit var tvLatencyBadge: TextView
@@ -388,6 +393,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnPlayPrint = findViewById(R.id.btnPlayPrint)
         btnCancelPrint = findViewById(R.id.btnCancelPrint)
         btnPauseAllEmergency = findViewById(R.id.btnPauseAllEmergency)
+        cardQuickDeck = findViewById(R.id.cardQuickDeck)
+        tvQuickDeckCount = findViewById(R.id.tvQuickDeckCount)
+        llQuickDeckContainer = findViewById(R.id.llQuickDeckContainer)
         switchVolumeTrigger = findViewById(R.id.switchVolumeTrigger)
         tvStatus = findViewById(R.id.tvStatus)
         tvLatencyBadge = findViewById(R.id.tvLatencyBadge)
@@ -1072,6 +1080,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnCancelPrint.isEnabled = canControlTarget
         btnCaptureScreenshot.isEnabled = hasSelectedTarget
 
+        renderQuickDeck(activePrinter, canControlTarget)
         renderQuickPrinterChips(selectedId)
         renderWatchdogBanner()
 
@@ -1321,6 +1330,146 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
     }
 
+    private fun tileIconSymbol(icon: String): String {
+        return when (icon.trim().lowercase(Locale.US)) {
+            "sparkles" -> "✨"
+            "droplets" -> "💧"
+            "play" -> "▶"
+            "pause" -> "⏸"
+            "folder" -> "📁"
+            "wrench" -> "🔧"
+            "zap" -> "⚡"
+            "camera" -> "📷"
+            "sun" -> "☀"
+            "moon" -> "🌙"
+            "printer" -> "🖨"
+            "scissors" -> "✂"
+            "check" -> "✔"
+            "shield" -> "🛡"
+            else -> "⚡"
+        }
+    }
+
+    private fun renderQuickDeck(printer: PrinterNode?, canControlTarget: Boolean) {
+        llQuickDeckContainer.removeAllViews()
+        val pinnedMacros = printer?.customMacros.orEmpty().filter { it.pinned }
+        val pinnedSequences = printer?.macroSequences.orEmpty().filter { it.pinned }
+        val total = pinnedMacros.size + pinnedSequences.size
+        if (printer == null || total == 0) {
+            cardQuickDeck.visibility = View.GONE
+            return
+        }
+
+        cardQuickDeck.visibility = View.VISIBLE
+        tvQuickDeckCount.text = if (total == 1) "1 botón" else "$total botones"
+
+        val density = resources.displayMetrics.density
+        val gapPx = (8 * density).toInt()
+        val tileHeightPx = (56 * density).toInt()
+        val cornerRadiusPx = (14 * density).toInt()
+        val strokePx = (1.5f * density).toInt().coerceAtLeast(1)
+        val tileBg = ColorStateList.valueOf(Color.parseColor("#182235"))
+
+        data class DeckItem(
+            val title: String,
+            val accentColor: Int,
+            val enabled: Boolean,
+            val onClick: () -> Unit
+        )
+
+        val items = mutableListOf<DeckItem>()
+        for (macro in pinnedMacros) {
+            val glyph = tileIconSymbol(macro.icon)
+            val accent = parseOptionalColor(macro.color) ?: Color.parseColor("#06B6D4")
+            val suffix = if (macro.ready) "" else " (Pendiente)"
+            items.add(
+                DeckItem(
+                    title = "$glyph ${macro.label}$suffix",
+                    accentColor = accent,
+                    enabled = canControlTarget && macro.ready,
+                    onClick = {
+                        triggerManualCommand(
+                            action = macro.action.ifBlank { "custom_macro" },
+                            label = macro.label,
+                            macroId = macro.id,
+                            macroLabel = macro.label
+                        )
+                    }
+                )
+            )
+        }
+        for (seq in pinnedSequences) {
+            val glyph = tileIconSymbol(seq.icon)
+            val accent = parseOptionalColor(seq.color) ?: Color.parseColor("#8B5CF6")
+            val stepsTag = if (seq.stepsCount > 0) " (${seq.stepsCount})" else ""
+            items.add(
+                DeckItem(
+                    title = "$glyph ${seq.name}$stepsTag",
+                    accentColor = accent,
+                    enabled = canControlTarget,
+                    onClick = {
+                        triggerManualCommand(
+                            action = "run_sequence",
+                            label = seq.name,
+                            sequenceId = seq.id,
+                            sequenceLabel = seq.name
+                        )
+                    }
+                )
+            )
+        }
+
+        for (rowStart in items.indices step 2) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (rowStart > 0) topMargin = gapPx
+                }
+            }
+            for (col in 0..1) {
+                val idx = rowStart + col
+                if (idx < items.size) {
+                    val item = items[idx]
+                    val btn = MaterialButton(
+                        this,
+                        null,
+                        com.google.android.material.R.attr.materialButtonOutlinedStyle
+                    ).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, tileHeightPx, 1f).apply {
+                            if (col == 0) marginEnd = gapPx / 2 else marginStart = gapPx / 2
+                        }
+                        text = item.title
+                        isAllCaps = false
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                        textSize = 13f
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                        backgroundTintList = tileBg
+                        strokeColor = ColorStateList.valueOf(item.accentColor)
+                        strokeWidth = strokePx
+                        cornerRadius = cornerRadiusPx
+                        isEnabled = item.enabled
+                        alpha = if (item.enabled) 1f else 0.55f
+                        setOnClickListener { item.onClick() }
+                    }
+                    row.addView(btn)
+                } else {
+                    val spacer = View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, tileHeightPx, 1f).apply {
+                            marginStart = gapPx / 2
+                        }
+                    }
+                    row.addView(spacer)
+                }
+            }
+            llQuickDeckContainer.addView(row)
+        }
+    }
+
     private fun renderCustomMacros(printer: PrinterNode?) {
         val macros = printer?.customMacros.orEmpty()
         llMacrosContainer.removeAllViews()
@@ -1341,7 +1490,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     heightPx
                 ).apply { topMargin = topMarginPx }
-                text = macro.label
+                text = "${tileIconSymbol(macro.icon)} ${macro.label}"
                 isAllCaps = false
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
                 textSize = 14f
@@ -1383,7 +1532,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     heightPx
                 ).apply { topMargin = topMarginPx }
-                text = "▶ ${seq.name}$stepsBadge"
+                text = "${tileIconSymbol(seq.icon)} ${seq.name}$stepsBadge"
                 isAllCaps = false
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
                 textSize = 14f
@@ -1559,12 +1708,21 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
     }
 
-    private fun parseOptionalColor(hex: String): Int? {
-        if (hex.isBlank()) return null
-        return try {
-            Color.parseColor(hex)
-        } catch (_: Exception) {
-            null
+    private fun parseOptionalColor(colorOrHex: String): Int? {
+        val cleaned = colorOrHex.trim().lowercase(Locale.US)
+        if (cleaned.isBlank()) return null
+        return when (cleaned) {
+            "cyan" -> Color.parseColor("#06B6D4")
+            "violet" -> Color.parseColor("#8B5CF6")
+            "emerald" -> Color.parseColor("#10B981")
+            "amber" -> Color.parseColor("#F59E0B")
+            "rose" -> Color.parseColor("#F43F5E")
+            "blue" -> Color.parseColor("#3B82F6")
+            else -> try {
+                Color.parseColor(colorOrHex.trim())
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 

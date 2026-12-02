@@ -81,6 +81,11 @@ contextBridge.exposeInMainWorld('letopBridge', {
   cancelQrConnect: () => ipcRenderer.invoke('bridge:cancel-qr-connect'),
   connectWithGoogle: () => ipcRenderer.invoke('bridge:connect-with-google'),
 
+  // v2.6.0 Deck & Routines
+  pickFolder: () => ipcRenderer.invoke('bridge:pick-folder'),
+  toggleTts: () => ipcRenderer.invoke('bridge:toggle-tts'),
+  addRoutineTemplate: (templateKey) => ipcRenderer.invoke('bridge:add-routine-template', templateKey),
+
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -98,4 +103,7 @@ contextBridge.exposeInMainWorld('vcBridge', {
   startQrConnect: () => ipcRenderer.invoke('bridge:start-qr-connect'),
   cancelQrConnect: () => ipcRenderer.invoke('bridge:cancel-qr-connect'),
   connectWithGoogle: () => ipcRenderer.invoke('bridge:connect-with-google'),
+  pickFolder: () => ipcRenderer.invoke('bridge:pick-folder'),
+  toggleTts: () => ipcRenderer.invoke('bridge:toggle-tts'),
+  addRoutineTemplate: (templateKey) => ipcRenderer.invoke('bridge:add-routine-template', templateKey),
 });

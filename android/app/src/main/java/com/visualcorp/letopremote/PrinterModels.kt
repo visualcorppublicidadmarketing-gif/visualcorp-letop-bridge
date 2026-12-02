@@ -7,13 +7,23 @@ data class CustomMacro(
     val id: String,
     val label: String,
     val action: String = "custom_macro",
-    val color: String = ""
+    val type: String = "click",
+    val icon: String = "zap",
+    val color: String = "cyan",
+    val pinned: Boolean = true,
+    val systemAction: String = "",
+    val ready: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("label", label)
         if (action.isNotBlank()) put("action", action)
+        if (type.isNotBlank()) put("type", type)
+        if (icon.isNotBlank()) put("icon", icon)
         if (color.isNotBlank()) put("color", color)
+        put("pinned", pinned)
+        if (systemAction.isNotBlank()) put("systemAction", systemAction)
+        put("ready", ready)
     }
 
     companion object {
@@ -23,30 +33,46 @@ data class CustomMacro(
             val label = obj.safeString("label").ifBlank { obj.safeString("name") }.ifBlank { id }
             if (id.isBlank() && label.isBlank()) return null
             val action = obj.safeString("action").ifBlank { "custom_macro" }
-            val color = obj.safeString("color")
+            val type = obj.safeString("type").ifBlank { "click" }
+            val icon = obj.safeString("icon").ifBlank { "zap" }
+            val color = obj.safeString("color").ifBlank { "cyan" }
+            val pinned = if (obj.has("pinned") && !obj.isNull("pinned")) obj.optBoolean("pinned", true) else true
+            val systemAction = obj.safeString("systemAction")
+            val ready = if (obj.has("ready") && !obj.isNull("ready")) obj.optBoolean("ready", true) else true
             return CustomMacro(
                 id = id.ifBlank { label },
                 label = label,
                 action = action,
-                color = color
+                type = type,
+                icon = icon,
+                color = color,
+                pinned = pinned,
+                systemAction = systemAction,
+                ready = ready
             )
         }
     }
 }
+
+typealias RemoteMacro = CustomMacro
 
 data class MacroSequence(
     val id: String,
     val name: String,
     val description: String = "",
     val stepsCount: Int = 0,
-    val color: String = ""
+    val icon: String = "sparkles",
+    val color: String = "violet",
+    val pinned: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
         if (description.isNotBlank()) put("description", description)
         if (stepsCount > 0) put("stepsCount", stepsCount)
+        if (icon.isNotBlank()) put("icon", icon)
         if (color.isNotBlank()) put("color", color)
+        put("pinned", pinned)
     }
 
     companion object {
@@ -64,16 +90,23 @@ data class MacroSequence(
                 !obj.isNull("stepsCount") -> obj.optInt("stepsCount", 0)
                 else -> 0
             }
+            val icon = obj.safeString("icon").ifBlank { "sparkles" }
+            val color = obj.safeString("color").ifBlank { "violet" }
+            val pinned = if (obj.has("pinned") && !obj.isNull("pinned")) obj.optBoolean("pinned", true) else true
             return MacroSequence(
                 id = id.ifBlank { name },
                 name = name,
                 description = obj.safeString("description").ifBlank { obj.safeString("summary") },
                 stepsCount = stepsCount.coerceAtLeast(0),
-                color = obj.safeString("color")
+                icon = icon,
+                color = color,
+                pinned = pinned
             )
         }
     }
 }
+
+typealias RemoteSequence = MacroSequence
 
 data class WatchdogAlert(
     val id: String = "",

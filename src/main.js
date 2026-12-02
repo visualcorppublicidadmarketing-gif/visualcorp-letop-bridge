@@ -33,7 +33,20 @@ const LAN_DISCOVERY_PORT = 47822;
 const QR_POLL_INTERVAL_MS = 2500;
 const GOOGLE_AUTH_TIMEOUT_MS = 180000;
 const VALID_BUTTON_KEYS = new Set(['play', 'pause_resume', 'cancel']);
-const VALID_STEP_TYPES = new Set(['action', 'macro', 'hotkey', 'wait', 'launch_app']);
+const VALID_TILE_ICONS = new Set([
+  'sparkles', 'droplets', 'play', 'pause', 'folder', 'wrench', 'zap',
+  'camera', 'sun', 'moon', 'printer', 'scissors', 'check', 'shield',
+]);
+const VALID_TILE_COLORS = new Set(['cyan', 'violet', 'emerald', 'amber', 'rose', 'blue']);
+const VALID_MACRO_TYPES = new Set(['click', 'hotkey', 'open_folder', 'system_action']);
+const VALID_SYSTEM_ACTIONS = new Set(['safe_cleanup', 'pause_and_capture', 'hardware_audit']);
+const VALID_STEP_TYPES = new Set([
+  'action', 'main', 'macro', 'hotkey', 'wait', 'launch_app',
+  'capture_screenshot', 'safe_cleanup', 'register_cleaning', 'focus_app',
+]);
+const STEP_TYPES_WITHOUT_TARGET = new Set([
+  'wait', 'launch_app', 'capture_screenshot', 'safe_cleanup', 'register_cleaning', 'focus_app',
+]);
 const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
 const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
@@ -1748,6 +1761,256 @@ function generateQrSvgSync(text, width = 220) {
   return svg;
 }
 
+function sanitizePoint(rawPoint) {
+  if (!rawPoint || typeof rawPoint !== 'object') {
+    return null;
+  }
+  const relX = Number(rawPoint.relX);
+  const relY = Number(rawPoint.relY);
+  if (!Number.isFinite(relX) || !Number.isFinite(relY)) {
+    return null;
+  }
+  const clientWidth = Number.isFinite(Number(rawPoint.clientWidth))
+    ? Number(rawPoint.clientWidth)
+    : Number.isFinite(Number(rawPoint.width))
+      ? Number(rawPoint.width)
+      : null;
+  const clientHeight = Number.isFinite(Number(rawPoint.clientHeight))
+    ? Number(rawPoint.clientHeight)
+    : Number.isFinite(Number(rawPoint.height))
+      ? Number(rawPoint.height)
+      : null;
+
+  return {
+    relX: Number(relX.toFixed(6)),
+    relY: Number(relY.toFixed(6)),
+    offsetX: Number.isFinite(Number(rawPoint.offsetX)) ? Math.round(Number(rawPoint.offsetX)) : null,
+    offsetY: Number.isFinite(Number(rawPoint.offsetY)) ? Math.round(Number(rawPoint.offsetY)) : null,
+    clientWidth,
+    clientHeight,
+    width: clientWidth,
+    height: clientHeight,
+    anchor: rawPoint.anchor === 'relative' ? 'relative' : 'offset',
+    title: rawPoint.title ? String(rawPoint.title) : null,
+    childClassName: rawPoint.childClassName ? String(rawPoint.childClassName) : null,
+    childText: rawPoint.childText ? String(rawPoint.childText) : null,
+    capturedAt: rawPoint.capturedAt ? String(rawPoint.capturedAt) : null,
+  };
+}
+
+function normalizeSafeFolderPath(rawPath) {
+  const cleaned = String(rawPath || '').trim().slice(0, 260);
+  if (!cleaned) return '';
+  if (/(^|[\\/])\.\.([\\/]|$)/.test(cleaned)) {
+    return '';
+  }
+  const normalized = path.normalize(cleaned);
+  if (/(^|[\\/])\.\.([\\/]|$)/.test(normalized)) {
+    return '';
+  }
+  return normalized;
+}
+
+function sanitizeCustomMacro(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = String(raw.id || '').trim() || `mac-${crypto.randomBytes(4).toString('hex')}`;
+  const label = String(raw.label || '').trim().slice(0, 40);
+  if (!label) {
+    return null;
+  }
+  const rawType = String(raw.type || '').trim().toLowerCase();
+  const type = VALID_MACRO_TYPES.has(rawType) ? rawType : 'click';
+  const rawIcon = String(raw.icon || '').trim().toLowerCase();
+  const icon = VALID_TILE_ICONS.has(rawIcon) ? rawIcon : 'zap';
+  const rawColor = String(raw.color || '').trim().toLowerCase();
+  const color = VALID_TILE_COLORS.has(rawColor) ? rawColor : 'cyan';
+  const pinned = raw.pinned === undefined ? true : Boolean(raw.pinned);
+  const rawSystemAction = String(raw.systemAction || '').trim().toLowerCase();
+  const systemAction = type === 'system_action' && VALID_SYSTEM_ACTIONS.has(rawSystemAction) ? rawSystemAction : '';
+
+  return {
+    id,
+    label,
+    type,
+    icon,
+    color,
+    pinned,
+    hotkey: type === 'hotkey' ? String(raw.hotkey || '').trim().slice(0, 40) : '',
+    point: type === 'click' ? sanitizePoint(raw.point) : null,
+    folderPath: type === 'open_folder' ? normalizeSafeFolderPath(raw.folderPath) : '',
+    systemAction,
+  };
+}
+
+function sanitizeSequenceStep(rawStep) {
+  if (!rawStep || typeof rawStep !== 'object') {
+    return null;
+  }
+  const type = String(rawStep.type || '').trim().toLowerCase();
+  if (!VALID_STEP_TYPES.has(type)) {
+    return null;
+  }
+  const target = String(rawStep.target || '').trim().slice(0, 80);
+  const delayMsRaw = Number(rawStep.delayMs);
+  const delayMs = Number.isFinite(delayMsRaw)
+    ? Math.max(0, Math.min(60000, Math.round(delayMsRaw)))
+    : type === 'wait'
+      ? 1000
+      : type === 'launch_app'
+        ? 0
+        : 350;
+  if (!STEP_TYPES_WITHOUT_TARGET.has(type) && !target) {
+    return null;
+  }
+  const waitMsRaw = Number(rawStep.waitMs);
+  const waitMs = Number.isFinite(waitMsRaw)
+    ? Math.max(1000, Math.min(60000, Math.round(waitMsRaw)))
+    : 15000;
+  return {
+    type,
+    target,
+    delayMs,
+    waitMs,
+  };
+}
+
+function sanitizeMacroSequence(rawSeq) {
+  if (!rawSeq || typeof rawSeq !== 'object') {
+    return null;
+  }
+  const id = String(rawSeq.id || '').trim() || `seq-${crypto.randomBytes(4).toString('hex')}`;
+  const label = String(rawSeq.label || '').trim().slice(0, 50);
+  if (!label) {
+    return null;
+  }
+  const rawSteps = Array.isArray(rawSeq.steps) ? rawSeq.steps : [];
+  const steps = rawSteps.map(sanitizeSequenceStep).filter(Boolean).slice(0, 20);
+  if (!steps.length) {
+    return null;
+  }
+  const rawIcon = String(rawSeq.icon || '').trim().toLowerCase();
+  const icon = VALID_TILE_ICONS.has(rawIcon) ? rawIcon : 'sparkles';
+  const rawColor = String(rawSeq.color || '').trim().toLowerCase();
+  const color = VALID_TILE_COLORS.has(rawColor) ? rawColor : 'violet';
+  const pinned = rawSeq.pinned === undefined ? true : Boolean(rawSeq.pinned);
+  return { id, label, icon, color, pinned, steps };
+}
+
+function getPublicMacrosSummary(profile) {
+  return (profile?.customMacros || []).map((m) => {
+    const type = VALID_MACRO_TYPES.has(m?.type) ? m.type : 'click';
+    const ready =
+      type === 'hotkey'
+        ? Boolean(m?.hotkey)
+        : type === 'open_folder'
+          ? Boolean(m?.folderPath)
+          : type === 'system_action'
+            ? VALID_SYSTEM_ACTIONS.has(m?.systemAction)
+            : Boolean(m?.point);
+    return {
+      id: m.id,
+      label: m.label,
+      type,
+      icon: VALID_TILE_ICONS.has(m?.icon) ? m.icon : 'zap',
+      color: VALID_TILE_COLORS.has(m?.color) ? m.color : 'cyan',
+      pinned: m?.pinned === undefined ? true : Boolean(m.pinned),
+      hotkey: m.hotkey || '',
+      systemAction: m.systemAction || '',
+      ready,
+    };
+  });
+}
+
+function getPublicSequencesSummary(profile) {
+  return (profile?.macroSequences || []).map((seq) => ({
+    id: seq.id,
+    label: seq.label,
+    icon: VALID_TILE_ICONS.has(seq?.icon) ? seq.icon : 'sparkles',
+    color: VALID_TILE_COLORS.has(seq?.color) ? seq.color : 'violet',
+    pinned: seq?.pinned === undefined ? true : Boolean(seq.pinned),
+    programProfileId: profile?.id || '',
+    stepsCount: Array.isArray(seq.steps) ? seq.steps.length : 0,
+  }));
+}
+
+const ROUTINE_TEMPLATES = {
+  inicio_turno: {
+    label: 'Inicio de Turno',
+    icon: 'sun',
+    color: 'amber',
+    pinned: true,
+    steps: [
+      { type: 'focus_app', target: '', delayMs: 400 },
+      { type: 'register_cleaning', target: '', delayMs: 400 },
+      { type: 'capture_screenshot', target: '', delayMs: 0 },
+    ],
+  },
+  pausar_y_revisar: {
+    label: 'Pausar y Revisar',
+    icon: 'camera',
+    color: 'cyan',
+    pinned: true,
+    steps: [
+      { type: 'action', target: 'pause_resume', delayMs: 350 },
+      { type: 'capture_screenshot', target: '', delayMs: 0 },
+    ],
+  },
+  fin_turno_seguro: {
+    label: 'Fin de Turno Seguro',
+    icon: 'moon',
+    color: 'violet',
+    pinned: true,
+    steps: [
+      { type: 'register_cleaning', target: '', delayMs: 400 },
+      { type: 'safe_cleanup', target: '', delayMs: 400 },
+      { type: 'capture_screenshot', target: '', delayMs: 0 },
+    ],
+  },
+};
+
+function buildRoutineTemplate(templateKey) {
+  const key = String(templateKey || '').trim().toLowerCase();
+  const tpl = ROUTINE_TEMPLATES[key];
+  if (!tpl) return null;
+  return sanitizeMacroSequence({
+    ...tpl,
+    steps: tpl.steps.map((s) => ({ ...s })),
+  });
+}
+
+function applyRoutineTemplate(existingSequences = [], templateKey, existingMacros = []) {
+  const created = buildRoutineTemplate(templateKey);
+  if (!created) {
+    return { ok: false, duplicate: false, sequence: null, sequences: existingSequences, message: `Plantilla de rutina desconocida: "${templateKey}".` };
+  }
+  const normalizedLabel = created.label.trim().toLowerCase();
+  const duplicateSeq = (Array.isArray(existingSequences) ? existingSequences : []).find(
+    (s) => String(s?.label || '').trim().toLowerCase() === normalizedLabel
+  );
+  const duplicateMacro = (Array.isArray(existingMacros) ? existingMacros : []).find(
+    (m) => String(m?.label || '').trim().toLowerCase() === normalizedLabel
+  );
+  if (duplicateSeq || duplicateMacro) {
+    return {
+      ok: false,
+      duplicate: true,
+      sequence: duplicateSeq || null,
+      sequences: existingSequences,
+      message: `Ya existe una rutina o botón llamado "${created.label}".`,
+    };
+  }
+  const nextSequences = [...(Array.isArray(existingSequences) ? existingSequences : []), created];
+  return {
+    ok: true,
+    duplicate: false,
+    sequence: created,
+    sequences: nextSequences,
+    message: `Rutina "${created.label}" agregada.`,
+  };
+}
+
 module.exports = {
   DEFAULT_SUPABASE_URL,
   DEFAULT_SUPABASE_PUBLISHABLE_KEY,
@@ -1756,6 +2019,12 @@ module.exports = {
   DEFAULT_CONFIG,
   RIP_PRESETS,
   VALID_REMOTE_ACTIONS,
+  VALID_TILE_ICONS,
+  VALID_TILE_COLORS,
+  VALID_MACRO_TYPES,
+  VALID_SYSTEM_ACTIONS,
+  VALID_STEP_TYPES,
+  ROUTINE_TEMPLATES,
   PC_USAGE_ROLES,
   WASTE_REASONS,
   DEFAULT_WATCHDOG_KEYWORDS,
@@ -1763,6 +2032,15 @@ module.exports = {
   resolveSupabaseCredentials,
   buildLanDiscoveryPayload,
   generateQrSvgSync,
+  sanitizePoint,
+  normalizeSafeFolderPath,
+  sanitizeCustomMacro,
+  sanitizeSequenceStep,
+  sanitizeMacroSequence,
+  getPublicMacrosSummary,
+  getPublicSequencesSummary,
+  buildRoutineTemplate,
+  applyRoutineTemplate,
   sanitizeTelemetryRules,
   validateTelemetryRules,
   parseTelemetryWithRules,
@@ -2099,109 +2377,15 @@ function bootstrap() {
     });
   }
 
-  function sanitizePoint(rawPoint) {
-    if (!rawPoint || typeof rawPoint !== 'object') {
-      return null;
-    }
-    const relX = Number(rawPoint.relX);
-    const relY = Number(rawPoint.relY);
-    if (!Number.isFinite(relX) || !Number.isFinite(relY)) {
-      return null;
-    }
-    const clientWidth = Number.isFinite(Number(rawPoint.clientWidth))
-      ? Number(rawPoint.clientWidth)
-      : Number.isFinite(Number(rawPoint.width))
-        ? Number(rawPoint.width)
-        : null;
-    const clientHeight = Number.isFinite(Number(rawPoint.clientHeight))
-      ? Number(rawPoint.clientHeight)
-      : Number.isFinite(Number(rawPoint.height))
-        ? Number(rawPoint.height)
-        : null;
+  const sanitizeMacro = sanitizeCustomMacro;
+  const sanitizeSequence = sanitizeMacroSequence;
 
-    return {
-      relX: Number(relX.toFixed(6)),
-      relY: Number(relY.toFixed(6)),
-      offsetX: Number.isFinite(Number(rawPoint.offsetX)) ? Math.round(Number(rawPoint.offsetX)) : null,
-      offsetY: Number.isFinite(Number(rawPoint.offsetY)) ? Math.round(Number(rawPoint.offsetY)) : null,
-      clientWidth,
-      clientHeight,
-      width: clientWidth,
-      height: clientHeight,
-      anchor: rawPoint.anchor === 'relative' ? 'relative' : 'offset',
-      title: rawPoint.title ? String(rawPoint.title) : null,
-      childClassName: rawPoint.childClassName ? String(rawPoint.childClassName) : null,
-      childText: rawPoint.childText ? String(rawPoint.childText) : null,
-      capturedAt: rawPoint.capturedAt ? String(rawPoint.capturedAt) : null,
-    };
-  }
-
-  function sanitizeMacro(raw) {
-    if (!raw || typeof raw !== 'object') {
-      return null;
-    }
-    const id = String(raw.id || '').trim() || `mac-${crypto.randomBytes(4).toString('hex')}`;
-    const label = String(raw.label || '').trim().slice(0, 40);
-    if (!label) {
-      return null;
-    }
-    const type = raw.type === 'hotkey' ? 'hotkey' : 'click';
-    return {
-      id,
-      label,
-      type,
-      hotkey: type === 'hotkey' ? String(raw.hotkey || '').trim().slice(0, 40) : '',
-      point: type === 'click' ? sanitizePoint(raw.point) : null,
-    };
-  }
-
-  function sanitizeSequenceStep(rawStep) {
-    if (!rawStep || typeof rawStep !== 'object') {
-      return null;
-    }
-    const type = String(rawStep.type || '').trim().toLowerCase();
-    if (!VALID_STEP_TYPES.has(type)) {
-      return null;
-    }
-    const target = String(rawStep.target || '').trim().slice(0, 80);
-    const delayMsRaw = Number(rawStep.delayMs);
-    const delayMs = Number.isFinite(delayMsRaw)
-      ? Math.max(0, Math.min(60000, Math.round(delayMsRaw)))
-      : type === 'wait'
-        ? 1000
-        : type === 'launch_app'
-          ? 0
-          : 350;
-    if (type !== 'wait' && type !== 'launch_app' && !target) {
-      return null;
-    }
-    const waitMsRaw = Number(rawStep.waitMs);
-    const waitMs = Number.isFinite(waitMsRaw)
-      ? Math.max(1000, Math.min(60000, Math.round(waitMsRaw)))
-      : 15000;
-    return {
-      type,
-      target,
-      delayMs,
-      waitMs,
-    };
-  }
-
-  function sanitizeSequence(rawSeq) {
-    if (!rawSeq || typeof rawSeq !== 'object') {
-      return null;
-    }
-    const id = String(rawSeq.id || '').trim() || `seq-${crypto.randomBytes(4).toString('hex')}`;
-    const label = String(rawSeq.label || '').trim().slice(0, 50);
-    if (!label) {
-      return null;
-    }
-    const rawSteps = Array.isArray(rawSeq.steps) ? rawSeq.steps : [];
-    const steps = rawSteps.map(sanitizeSequenceStep).filter(Boolean).slice(0, 20);
-    if (!steps.length) {
-      return null;
-    }
-    return { id, label, steps };
+  function resolveActiveProgramProfile() {
+    return (
+      (config.programProfiles || []).find((item) => item.id === config.activeProgramProfileId) ||
+      (config.programProfiles || [])[0] ||
+      null
+    );
   }
 
   function sanitizeTriggerBinding(raw) {
@@ -3847,28 +4031,28 @@ function bootstrap() {
       return { ok, statusCode: ok ? 200 : 400, message, executedVia: 'lan' };
     } else if (action === 'custom_macro') {
       const macroId = String(body.macroId || '').trim();
-      const macro = (config.customMacros || []).find((m) => m.id === macroId);
-      if (!macro) {
-        ok = false;
-        label = 'Macro LAN';
-        message = `Macro "${macroId}" no encontrada.`;
-      } else {
-        label = macro.label;
-        let res;
-        if (macro.type === 'hotkey') {
-          res = macro.hotkey
-            ? await enqueueWin32Action(() => callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000))
-            : { ok: false, message: `La macro "${macro.label}" no tiene atajo configurado.` };
-        } else {
-          res = macro.point
-            ? await executePointClick(macro.point)
-            : { ok: false, message: `La macro "${macro.label}" no está calibrada.` };
-        }
-        ok = Boolean(res?.ok);
-        if (ok && macro.type === 'click') sessionClicks += 1;
-        message = String(res?.message || (ok ? `Macro "${macro.label}" ejecutada por LAN.` : 'Error ejecutando macro.'));
-        if (ok) notifyRendererTts(`Macro ${macro.label} ejecutada por red local`);
-      }
+      const macroRes = await executeMacroById(macroId, { operatorName, source });
+      ok = Boolean(macroRes.ok);
+      label = macroRes.label || 'Macro LAN';
+      message = macroRes.message;
+      pushPendingLanSyncLog({
+        id: `lan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        operatorName,
+        source,
+        action,
+        label,
+        ok,
+        message,
+      });
+      emitState();
+      return {
+        ok,
+        statusCode: ok ? 200 : 400,
+        message,
+        executedVia: 'lan',
+        ...(macroRes.screenshotDataUrl ? { screenshotDataUrl: macroRes.screenshotDataUrl } : {}),
+      };
     } else {
       const point = config.points?.[action];
       label = action === 'play' ? 'Play / Print' : action === 'pause_resume' ? 'Pausa / Continuar' : 'Cancelar';
@@ -4014,8 +4198,8 @@ function bootstrap() {
             targetTitle: appStatus.title || null,
             targetProcess: appStatus.processName || null,
             calibrated: getCalibratedSummary(),
-            macros: getPublicMacrosSummary(),
-            sequences: getPublicSequencesSummary(),
+            macros: getPublicMacrosSummary(resolveActiveProgramProfile()),
+            sequences: getPublicSequencesSummary(resolveActiveProgramProfile()),
           });
           return;
         }
@@ -5427,16 +5611,7 @@ function bootstrap() {
     }
   }
 
-  function getPublicSequencesSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
-    return (profile?.macroSequences || []).map((seq) => ({
-      id: seq.id,
-      label: seq.label,
-      programProfileId: profile.id,
-      stepsCount: Array.isArray(seq.steps) ? seq.steps.length : 0,
-    }));
-  }
-
-  function getPublicTriggerBindingsSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
+  function getPublicTriggerBindingsSummary(profile = resolveActiveProgramProfile()) {
     return (profile?.triggerBindings || []).filter((binding) => binding.enabled).map((binding) => ({
       id: binding.id,
       label: binding.label,
@@ -5620,6 +5795,7 @@ function bootstrap() {
     return enqueueWin32Action(async () => {
       let completedSteps = 0;
       const totalSteps = seq.steps.length;
+      let capturedScreenshot = null;
 
       for (const step of seq.steps) {
         if (step.type === 'wait') {
@@ -5640,7 +5816,34 @@ function bootstrap() {
                 waitMs: launchSpec.waitMs,
               }, launchSpec.waitMs + 10000)
             : launchSpec;
-        } else if (step.type === 'action') {
+        } else if (step.type === 'focus_app') {
+          stepRes = await callWin32({ mode: 'focus' }, 10000);
+        } else if (step.type === 'capture_screenshot') {
+          const shotRes = await callWin32({ mode: 'screenshot' }, 12000);
+          if (shotRes?.ok && shotRes?.screenshotDataUrl) {
+            lastScreenshot = {
+              screenshotDataUrl: shotRes.screenshotDataUrl,
+              width: shotRes.width || 0,
+              height: shotRes.height || 0,
+              bytes: shotRes.bytes || 0,
+              source: shotRes.source || 'window',
+              capturedAt: shotRes.capturedAt || new Date().toISOString(),
+            };
+            capturedScreenshot = lastScreenshot;
+            stepRes = { ok: true, message: `Captura lista (${shotRes.width}×${shotRes.height}px).` };
+          } else {
+            stepRes = { ok: false, message: shotRes?.message || 'No se pudo capturar la ventana.' };
+          }
+        } else if (step.type === 'safe_cleanup') {
+          stepRes = await runSafeCleanup({ includeRecycleBin: false });
+        } else if (step.type === 'register_cleaning') {
+          stepRes = await executeMaintenanceCleaning({
+            runMacro: Boolean(config.maintenanceMacroId),
+            operatorName,
+            source,
+            insideQueue: true,
+          });
+        } else if (step.type === 'action' || step.type === 'main') {
           const act = String(step.target || '').toLowerCase();
           if (act === 'focus_app') {
             stepRes = await callWin32({ mode: 'focus' }, 10000);
@@ -5666,6 +5869,50 @@ function bootstrap() {
             stepRes = { ok: false, message: `Macro "${step.target}" no encontrada.` };
           } else if (macro.type === 'hotkey') {
             stepRes = await callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000);
+          } else if (macro.type === 'open_folder') {
+            stepRes = await executeOpenFolderMacro(macro);
+          } else if (macro.type === 'system_action') {
+            if (macro.systemAction === 'safe_cleanup') {
+              stepRes = await runSafeCleanup({ includeRecycleBin: false });
+            } else if (macro.systemAction === 'hardware_audit') {
+              const auditRes = await runHardwareAudit();
+              if (!auditRes?.ok || !auditRes.audit) {
+                stepRes = { ok: false, message: auditRes?.message || 'Falló la auditoría de hardware.' };
+              } else {
+                const upRes = await uploadHardwareAuditToSupabase(auditRes.audit);
+                stepRes = { ok: true, message: upRes.ok ? `${auditRes.audit.summary} (subido a Suite)` : auditRes.audit.summary };
+              }
+            } else if (macro.systemAction === 'pause_and_capture') {
+              const pt = config.points?.pause_resume;
+              if (!pt) {
+                stepRes = { ok: false, message: 'El botón "Pausa / Continuar" no está calibrado.' };
+              } else {
+                const clickRes = await executePointClickRaw(pt);
+                if (!clickRes?.ok) {
+                  stepRes = clickRes;
+                } else {
+                  sessionClicks += 1;
+                  await sleep(350);
+                  const shotRes = await callWin32({ mode: 'screenshot' }, 12000);
+                  if (shotRes?.ok && shotRes?.screenshotDataUrl) {
+                    lastScreenshot = {
+                      screenshotDataUrl: shotRes.screenshotDataUrl,
+                      width: shotRes.width || 0,
+                      height: shotRes.height || 0,
+                      bytes: shotRes.bytes || 0,
+                      source: shotRes.source || 'window',
+                      capturedAt: shotRes.capturedAt || new Date().toISOString(),
+                    };
+                    capturedScreenshot = lastScreenshot;
+                    stepRes = { ok: true, message: `Pausa y captura listas (${shotRes.width}×${shotRes.height}px).` };
+                  } else {
+                    stepRes = { ok: true, message: 'Pausa ejecutada (captura no disponible).' };
+                  }
+                }
+              }
+            } else {
+              stepRes = { ok: false, message: 'Acción de sistema no configurada.' };
+            }
           } else if (!macro.point) {
             stepRes = { ok: false, message: `Macro "${macro.label}" sin calibrar.` };
           } else {
@@ -5727,19 +5974,188 @@ function bootstrap() {
         label: seq.label,
         completedSteps,
         totalSteps,
+        ...(capturedScreenshot
+          ? {
+              screenshotDataUrl: capturedScreenshot.screenshotDataUrl,
+              screenshotAvailable: true,
+              width: capturedScreenshot.width,
+              height: capturedScreenshot.height,
+              capturedAt: capturedScreenshot.capturedAt,
+            }
+          : {}),
         message: okMsg,
       };
     });
   }
+  const runSequenceById = executeSequenceById;
 
-  async function executeMaintenanceCleaning({ runMacro = true, operatorName = 'PC Local', source = 'pc' } = {}) {
+  async function executeOpenFolderMacro(macro) {
+    const safePath = normalizeSafeFolderPath(macro?.folderPath);
+    if (!safePath) {
+      return { ok: false, message: `La macro "${macro?.label || ''}" no tiene una carpeta válida configurada.` };
+    }
+    try {
+      const stat = fs.statSync(safePath);
+      if (!stat.isDirectory()) {
+        return { ok: false, message: `La ruta "${safePath}" no es una carpeta válida.` };
+      }
+    } catch {
+      return { ok: false, message: `La carpeta "${safePath}" no existe o no es accesible.` };
+    }
+    try {
+      const openErr = await shell.openPath(safePath);
+      if (openErr) {
+        return { ok: false, message: `No se pudo abrir "${safePath}": ${openErr}` };
+      }
+      return { ok: true, message: `Carpeta abierta: ${safePath}` };
+    } catch (err) {
+      return { ok: false, message: `Error abriendo carpeta: ${err.message}` };
+    }
+  }
+
+  async function executeMacroById(macroId, { operatorName = 'PC Local', source = 'pc' } = {}) {
+    const id = String(macroId || '').trim();
+    const macro = (config.customMacros || []).find((m) => m.id === id);
+    if (!macro) {
+      const msg = `Macro "${id}" no encontrada en "${config.printerName}".`;
+      appendLog('warn', msg);
+      return { ok: false, found: false, macroId: id, label: '', message: msg };
+    }
+
+    let result;
+    if (macro.type === 'hotkey') {
+      if (!macro.hotkey) {
+        result = { ok: false, message: `La macro "${macro.label}" no tiene atajo configurado.` };
+      } else {
+        result = await enqueueWin32Action(() => callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000));
+      }
+    } else if (macro.type === 'open_folder') {
+      result = await executeOpenFolderMacro(macro);
+    } else if (macro.type === 'system_action') {
+      if (macro.systemAction === 'safe_cleanup') {
+        const cleanRes = await runSafeCleanup({ includeRecycleBin: false });
+        result = {
+          ok: Boolean(cleanRes?.ok),
+          message: String(cleanRes?.message || 'Limpieza finalizada.'),
+          freedMb: Number(cleanRes?.freedMb || 0),
+          filesDeleted: Number(cleanRes?.filesDeleted || 0),
+          foldersCleaned: Number(cleanRes?.foldersCleaned || 0),
+        };
+      } else if (macro.systemAction === 'pause_and_capture') {
+        const pausePoint = config.points?.pause_resume;
+        if (!pausePoint || !Number.isFinite(pausePoint.relX) || !Number.isFinite(pausePoint.relY)) {
+          result = { ok: false, message: `El botón "Pausa / Continuar" no está calibrado en "${config.printerName}".` };
+        } else {
+          const clickRes = await executePointClick(pausePoint);
+          if (!clickRes?.ok) {
+            result = {
+              ok: false,
+              uipiBlocked: Boolean(clickRes?.uipiBlocked),
+              message: String(clickRes?.message || 'No se pudo ejecutar Pausa / Continuar.'),
+            };
+          } else {
+            sessionClicks += 1;
+            await sleep(350);
+            const shotRes = await enqueueWin32Action(() => callWin32({ mode: 'screenshot' }, 12000));
+            if (shotRes?.ok && shotRes?.screenshotDataUrl) {
+              lastScreenshot = {
+                screenshotDataUrl: shotRes.screenshotDataUrl,
+                width: shotRes.width || 0,
+                height: shotRes.height || 0,
+                bytes: shotRes.bytes || 0,
+                source: shotRes.source || 'window',
+                capturedAt: shotRes.capturedAt || new Date().toISOString(),
+              };
+              result = {
+                ok: true,
+                screenshotDataUrl: shotRes.screenshotDataUrl,
+                screenshotAvailable: true,
+                width: shotRes.width || 0,
+                height: shotRes.height || 0,
+                capturedAt: lastScreenshot.capturedAt,
+                message: `Pausa ejecutada y captura lista (${shotRes.width}×${shotRes.height}px).`,
+              };
+            } else {
+              result = {
+                ok: true,
+                screenshotDataUrl: '',
+                screenshotAvailable: false,
+                message: `Pausa ejecutada, pero falló la captura: ${shotRes?.message || 'Error'}`,
+              };
+            }
+          }
+        }
+      } else if (macro.systemAction === 'hardware_audit') {
+        const auditRes = await runHardwareAudit();
+        if (!auditRes?.ok || !auditRes.audit) {
+          result = { ok: false, message: String(auditRes?.message || 'No se pudo completar el diagnóstico de hardware.') };
+        } else {
+          const uploadRes = await uploadHardwareAuditToSupabase(auditRes.audit);
+          const audit = auditRes.audit;
+          result = {
+            ok: true,
+            message: uploadRes.ok ? `${audit.summary} (subido a Suite)` : `${audit.summary} (${uploadRes.message})`,
+            overallScore: audit.overallScore,
+            healthGrade: audit.healthGrade,
+            needsUpgrade: audit.needsUpgrade,
+            recommendationsCount: audit.recommendationsCount,
+          };
+        }
+      } else {
+        result = { ok: false, message: `La macro "${macro.label}" no tiene una acción de sistema válida.` };
+      }
+    } else {
+      if (!macro.point) {
+        result = { ok: false, message: `La macro "${macro.label}" no está calibrada todavía.` };
+      } else {
+        result = await executePointClick(macro.point);
+        if (result?.ok) {
+          sessionClicks += 1;
+        }
+      }
+    }
+
+    const ok = Boolean(result?.ok);
+    const message = String(result?.message || (ok ? `Macro "${macro.label}" ejecutada.` : 'Error ejecutando macro.'));
+    lastAction = { action: `macro:${macro.label}`, ok, message, at: new Date().toISOString() };
+    appendLog(ok ? 'success' : 'error', `Macro "${macro.label}": ${message}`);
+    recordAudit({
+      operatorName,
+      source,
+      action: 'custom_macro',
+      label: macro.label,
+      ok,
+      message,
+    });
+    if (ok) {
+      notifyRendererTts(source === 'pc' ? `Macro ${macro.label} ejecutada` : `Macro ${macro.label} ejecutada por ${operatorName}`);
+    }
+    if (macro.type === 'click' || macro.type === 'hotkey' || macro.systemAction === 'pause_and_capture') {
+      await refreshAppStatus({ force: true });
+    }
+    emitState();
+    return {
+      ...result,
+      ok,
+      found: true,
+      macroId: macro.id,
+      label: macro.label,
+      uipiBlocked: Boolean(result?.uipiBlocked),
+      message,
+    };
+  }
+
+  async function executeMaintenanceCleaning({ runMacro = true, operatorName = 'PC Local', source = 'pc', insideQueue = false } = {}) {
     let macroMessage = '';
     if (runMacro && config.maintenanceMacroId) {
       const macro = (config.customMacros || []).find((m) => m.id === config.maintenanceMacroId);
       if (macro) {
-        const res = await enqueueWin32Action(async () => {
+        const runMacroStep = async () => {
           if (macro.type === 'hotkey') {
             return callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000);
+          }
+          if (macro.type === 'open_folder') {
+            return executeOpenFolderMacro(macro);
           }
           if (macro.point) {
             const clickRes = await executePointClickRaw(macro.point);
@@ -5747,7 +6163,8 @@ function bootstrap() {
             return clickRes;
           }
           return { ok: false, message: `La macro "${macro.label}" no está calibrada.` };
-        });
+        };
+        const res = insideQueue ? await runMacroStep() : await enqueueWin32Action(runMacroStep);
         if (!res?.ok) {
           const errMsg = `No se pudo ejecutar limpieza ("${macro.label}"): ${res?.message || 'Error'}`;
           recordAudit({
@@ -5794,16 +6211,6 @@ function bootstrap() {
       pause_resume: Boolean(profilePoints.pause_resume || fallbackPoints.pause_resume),
       cancel: Boolean(profilePoints.cancel || fallbackPoints.cancel),
     };
-  }
-
-  function getPublicMacrosSummary(profile = config.programProfiles.find((item) => item.id === config.activeProgramProfileId)) {
-    return (profile?.customMacros || []).map((m) => ({
-      id: m.id,
-      label: m.label,
-      type: m.type,
-      hotkey: m.hotkey || '',
-      ready: m.type === 'hotkey' ? Boolean(m.hotkey) : Boolean(m.point),
-    }));
   }
 
   function computeBridgeStatus(st) {
@@ -6213,8 +6620,8 @@ function bootstrap() {
         letopTitle: currentStatus.title || null,
         uipiBlocked: Boolean(currentStatus.uipiBlocked),
         calibrated: getCalibratedSummary(),
-        customMacros: getPublicMacrosSummary(),
-        macroSequences: getPublicSequencesSummary(),
+        customMacros: getPublicMacrosSummary(resolveActiveProgramProfile()),
+        macroSequences: getPublicSequencesSummary(resolveActiveProgramProfile()),
         activeAlert: activeAlert ? structuredCloneSafe(activeAlert) : null,
         webcamUrl: config.webcamUrl || '',
         telemetry: buildFullTelemetryPayload(),
@@ -6405,6 +6812,15 @@ function bootstrap() {
         completedSteps: seqResult.completedSteps || 0,
         totalSteps: seqResult.totalSteps || 0,
         uipiBlocked: Boolean(seqResult.uipiBlocked),
+        ...(seqResult.screenshotDataUrl
+          ? {
+              screenshotDataUrl: seqResult.screenshotDataUrl,
+              screenshotAvailable: true,
+              width: seqResult.width || 0,
+              height: seqResult.height || 0,
+              capturedAt: seqResult.capturedAt || new Date().toISOString(),
+            }
+          : {}),
         message: seqResult.message,
       });
       await publishPresence(epoch);
@@ -6530,70 +6946,44 @@ function bootstrap() {
 
     if (action === 'custom_macro') {
       const macroId = String(command.macroId || '').trim();
-      const macro = (config.customMacros || []).find((m) => m.id === macroId);
-      if (!macro) {
-        const msg = `Macro "${macroId}" no encontrada en "${config.printerName}".`;
-        appendLog('warn', msg);
-        await sendAck(epoch, {
-        processingMs: Math.max(0, Date.now() - commandStartedAt),
-          id: commandId || undefined,
-          commandId: commandId || undefined,
-          action,
-          macroId,
-          ok: false,
-          message: msg,
-        });
-        return;
-      }
-
-      let result;
-      if (macro.type === 'hotkey') {
-        if (!macro.hotkey) {
-          result = { ok: false, message: `La macro "${macro.label}" no tiene atajo configurado.` };
-        } else {
-          result = await enqueueWin32Action(() =>
-            callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000)
-          );
-        }
-      } else {
-        if (!macro.point) {
-          result = { ok: false, message: `La macro "${macro.label}" no está calibrada todavía.` };
-        } else {
-          result = await executePointClick(macro.point);
-        }
-      }
-
-      const ok = Boolean(result?.ok);
-      if (ok && macro.type === 'click') {
-        sessionClicks += 1;
-      }
-      const message = String(result?.message || (ok ? `Macro "${macro.label}" ejecutada.` : 'Error ejecutando macro.'));
-      lastAction = { action: `macro:${macro.label}`, ok, message, at: new Date().toISOString() };
-      appendLog(ok ? 'success' : 'error', `Macro "${macro.label}": ${message}`);
-      recordAudit({
-        operatorName,
-        source: sourceLabel,
-        action: 'custom_macro',
-        label: macro.label,
-        ok,
-        message,
-      });
-      if (ok) {
-        notifyRendererTts(`Macro ${macro.label} ejecutada por ${operatorName}`);
-      }
-      await refreshAppStatus({ force: true });
-      emitState();
+      const macroRes = await executeMacroById(macroId, { operatorName, source: sourceLabel });
       await sendAck(epoch, {
         processingMs: Math.max(0, Date.now() - commandStartedAt),
         id: commandId || undefined,
         commandId: commandId || undefined,
         action,
         macroId,
-        ok,
-        uipiBlocked: Boolean(result?.uipiBlocked),
-        message,
+        ok: Boolean(macroRes.ok),
+        uipiBlocked: Boolean(macroRes.uipiBlocked),
+        ...(macroRes.screenshotDataUrl
+          ? {
+              screenshotDataUrl: macroRes.screenshotDataUrl,
+              screenshotAvailable: Boolean(macroRes.screenshotAvailable),
+              width: macroRes.width || 0,
+              height: macroRes.height || 0,
+              capturedAt: macroRes.capturedAt || new Date().toISOString(),
+            }
+          : {}),
+        ...(macroRes.freedMb !== undefined
+          ? {
+              freedMb: macroRes.freedMb,
+              filesDeleted: macroRes.filesDeleted || 0,
+              foldersCleaned: macroRes.foldersCleaned || 0,
+            }
+          : {}),
+        ...(macroRes.overallScore !== undefined
+          ? {
+              overallScore: macroRes.overallScore,
+              healthGrade: macroRes.healthGrade,
+              needsUpgrade: macroRes.needsUpgrade,
+              recommendationsCount: macroRes.recommendationsCount,
+            }
+          : {}),
+        message: macroRes.message,
       });
-      await publishPresence(epoch);
+      if (macroRes.found) {
+        await publishPresence(epoch);
+      }
       return;
     }
 
@@ -8634,24 +9024,34 @@ function bootstrap() {
     ipcMain.handle('bridge:save-macro', async (_event, rawMacro) => {
       const clean = sanitizeMacro(rawMacro);
       if (!clean) {
-        return { ok: false, message: 'Ingresa un nombre válido para la macro.' };
+        return { ok: false, message: 'Ingresa un nombre válido para el botón o macro.' };
       }
       if (clean.type === 'hotkey' && !clean.hotkey) {
         return { ok: false, message: 'Indica el atajo de teclado (ej. Ctrl+P o F5).' };
       }
+      if (clean.type === 'open_folder' && !clean.folderPath) {
+        return { ok: false, message: 'Selecciona una carpeta válida (sin rutas relativas "..").' };
+      }
+      if (clean.type === 'system_action' && !clean.systemAction) {
+        return { ok: false, message: 'Selecciona una acción de sistema válida.' };
+      }
       const list = Array.isArray(config.customMacros) ? [...config.customMacros] : [];
       const existingIdx = list.findIndex((m) => m.id === clean.id);
       if (existingIdx >= 0) {
-        list[existingIdx] = { ...list[existingIdx], ...clean, point: clean.point || list[existingIdx].point };
+        list[existingIdx] = {
+          ...list[existingIdx],
+          ...clean,
+          point: clean.type === 'click' ? (clean.point || list[existingIdx].point) : null,
+        };
       } else {
         list.push(clean);
       }
       persistConfig({ ...config, customMacros: list });
-      appendLog('success', `Macro "${clean.label}" guardada.`);
+      appendLog('success', `Botón "${clean.label}" guardado.`);
       if (realtimeChannel && supabaseState === 'connected') {
         await publishPresence(connectionEpoch);
       }
-      return { ok: true, macro: clean, state: getSnapshot() };
+      return { ok: true, macro: existingIdx >= 0 ? list[existingIdx] : clean, state: getSnapshot() };
     });
 
     ipcMain.handle('bridge:delete-macro', async (_event, macroId) => {
@@ -8714,43 +9114,61 @@ function bootstrap() {
 
     ipcMain.handle('bridge:test-macro', async (_event, macroId) => {
       const id = String(macroId || '').trim();
-      const macro = (config.customMacros || []).find((m) => m.id === id);
-      if (!macro) {
-        return { ok: false, message: 'Macro no encontrada.' };
-      }
+      const res = await executeMacroById(id, { operatorName: 'PC Local', source: 'pc' });
+      return { ...res, state: getSnapshot() };
+    });
 
-      let result;
-      if (macro.type === 'hotkey') {
-        if (!macro.hotkey) {
-          return { ok: false, message: 'La macro no tiene atajo configurado.' };
-        }
-        result = await enqueueWin32Action(() =>
-          callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000)
-        );
-      } else {
-        if (!macro.point) {
-          return { ok: false, message: 'Calibra primero la posición de esta macro.' };
-        }
-        result = await executePointClick(macro.point);
-      }
-
-      const ok = Boolean(result?.ok);
-      if (ok && macro.type === 'click') {
-        sessionClicks += 1;
-      }
-      const message = String(result?.message || (ok ? 'Macro probada.' : 'Falló la prueba de macro.'));
-      recordAudit({
-        operatorName: 'PC Local',
-        source: 'pc',
-        action: 'custom_macro',
-        label: macro.label,
-        ok,
-        message,
+    ipcMain.handle('bridge:pick-folder', async () => {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Seleccionar carpeta para botón rápido',
+        properties: ['openDirectory'],
       });
-      appendLog(ok ? 'success' : 'error', `Prueba macro "${macro.label}": ${message}`);
-      await refreshAppStatus({ force: true });
+      if (result.canceled || !result.filePaths.length) {
+        return { canceled: true, folderPath: '' };
+      }
+      const normalized = normalizeSafeFolderPath(result.filePaths[0]);
+      if (!normalized) {
+        return { canceled: false, folderPath: '', ok: false, message: 'Ruta de carpeta inválida.' };
+      }
+      return { canceled: false, ok: true, folderPath: normalized };
+    });
+
+    ipcMain.handle('bridge:toggle-tts', async () => {
+      const nextEnabled = !Boolean(config.voiceTtsEnabled);
+      persistConfig({ ...config, voiceTtsEnabled: nextEnabled });
+      appendLog('info', `Confirmación por voz (TTS) ${nextEnabled ? 'activada' : 'desactivada'}.`);
       emitState();
-      return { ok, message, state: getSnapshot() };
+      return {
+        ok: true,
+        ttsEnabled: nextEnabled,
+        voiceTtsEnabled: nextEnabled,
+        message: nextEnabled ? 'Voz (TTS) activada.' : 'Voz (TTS) desactivada.',
+        state: getSnapshot(),
+      };
+    });
+
+    ipcMain.handle('bridge:add-routine-template', async (_event, templateKey) => {
+      const applied = applyRoutineTemplate(config.macroSequences || [], templateKey, config.customMacros || []);
+      if (!applied.ok) {
+        return {
+          ok: false,
+          duplicate: Boolean(applied.duplicate),
+          message: applied.message,
+          state: getSnapshot(),
+        };
+      }
+      persistConfig({ ...config, macroSequences: applied.sequences });
+      appendLog('success', applied.message);
+      if (realtimeChannel && supabaseState === 'connected') {
+        await publishPresence(connectionEpoch);
+      }
+      return {
+        ok: true,
+        duplicate: false,
+        sequence: applied.sequence,
+        message: applied.message,
+        state: getSnapshot(),
+      };
     });
 
     ipcMain.handle('bridge:capture-screenshot', async () => {

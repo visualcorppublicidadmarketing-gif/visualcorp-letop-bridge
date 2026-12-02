@@ -142,6 +142,10 @@
               <p id="controlSubtitle" class="view-subtitle">Estado en vivo y acciones rápidas del puente</p>
             </div>
             <div class="header-actions">
+              <button id="quickNewTileBtn" type="button" class="btn btn-primary btn-sm">+ Botón</button>
+              <button id="quickQrModalBtn" type="button" class="btn btn-ghost btn-sm">QR Rápido</button>
+              <button id="quickTtsToggleBtn" type="button" class="btn btn-ghost btn-sm" aria-pressed="false">Voz: OFF</button>
+              <button id="quickCleanupBtn" type="button" class="btn btn-ghost btn-sm">Limpieza PC</button>
               <button id="operatorLockBtn" type="button" class="btn btn-ghost btn-sm btn-lock" aria-pressed="false" title="Bloquear botones destructivos y calibración accidental">
                 <svg class="btn-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="11" width="18" height="11" rx="2" />
@@ -150,7 +154,6 @@
                 <span id="operatorLockLabel">Modo Operador</span>
               </button>
               <button id="quickE2eBtn" type="button" class="btn btn-ghost btn-sm">Probar E2E</button>
-              <button id="controlSupportBtn" type="button" class="btn btn-ghost btn-sm">Reportar a Soporte</button>
               <button id="refreshStatusBtn" type="button" class="btn btn-ghost btn-sm">Verificar estado</button>
               <button id="focusAppBtn" type="button" class="btn btn-ghost btn-sm">Enfocar ventana</button>
               <button id="launchRipBtn" type="button" class="btn btn-blue btn-sm hidden">Relanzar RIP</button>
@@ -158,6 +161,13 @@
           </header>
 
           <div id="e2eQuickResult" class="mono-box hidden" role="status" aria-live="polite"></div>
+          <div id="quickCleanupResultBanner" class="alert-banner alert-info hidden" role="status" aria-live="polite">
+            <div class="alert-copy">
+              <strong>Limpieza Segura PC completada</strong>
+              <p id="quickCleanupResultText">--</p>
+            </div>
+            <button id="closeQuickCleanupBannerBtn" type="button" class="btn btn-ghost btn-sm">Cerrar</button>
+          </div>
 
           <!-- Conditional Connection Health Alert -->
           <div id="connectionBanner" class="alert-banner alert-amber hidden" role="alert">
@@ -257,6 +267,31 @@
             </div>
           </div>
 
+          <!-- Stream Deck Quick Buttons & Multi-Step Routines -->
+          <div id="controlQuickDeckCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Botonera rápida y Rutinas</h2>
+                <p class="card-desc">Botones tipo Stream Deck y rutinas multi-paso del perfil activo (sincronizados con Web y Android).</p>
+              </div>
+              <div class="header-actions">
+                <span id="controlDeckCountPill" class="pill pill-neutral">0 botones</span>
+                <button id="deckNewTileBtn" type="button" class="btn btn-primary btn-sm">+ Nuevo botón</button>
+              </div>
+            </div>
+
+            <div id="controlQuickDeckGrid" class="stream-deck-grid">
+              <div class="empty-box">Crea un botón personalizado o agrega una rutina en 1 clic abajo.</div>
+            </div>
+
+            <div class="routine-templates-row" role="group" aria-label="Plantillas rápidas de rutina">
+              <span class="routine-templates-label">Rutinas 1 clic:</span>
+              <button type="button" class="btn btn-ghost btn-sm routine-template-chip" data-routine-template="inicio_turno">+ Inicio de Turno</button>
+              <button type="button" class="btn btn-ghost btn-sm routine-template-chip" data-routine-template="pausar_y_revisar">+ Pausar y Revisar</button>
+              <button type="button" class="btn btn-ghost btn-sm routine-template-chip" data-routine-template="fin_turno_seguro">+ Fin de Turno Seguro</button>
+            </div>
+          </div>
+
           <!-- Post-Cancel Non-Blocking Waste Prompt -->
           <div id="cancelWastePrompt" class="glass-card hidden" role="region" aria-label="Registrar motivo de cancelación">
             <div class="card-head">
@@ -294,9 +329,16 @@
                 <h2>Vista previa rápida de ventana</h2>
                 <p id="screenshotMeta" class="card-desc">Captura ligera JPEG (máx. 720px) del software de impresión.</p>
               </div>
-              <button id="captureScreenshotBtn" type="button" class="btn btn-primary btn-sm">
-                Capturar vista previa
-              </button>
+              <div class="header-actions">
+                <label class="toggle-row toggle-row-compact" for="autoCaptureToggle" title="Refrescar automáticamente cada 6 segundos mientras Control esté visible">
+                  <input id="autoCaptureToggle" type="checkbox" class="toggle-input" />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Auto (6s)</span>
+                </label>
+                <button id="captureScreenshotBtn" type="button" class="btn btn-primary btn-sm">
+                  Capturar vista previa
+                </button>
+              </div>
             </div>
 
             <div class="preview-stage">
@@ -411,23 +453,80 @@
               </div>
             </div>
 
-            <form id="addMacroForm" class="form-row-wrap" novalidate>
-              <div class="field-grow">
-                <label for="macroLabelInput" class="field-label">Nombre</label>
-                <input id="macroLabelInput" type="text" class="input" placeholder="Ej: Limpieza cabezal" autocomplete="off" />
+            <form id="addMacroForm" class="form-stack" novalidate>
+              <div class="form-row-wrap">
+                <div class="field-grow">
+                  <label for="macroLabelInput" class="field-label">Nombre</label>
+                  <input id="macroLabelInput" type="text" class="input" placeholder="Ej: Limpieza cabezal" autocomplete="off" />
+                </div>
+                <div class="field-fixed">
+                  <label for="macroTypeSelect" class="field-label">Tipo</label>
+                  <select id="macroTypeSelect" class="input select-input">
+                    <option value="click">Clic calibrado</option>
+                    <option value="hotkey">Atajo de teclado</option>
+                    <option value="open_folder">Abrir carpeta</option>
+                    <option value="system_action">Acción de sistema</option>
+                  </select>
+                </div>
+                <div class="field-sm">
+                  <label for="macroIconSelect" class="field-label">Ícono</label>
+                  <select id="macroIconSelect" class="input select-input">
+                    <option value="zap">Rayo</option>
+                    <option value="sparkles">Rutina</option>
+                    <option value="droplets">Limpieza</option>
+                    <option value="play">Play</option>
+                    <option value="pause">Pausa</option>
+                    <option value="folder">Carpeta</option>
+                    <option value="wrench">Herramienta</option>
+                    <option value="camera">Cámara</option>
+                    <option value="sun">Inicio</option>
+                    <option value="moon">Cierre</option>
+                    <option value="printer">Impresora</option>
+                    <option value="scissors">Corte</option>
+                    <option value="check">Check</option>
+                    <option value="shield">Seguridad</option>
+                  </select>
+                </div>
+                <div class="field-sm">
+                  <label for="macroColorSelect" class="field-label">Color</label>
+                  <select id="macroColorSelect" class="input select-input">
+                    <option value="cyan">Cyan</option>
+                    <option value="violet">Violeta</option>
+                    <option value="emerald">Esmeralda</option>
+                    <option value="amber">Ámbar</option>
+                    <option value="rose">Rosa</option>
+                    <option value="blue">Azul</option>
+                  </select>
+                </div>
               </div>
-              <div class="field-fixed">
-                <label for="macroTypeSelect" class="field-label">Tipo</label>
-                <select id="macroTypeSelect" class="input select-input">
-                  <option value="click">Clic calibrado</option>
-                  <option value="hotkey">Atajo de teclado</option>
-                </select>
+
+              <div class="form-row-wrap">
+                <div id="macroHotkeyGroup" class="field-grow hidden">
+                  <label for="macroHotkeyInput" class="field-label">Atajo</label>
+                  <input id="macroHotkeyInput" type="text" class="input mono-input" placeholder="Ctrl+L" autocomplete="off" />
+                </div>
+                <div id="macroFolderGroup" class="field-grow hidden">
+                  <label for="macroFolderInput" class="field-label">Carpeta destino</label>
+                  <div class="input-with-action">
+                    <input id="macroFolderInput" type="text" class="input mono-input" placeholder="D:\Trabajos\RIP" autocomplete="off" />
+                    <button id="pickMacroFolderBtn" type="button" class="btn btn-ghost btn-sm">Elegir...</button>
+                  </div>
+                </div>
+                <div id="macroSystemActionGroup" class="field-grow hidden">
+                  <label for="macroSystemActionSelect" class="field-label">Acción del sistema</label>
+                  <select id="macroSystemActionSelect" class="input select-input">
+                    <option value="safe_cleanup">Limpieza segura de PC</option>
+                    <option value="pause_and_capture">Pausar RIP y capturar pantalla</option>
+                    <option value="hardware_audit">Auditoría de hardware PC</option>
+                  </select>
+                </div>
+                <label class="toggle-row align-end" for="macroPinnedCheckbox">
+                  <input id="macroPinnedCheckbox" type="checkbox" class="toggle-input" checked />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Fijar en Control</span>
+                </label>
+                <button id="addMacroBtn" type="submit" class="btn btn-primary align-end">Agregar</button>
               </div>
-              <div id="macroHotkeyGroup" class="field-fixed hidden">
-                <label for="macroHotkeyInput" class="field-label">Atajo</label>
-                <input id="macroHotkeyInput" type="text" class="input mono-input" placeholder="Ctrl+L" autocomplete="off" />
-              </div>
-              <button id="addMacroBtn" type="submit" class="btn btn-primary align-end">Agregar</button>
             </form>
 
             <div id="macrosList" class="item-list">
@@ -440,7 +539,7 @@
             <div class="card-head">
               <div>
                 <h2>Secuencias Multi-Paso</h2>
-                <p class="card-desc">Encadena acciones, macros, atajos y pausas con ejecución automática paso a paso.</p>
+                <p class="card-desc">Encadena acciones, macros, atajos, capturas, limpieza y pausas paso a paso.</p>
               </div>
             </div>
 
@@ -450,6 +549,41 @@
                   <label for="seqLabelInput" class="field-label">Nombre de la secuencia</label>
                   <input id="seqLabelInput" type="text" class="input" placeholder="Ej: WhatsApp: abrir y elegir contacto" autocomplete="off" />
                 </div>
+                <div class="field-sm">
+                  <label for="seqIconSelect" class="field-label">Ícono</label>
+                  <select id="seqIconSelect" class="input select-input">
+                    <option value="sparkles">Rutina</option>
+                    <option value="sun">Inicio</option>
+                    <option value="moon">Cierre</option>
+                    <option value="camera">Cámara</option>
+                    <option value="droplets">Limpieza</option>
+                    <option value="play">Play</option>
+                    <option value="pause">Pausa</option>
+                    <option value="wrench">Herramienta</option>
+                    <option value="zap">Rayo</option>
+                    <option value="printer">Impresora</option>
+                    <option value="scissors">Corte</option>
+                    <option value="check">Check</option>
+                    <option value="shield">Seguridad</option>
+                    <option value="folder">Carpeta</option>
+                  </select>
+                </div>
+                <div class="field-sm">
+                  <label for="seqColorSelect" class="field-label">Color</label>
+                  <select id="seqColorSelect" class="input select-input">
+                    <option value="violet">Violeta</option>
+                    <option value="cyan">Cyan</option>
+                    <option value="emerald">Esmeralda</option>
+                    <option value="amber">Ámbar</option>
+                    <option value="rose">Rosa</option>
+                    <option value="blue">Azul</option>
+                  </select>
+                </div>
+                <label class="toggle-row align-end" for="seqPinnedCheckbox">
+                  <input id="seqPinnedCheckbox" type="checkbox" class="toggle-input" checked />
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                  <span class="toggle-label">Fijar en Control</span>
+                </label>
               </div>
 
               <div class="step-adder-row">
@@ -461,6 +595,10 @@
                     <option value="hotkey">Atajo de teclado</option>
                     <option value="wait">Pausa (espera)</option>
                     <option value="launch_app">Iniciar y verificar programa</option>
+                    <option value="focus_app">Enfocar ventana RIP</option>
+                    <option value="capture_screenshot">Capturar vista previa</option>
+                    <option value="register_cleaning">Registrar limpieza de cabezal</option>
+                    <option value="safe_cleanup">Limpieza segura PC</option>
                   </select>
                 </div>
                 <div id="seqStepTargetWrap" class="field-grow">
@@ -1497,6 +1635,118 @@
             <button id="submitSupportTicketBtn" type="submit" class="btn btn-primary btn-sm">Enviar ticket</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Quick Tile Modal (+ Botón) -->
+    <div id="quickTileModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="quickTileModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="quickTileModalTitle">Nuevo botón rápido</h2>
+            <p class="card-desc">Crea un botón tipo Stream Deck visible al instante en Control, Web y Android.</p>
+          </div>
+          <button id="closeQuickTileModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+
+        <form id="quickTileForm" class="form-stack" novalidate>
+          <div class="form-row-wrap">
+            <div class="field-grow">
+              <label for="qtLabelInput" class="field-label">Nombre del botón</label>
+              <input id="qtLabelInput" type="text" class="input" maxlength="40" placeholder="Ej: Carpeta Trabajos, Limpieza, Pausar + Foto" required />
+            </div>
+            <div class="field-fixed">
+              <label for="qtTypeSelect" class="field-label">Tipo de acción</label>
+              <select id="qtTypeSelect" class="input select-input">
+                <option value="click">Clic en ventana (calibrar)</option>
+                <option value="hotkey">Atajo de teclado</option>
+                <option value="open_folder">Abrir carpeta</option>
+                <option value="system_action">Acción de sistema</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">Ícono</span>
+            <div id="qtIconPicker" class="picker-chip-grid" role="radiogroup" aria-label="Seleccionar ícono"></div>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">Color de acento</span>
+            <div id="qtColorPicker" class="picker-chip-grid" role="radiogroup" aria-label="Seleccionar color"></div>
+          </div>
+
+          <div id="qtHotkeyGroup" class="field-group hidden">
+            <label for="qtHotkeyInput" class="field-label">Combinación de teclas</label>
+            <input id="qtHotkeyInput" type="text" class="input mono-input" maxlength="40" placeholder="Ej: Ctrl+L o F5" />
+          </div>
+
+          <div id="qtFolderGroup" class="field-group hidden">
+            <label for="qtFolderInput" class="field-label">Carpeta a abrir</label>
+            <div class="input-with-action">
+              <input id="qtFolderInput" type="text" class="input mono-input" maxlength="260" placeholder="Ej: D:\Trabajos\Lonas" />
+              <button id="qtPickFolderBtn" type="button" class="btn btn-ghost btn-sm">Elegir carpeta</button>
+            </div>
+          </div>
+
+          <div id="qtSystemActionGroup" class="field-group hidden">
+            <label for="qtSystemActionSelect" class="field-label">Acción de sistema</label>
+            <select id="qtSystemActionSelect" class="input select-input">
+              <option value="safe_cleanup">Limpieza segura PC (temporales)</option>
+              <option value="pause_and_capture">Pausar RIP y capturar pantalla</option>
+              <option value="hardware_audit">Auditoría de hardware PC</option>
+            </select>
+          </div>
+
+          <p id="qtClickHint" class="hint-text">Al guardar un botón de clic podrás calibrar su posición sobre la ventana en 3 segundos.</p>
+
+          <label class="toggle-row" for="qtPinnedCheckbox">
+            <input id="qtPinnedCheckbox" type="checkbox" class="toggle-input" checked />
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            <span class="toggle-label">Fijar en Botonera rápida de Control</span>
+          </label>
+
+          <div class="form-actions">
+            <button id="cancelQuickTileModalBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+            <button id="qtSaveAndCalibBtn" type="button" class="btn btn-blue btn-sm">Guardar y calibrar (3s)</button>
+            <button id="qtSaveBtn" type="submit" class="btn btn-primary btn-sm">Guardar botón</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Quick QR Modal (QR Rápido) -->
+    <div id="quickQrModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="quickQrModalTitle">
+      <div class="modal-card modal-card-wide glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="quickQrModalTitle">Conexión QR Rápida</h2>
+            <p class="card-desc">Escanea desde tu celular en 2 segundos vía Taller (Nube) o Red Local (Wi-Fi).</p>
+          </div>
+          <button id="closeQuickQrModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+
+        <div class="quick-qr-columns">
+          <div class="quick-qr-box">
+            <div class="card-head">
+              <h3>QR Taller (Nube)</h3>
+              <button id="quickQrGenBtn" type="button" class="btn btn-primary btn-sm">Generar QR</button>
+            </div>
+            <div id="quickQrTallerFrame" class="qr-svg-frame qr-svg-frame-sm hidden"></div>
+            <div id="quickQrShortCode" class="qr-short-code hidden">VC-XXXX</div>
+            <p id="quickQrTallerStatus" class="qr-status-text">Pulsa Generar QR para enlazar esta PC en 1 toque.</p>
+            <button id="quickQrCopyBtn" type="button" class="btn btn-ghost btn-sm hidden">Copiar enlace</button>
+          </div>
+
+          <div class="quick-qr-box">
+            <div class="card-head">
+              <h3>QR Red Local (LAN)</h3>
+              <span id="quickQrLanPill" class="pill pill-neutral">--</span>
+            </div>
+            <div id="quickQrLanFrame" class="qr-svg-frame qr-svg-frame-sm hidden"></div>
+            <p id="quickQrLanUri" class="hint-text mono-input">Sin servidor LAN activo</p>
+          </div>
+        </div>
       </div>
     </div>
 

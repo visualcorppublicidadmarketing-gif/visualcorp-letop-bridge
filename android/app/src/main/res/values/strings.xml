@@ -26,6 +26,8 @@
     <string name="btn_play_print">Play / Imprimir</string>
     <string name="btn_cancel_print">Cancelar</string>
     <string name="btn_pause_all_emergency">Pausar TODAS (%1$d PCs)</string>
+    <string name="section_quick_deck_title">Botonera rápida y Rutinas</string>
+    <string name="section_quick_deck_hint">Macros y rutinas sincronizadas desde la PC</string>
     <string name="switch_volume_quick">Botón físico de volumen</string>
     <string name="switch_volume_quick_hint">Los gestos 1x, 2x y 3x ejecutan las acciones que configures en Ajustes.</string>
     <string name="watchdog_alert_title">Alerta crítica de Watchdog</string>

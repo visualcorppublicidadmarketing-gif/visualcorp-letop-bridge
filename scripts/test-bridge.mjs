@@ -44,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.5.0', 'version debe ser 2.5.0');
+  assert.equal(pkg.version, '2.6.0', 'version debe ser 2.6.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -837,6 +837,134 @@ await runTest('Defaults públicos Supabase, QR SVG y payload UDP VC_DISCOVER (v2
   });
 
   return 'defaults públicos, QR SVG y payload UDP VC_BRIDGE v2.5.0 verificados';
+});
+
+await runTest('Botonera Stream Deck, rutinas multi-paso, resumen público y plantillas (v2.6.0)', () => {
+  assert.equal(bridgeCore.VALID_TILE_ICONS.size, 14, 'VALID_TILE_ICONS debe tener 14 iconos');
+  assert.equal(bridgeCore.VALID_TILE_COLORS.size, 6, 'VALID_TILE_COLORS debe tener 6 colores');
+
+  // open_folder normalizado sin ..
+  const folderOk = bridgeCore.sanitizeCustomMacro({
+    label: 'Trabajos Hoy',
+    type: 'open_folder',
+    folderPath: 'E:/VISUAL CORP/Trabajos//Hoy',
+    icon: 'folder',
+    color: 'emerald',
+    pinned: false,
+  });
+  assert.equal(folderOk.type, 'open_folder');
+  assert.equal(folderOk.icon, 'folder');
+  assert.equal(folderOk.color, 'emerald');
+  assert.equal(folderOk.pinned, false);
+  assert.equal(folderOk.folderPath.includes('..'), false);
+  assert.ok(folderOk.folderPath.length > 0);
+
+  const folderTraversal = bridgeCore.sanitizeCustomMacro({
+    label: 'Traversal',
+    type: 'open_folder',
+    folderPath: 'C:\\Trabajos\\..\\Secretos',
+  });
+  assert.equal(folderTraversal.folderPath, '', 'Rutas con ".." deben rechazarse');
+
+  const folderRelTraversal = bridgeCore.sanitizeCustomMacro({
+    label: 'RelTraversal',
+    type: 'open_folder',
+    folderPath: '../Windows',
+  });
+  assert.equal(folderRelTraversal.folderPath, '', 'Rutas relativas con ".." deben rechazarse');
+
+  // system_action + defaults
+  const sysMacro = bridgeCore.sanitizeCustomMacro({
+    label: 'Pausa y Foto',
+    type: 'system_action',
+    systemAction: 'pause_and_capture',
+    icon: 'camera',
+    color: 'rose',
+  });
+  assert.equal(sysMacro.type, 'system_action');
+  assert.equal(sysMacro.systemAction, 'pause_and_capture');
+  assert.equal(sysMacro.icon, 'camera');
+  assert.equal(sysMacro.color, 'rose');
+  assert.equal(sysMacro.pinned, true);
+
+  const badDefaults = bridgeCore.sanitizeCustomMacro({
+    label: 'Boton Default',
+    type: 'click',
+    icon: 'unknown_icon',
+    color: 'neon_pink',
+    point: { relX: 0.5, relY: 0.5, offsetX: 100, offsetY: 120 },
+  });
+  assert.equal(badDefaults.icon, 'zap');
+  assert.equal(badDefaults.color, 'cyan');
+  assert.equal(badDefaults.pinned, true);
+
+  // sanitizeMacroSequence con nuevos pasos
+  const seq = bridgeCore.sanitizeMacroSequence({
+    label: 'Chequeo Completo',
+    icon: 'shield',
+    color: 'blue',
+    pinned: true,
+    steps: [
+      { type: 'focus_app', delayMs: 250 },
+      { type: 'main', target: 'pause_resume', delayMs: 350 },
+      { type: 'capture_screenshot', delayMs: 200 },
+      { type: 'register_cleaning', delayMs: 200 },
+      { type: 'safe_cleanup', delayMs: 0 },
+    ],
+  });
+  assert.ok(seq, 'La secuencia con los nuevos tipos de paso debe ser válida');
+  assert.equal(seq.icon, 'shield');
+  assert.equal(seq.color, 'blue');
+  assert.equal(seq.pinned, true);
+  assert.equal(seq.steps.length, 5);
+
+  const mockProfile = {
+    id: 'prof-1',
+    customMacros: [folderOk, folderTraversal, sysMacro, badDefaults],
+    macroSequences: [seq],
+  };
+
+  const macrosSummary = bridgeCore.getPublicMacrosSummary(mockProfile);
+  assert.equal(macrosSummary.length, 4);
+  assert.deepEqual(
+    Object.keys(macrosSummary[0]).sort(),
+    ['color', 'hotkey', 'icon', 'id', 'label', 'pinned', 'ready', 'systemAction', 'type'].sort()
+  );
+  assert.equal(macrosSummary[0].ready, true);
+  assert.equal(macrosSummary[1].ready, false);
+  assert.equal(macrosSummary[2].ready, true);
+  assert.equal(macrosSummary[2].systemAction, 'pause_and_capture');
+  assert.equal(macrosSummary[3].ready, true);
+
+  const seqsSummary = bridgeCore.getPublicSequencesSummary(mockProfile);
+  assert.equal(seqsSummary.length, 1);
+  assert.equal(seqsSummary[0].id, seq.id);
+  assert.equal(seqsSummary[0].label, 'Chequeo Completo');
+  assert.equal(seqsSummary[0].icon, 'shield');
+  assert.equal(seqsSummary[0].color, 'blue');
+  assert.equal(seqsSummary[0].pinned, true);
+  assert.equal(seqsSummary[0].stepsCount, 5);
+
+  // Plantillas de rutina y deduplicación por nombre
+  let seqList = [];
+  for (const key of ['inicio_turno', 'pausar_y_revisar', 'fin_turno_seguro']) {
+    const res = bridgeCore.applyRoutineTemplate(seqList, key, []);
+    assert.equal(res.ok, true, `Plantilla "${key}" debe crearse`);
+    assert.equal(res.duplicate, false);
+    seqList = res.sequences;
+  }
+  assert.equal(seqList.length, 3);
+
+  const dupRes = bridgeCore.applyRoutineTemplate(seqList, 'inicio_turno', []);
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.duplicate, true, 'Debe evitar duplicados por nombre');
+  assert.equal(dupRes.sequences.length, 3);
+
+  const dupByMacro = bridgeCore.applyRoutineTemplate([], 'pausar_y_revisar', [{ label: '  pausar y revisar ' }]);
+  assert.equal(dupByMacro.ok, false);
+  assert.equal(dupByMacro.duplicate, true);
+
+  return 'v2.6.0 metadata, open_folder, system_action, summaries y plantillas validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

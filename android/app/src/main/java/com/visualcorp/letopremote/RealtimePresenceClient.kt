@@ -557,6 +557,14 @@ class RealtimePresenceClient(
                         if (sharedValue.isNotBlank()) mergedMeta.put(field, sharedValue)
                     }
                 }
+                if (!mergedMeta.has("customMacros") && !mergedMeta.has("macros")) {
+                    val rootMacros = meta.optJSONArray("customMacros") ?: meta.optJSONArray("macros")
+                    if (rootMacros != null) mergedMeta.put("macros", rootMacros)
+                }
+                if (!mergedMeta.has("macroSequences") && !mergedMeta.has("sequences")) {
+                    val rootSequences = meta.optJSONArray("macroSequences") ?: meta.optJSONArray("sequences")
+                    if (rootSequences != null) mergedMeta.put("sequences", rootSequences)
+                }
 
                 addPresenceNodeLocked(presenceKey, mergedMeta, multiTarget = true)
             }
@@ -586,6 +594,17 @@ class RealtimePresenceClient(
                 val ackPayload = payload.optJSONObject("payload") ?: payload
                 val ack = AckEvent.fromJson(ackPayload)
                 mainHandler.post { listener.onAckReceived(ack) }
+            }
+            innerEvent.equals("screenshot", ignoreCase = true) -> {
+                val shotPayload = payload.optJSONObject("payload") ?: payload
+                val ack = AckEvent.fromJson(shotPayload).copy(
+                    action = shotPayload.safeString("action").ifBlank { "capture_screenshot" },
+                    ok = true,
+                    message = shotPayload.safeString("message").ifBlank { "Captura recibida." }
+                )
+                if (ack.screenshotDataUrl.isNotBlank()) {
+                    mainHandler.post { listener.onAckReceived(ack) }
+                }
             }
             innerEvent.equals("alert", ignoreCase = true) ||
                 innerEvent.equals("watchdog_alert", ignoreCase = true) -> {
