@@ -44,6 +44,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -112,6 +114,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var tvWatchdogTitle: TextView
     private lateinit var tvWatchdogBody: TextView
     private lateinit var btnDismissWatchdog: MaterialButton
+    private lateinit var cardUnpairedGoogleSignIn: LinearLayout
+    private lateinit var btnMandoGoogleSignIn: MaterialButton
     private lateinit var cardActivePrinterSelector: LinearLayout
     private lateinit var tvActivePrinterName: TextView
     private lateinit var tvActivePrinterStateBadge: TextView
@@ -164,10 +168,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnSingleTapAction: MaterialButton
     private lateinit var btnDoubleTapAction: MaterialButton
     private lateinit var btnTripleTapAction: MaterialButton
+    private lateinit var btnGoogleSignIn: MaterialButton
     private lateinit var etSetupPayload: EditText
     private lateinit var btnApplySetup: MaterialButton
+    private lateinit var etOrgId: EditText
+    private lateinit var etBranchId: EditText
+    private lateinit var btnSaveScope: MaterialButton
     private lateinit var etLanHost: EditText
     private lateinit var etLanToken: EditText
+    private lateinit var btnDiscoverLan: MaterialButton
     private lateinit var btnSaveLan: MaterialButton
     private lateinit var btnTestLan: MaterialButton
     private lateinit var etWebUrl: EditText
@@ -267,7 +276,14 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         requestNotificationsPermissionIfNeeded()
 
         tvAppVersion.text = getString(R.string.app_version_label, AppUpdater.getInstalledVersion(this))
+        handleIncomingIntent(intent)
         checkForUpdates(silent = true)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onStart() {
@@ -361,6 +377,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         tvWatchdogTitle = findViewById(R.id.tvWatchdogTitle)
         tvWatchdogBody = findViewById(R.id.tvWatchdogBody)
         btnDismissWatchdog = findViewById(R.id.btnDismissWatchdog)
+        cardUnpairedGoogleSignIn = findViewById(R.id.cardUnpairedGoogleSignIn)
+        btnMandoGoogleSignIn = findViewById(R.id.btnMandoGoogleSignIn)
         cardActivePrinterSelector = findViewById(R.id.cardActivePrinterSelector)
         tvActivePrinterName = findViewById(R.id.tvActivePrinterName)
         tvActivePrinterStateBadge = findViewById(R.id.tvActivePrinterStateBadge)
@@ -410,10 +428,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnSingleTapAction = findViewById(R.id.btnSingleTapAction)
         btnDoubleTapAction = findViewById(R.id.btnDoubleTapAction)
         btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
+        btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn)
         etSetupPayload = findViewById(R.id.etSetupPayload)
         btnApplySetup = findViewById(R.id.btnApplySetup)
+        etOrgId = findViewById(R.id.etOrgId)
+        etBranchId = findViewById(R.id.etBranchId)
+        btnSaveScope = findViewById(R.id.btnSaveScope)
         etLanHost = findViewById(R.id.etLanHost)
         etLanToken = findViewById(R.id.etLanToken)
+        btnDiscoverLan = findViewById(R.id.btnDiscoverLan)
         btnSaveLan = findViewById(R.id.btnSaveLan)
         btnTestLan = findViewById(R.id.btnTestLan)
         etWebUrl = findViewById(R.id.etWebUrl)
@@ -537,8 +560,24 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnDoubleTapAction.setOnClickListener { showVolumeGesturePickerDialog(2) }
         btnTripleTapAction.setOnClickListener { showVolumeGesturePickerDialog(3) }
 
+        btnGoogleSignIn.setOnClickListener { startGoogleSignIn() }
+        btnMandoGoogleSignIn.setOnClickListener { startGoogleSignIn() }
+
         btnApplySetup.setOnClickListener {
-            val rawPayload = etSetupPayload.text.toString()
+            val rawPayload = etSetupPayload.text.toString().trim()
+            if (rawPayload.startsWith("vc-lan://", ignoreCase = true)) {
+                if (configStore.importLanQrUri(rawPayload)) {
+                    etSetupPayload.setText("")
+                    etLanHost.setText(configStore.lanHost)
+                    etLanToken.setText(configStore.lanToken)
+                    renderAllPrinterViews()
+                    setStatus("Configuración LAN importada (${configStore.lanHost}).")
+                    appendLog("Configuración LAN importada desde enlace vc-lan://.", isError = false)
+                } else {
+                    setStatus("Enlace vc-lan:// inválido. Verifica IP, puerto y token.")
+                }
+                return@setOnClickListener
+            }
             val imported = configStore.importSetupPayload(rawPayload)
             if (imported) {
                 etSetupPayload.setText("")
@@ -551,6 +590,27 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             } else {
                 setStatus("Clave inválida. Verifica que comience por vc-impresoras://setup?d=... o vc-letop://setup?d=...")
             }
+        }
+
+        btnSaveScope.setOnClickListener {
+            val orgId = etOrgId.text.toString().trim()
+            val brId = etBranchId.text.toString().trim()
+            val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+            if (!uuidRegex.matches(orgId) || !uuidRegex.matches(brId)) {
+                setStatus("Ingresa UUIDs válidos para organización y sucursal.")
+                return@setOnClickListener
+            }
+            configStore.organizationId = orgId
+            configStore.branchId = brId
+            hasReceivedLiveSnapshot = false
+            refreshConfigUi()
+            realtimeClient.connect()
+            setStatus("Sucursal actualizada; reconectando canal...")
+            appendLog("Sucursal actualizada manualmente.", isError = false)
+        }
+
+        btnDiscoverLan.setOnClickListener {
+            discoverLanBridges()
         }
 
         btnOpenWeb.setOnClickListener {
@@ -1759,8 +1819,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     private fun refreshConfigUi() {
-        if (configStore.isPaired()) {
-            tvPairBadge.text = "Sucursal autorizada"
+        val paired = configStore.isPaired()
+        cardUnpairedGoogleSignIn.visibility = if (paired) View.GONE else View.VISIBLE
+
+        if (paired) {
+            tvPairBadge.text = if (configStore.isGoogleStaffMode()) {
+                "Google Staff · sucursal"
+            } else {
+                "Sucursal autorizada"
+            }
             tvPairBadge.setTextColor(ContextCompat.getColor(this, R.color.brand_cyan_soft))
             if (!VolumeTriggerService.isRunning) {
                 setStatus("Autorizado en canal privado de sucursal.")
@@ -1775,6 +1842,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             setStatus(getString(R.string.status_ready))
         }
 
+        if (configStore.organizationId.isNotEmpty() && etOrgId.text.isNullOrBlank()) {
+            etOrgId.setText(configStore.organizationId)
+        }
+        if (configStore.branchId.isNotEmpty() && etBranchId.text.isNullOrBlank()) {
+            etBranchId.setText(configStore.branchId)
+        }
         if (configStore.webUrl.isNotEmpty() && etWebUrl.text.isNullOrBlank()) {
             etWebUrl.setText(configStore.webUrl)
         }
@@ -1792,6 +1865,125 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         switchTtsEnabled.isChecked = configStore.ttsEnabled
         suppressTtsSwitchEvents = false
         refreshGestureButtonLabels()
+    }
+
+    private fun startGoogleSignIn() {
+        val randomBytes = ByteArray(32)
+        SecureRandom().nextBytes(randomBytes)
+        val flags = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+        val codeVerifier = Base64.encodeToString(randomBytes, flags)
+        val digest = MessageDigest.getInstance("SHA-256").digest(codeVerifier.toByteArray(Charsets.US_ASCII))
+        val codeChallenge = Base64.encodeToString(digest, flags)
+        configStore.pendingPkceVerifier = codeVerifier
+
+        val authUrl = Uri.parse("${configStore.supabaseUrl}/auth/v1/authorize")
+            .buildUpon()
+            .appendQueryParameter("provider", "google")
+            .appendQueryParameter("redirect_to", "visualcorp-remote://auth/callback")
+            .appendQueryParameter("code_challenge", codeChallenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .build()
+
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, authUrl))
+            setStatus("Abriendo Google para iniciar sesión…")
+        } catch (_: ActivityNotFoundException) {
+            setStatus("No se encontró un navegador instalado para continuar con Google.")
+        } catch (_: Exception) {
+            setStatus("No se pudo iniciar el acceso con Google.")
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        val scheme = data.scheme.orEmpty().lowercase(Locale.ROOT)
+        if (scheme == "vc-lan") {
+            intent.data = null
+            if (configStore.importLanQrUri(data.toString())) {
+                etLanHost.setText(configStore.lanHost)
+                etLanToken.setText(configStore.lanToken)
+                renderAllPrinterViews()
+                setStatus("PC LAN configurada: ${configStore.lanHost}")
+                appendLog("LAN directa configurada desde QR (${configStore.lanHost}).", isError = false)
+            } else {
+                setStatus("El QR LAN no contiene una dirección o token válido.")
+            }
+            return
+        }
+
+        if (scheme == "visualcorp-remote" && data.host.equals("auth", ignoreCase = true)) {
+            intent.data = null
+            val oauthError = data.getQueryParameter("error_description")
+                ?: data.getQueryParameter("error")
+                ?: ""
+            if (oauthError.isNotBlank()) {
+                setStatus("Inicio con Google cancelado: $oauthError")
+                appendLog("Error OAuth Google: $oauthError", isError = true)
+                return
+            }
+            val code = data.getQueryParameter("code")?.trim().orEmpty()
+            val verifier = configStore.pendingPkceVerifier
+            if (code.isBlank() || verifier.isBlank()) {
+                setStatus("No se recibió código PKCE válido de Google.")
+                return
+            }
+            btnGoogleSignIn.isEnabled = false
+            btnMandoGoogleSignIn.isEnabled = false
+            setStatus("Completando acceso con Google y buscando tu sucursal…")
+            DeviceEnrollmentClient.exchangeGooglePkceAndDiscoverScope(
+                configStore = configStore,
+                authCode = code,
+                codeVerifier = verifier
+            ) { ok, detail ->
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    btnGoogleSignIn.isEnabled = true
+                    btnMandoGoogleSignIn.isEnabled = true
+                    if (ok) {
+                        hasReceivedLiveSnapshot = false
+                        etOrgId.setText(configStore.organizationId)
+                        etBranchId.setText(configStore.branchId)
+                        refreshConfigUi()
+                        realtimeClient.connect()
+                        ImpresorasWidgetProvider.refreshAllWidgets(this)
+                        setStatus(detail)
+                        appendLog(detail, isError = false)
+                    } else {
+                        setStatus(detail)
+                        appendLog(detail, isError = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun discoverLanBridges() {
+        btnDiscoverLan.isEnabled = false
+        setStatus("Buscando PCs de impresión en Wi‑Fi local…")
+        LanDiscoveryClient.discover { bridges ->
+            if (isFinishing || isDestroyed) return@discover
+            btnDiscoverLan.isEnabled = true
+            if (bridges.isEmpty()) {
+                setStatus("No se encontraron PCs en el Wi‑Fi local. Verifica que el servidor LAN esté activo en Windows.")
+                appendLog("Búsqueda LAN Wi-Fi sin resultados.", isError = false)
+                return@discover
+            }
+            val labels = bridges.map { it.displayTitle() }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("PCs encontradas en Wi‑Fi (${bridges.size})")
+                .setItems(labels) { _, which ->
+                    val chosen = bridges[which]
+                    val host = "${chosen.ip}:${chosen.lanPort}"
+                    configStore.lanHost = host
+                    etLanHost.setText(host)
+                    renderAllPrinterViews()
+                    val msg = "IP LAN seleccionada: $host (${chosen.printerName.ifBlank { chosen.hostname }})."
+                    setStatus(msg)
+                    appendLog(msg, isError = false)
+                }
+                .setNegativeButton(R.string.confirm_cancel_negative, null)
+                .show()
+        }
     }
 
     private fun syncSwitchState(running: Boolean) {

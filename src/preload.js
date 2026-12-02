@@ -76,6 +76,11 @@ contextBridge.exposeInMainWorld('letopBridge', {
   regenerateLanToken: () => ipcRenderer.invoke('bridge:regenerate-lan-token'),
   toggleLanServer: (payload) => ipcRenderer.invoke('bridge:toggle-lan-server', payload),
 
+  // v2.5.0 frictionless connection
+  startQrConnect: () => ipcRenderer.invoke('bridge:start-qr-connect'),
+  cancelQrConnect: () => ipcRenderer.invoke('bridge:cancel-qr-connect'),
+  connectWithGoogle: () => ipcRenderer.invoke('bridge:connect-with-google'),
+
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -90,4 +95,7 @@ contextBridge.exposeInMainWorld('vcBridge', {
   saveHardwareUsage: (payload) => ipcRenderer.invoke('bridge:save-hardware-usage', payload),
   runSafeCleanup: (options) => ipcRenderer.invoke('bridge:run-safe-cleanup', options),
   submitSupportTicket: (payload) => ipcRenderer.invoke('bridge:submit-support-ticket', payload),
+  startQrConnect: () => ipcRenderer.invoke('bridge:start-qr-connect'),
+  cancelQrConnect: () => ipcRenderer.invoke('bridge:cancel-qr-connect'),
+  connectWithGoogle: () => ipcRenderer.invoke('bridge:connect-with-google'),
 });

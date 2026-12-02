@@ -18,6 +18,7 @@ const { StringDecoder } = require('string_decoder');
 const { execFile, spawn } = require('child_process');
 const WebSocket = require('ws');
 const { createClient } = require('@supabase/supabase-js');
+const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
 
@@ -25,6 +26,12 @@ const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalT
 
 const APP_USER_MODEL_ID = 'com.visualcorp.letopbridge';
 const APP_DISPLAY_NAME = 'Visual Corp Impresoras';
+const DEFAULT_SUPABASE_URL = 'https://iomdmclkimfmvlzcrkyz.supabase.co';
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_3NXz4lgwzTae9dC2S5NMLA_EOFQedMc';
+const SUITE_APP_BASE_URL = 'https://visualcorp-suite.vercel.app';
+const LAN_DISCOVERY_PORT = 47822;
+const QR_POLL_INTERVAL_MS = 2500;
+const GOOGLE_AUTH_TIMEOUT_MS = 180000;
 const VALID_BUTTON_KEYS = new Set(['play', 'pause_resume', 'cancel']);
 const VALID_STEP_TYPES = new Set(['action', 'macro', 'hotkey', 'wait', 'launch_app']);
 const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
@@ -492,8 +499,8 @@ const DEFAULT_CONFIG = {
   organizationId: '',
   branchId: '',
   printerName: '',
-  supabaseUrl: '',
-  supabaseKey: '',
+  supabaseUrl: DEFAULT_SUPABASE_URL,
+  supabaseKey: DEFAULT_SUPABASE_PUBLISHABLE_KEY,
   pairCode: '',
   ripPresetId: 'letop_galaxy',
   targetProfile: {
@@ -592,17 +599,17 @@ function validateDurableCommandSourceIdentity(row) {
   }
   const controllerId = String(row?.controller_device_id || '').trim();
   const requestedBy = String(row?.requested_by || '').trim();
+  if (controllerId && !isUuid(controllerId)) {
+    return { ok: false, message: 'El dispositivo de control no es válido.' };
+  }
   if (source === 'web') {
-    if (controllerId && !isUuid(controllerId)) {
-      return { ok: false, message: 'El dispositivo de control no es válido.' };
-    }
     if (!isUuid(requestedBy)) {
       return { ok: false, message: 'El usuario solicitante web no es válido.' };
     }
     return { ok: true };
   }
-  if (!isUuid(controllerId)) {
-    return { ok: false, message: 'El dispositivo de control no es válido.' };
+  if (!controllerId && !isUuid(requestedBy)) {
+    return { ok: false, message: 'El dispositivo de control o usuario solicitante no es válido.' };
   }
   return { ok: true };
 }
@@ -1695,13 +1702,67 @@ function getLanIpv4Addresses() {
   }
 }
 
+function resolveSupabaseCredentials(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const supabaseUrl = String(src.supabaseUrl || '').trim().replace(/\/+$/, '') || DEFAULT_SUPABASE_URL;
+  const supabaseKey = String(src.supabaseKey || '').trim() || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+  return { supabaseUrl, supabaseKey };
+}
+
+function buildLanDiscoveryPayload({ hostname = os.hostname(), printerName = '', ips = [], lanPort = 47821, version = '' } = {}) {
+  const cleanIps = Array.isArray(ips) ? ips.map((ip) => String(ip || '').trim()).filter(Boolean) : [];
+  return {
+    type: 'VC_BRIDGE',
+    hostname: String(hostname || os.hostname()).trim(),
+    printerName: String(printerName || '').trim(),
+    ip: cleanIps[0] || '',
+    ips: cleanIps,
+    lanPort: Number(lanPort || 47821),
+    version: String(version || '').trim(),
+  };
+}
+
+function generateQrSvgSync(text, width = 220) {
+  const value = String(text || '').trim();
+  if (!value) return '';
+  let svg = '';
+  try {
+    QRCode.toString(
+      value,
+      {
+        type: 'svg',
+        margin: 2,
+        width,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      },
+      (err, out) => {
+        if (!err && typeof out === 'string') {
+          svg = out.trim();
+        }
+      }
+    );
+  } catch {
+    return '';
+  }
+  return svg;
+}
+
 module.exports = {
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+  SUITE_APP_BASE_URL,
+  LAN_DISCOVERY_PORT,
+  DEFAULT_CONFIG,
   RIP_PRESETS,
   VALID_REMOTE_ACTIONS,
   PC_USAGE_ROLES,
   WASTE_REASONS,
   DEFAULT_WATCHDOG_KEYWORDS,
   DEFAULT_TELEMETRY_RULES,
+  resolveSupabaseCredentials,
+  buildLanDiscoveryPayload,
+  generateQrSvgSync,
   sanitizeTelemetryRules,
   validateTelemetryRules,
   parseTelemetryWithRules,
@@ -1759,6 +1820,22 @@ function bootstrap() {
   let watchdogTimer = null;
   let updateTimer = null;
   let lanServer = null;
+  let lanDiscoverySocket = null;
+  let qrPollTimer = null;
+  let qrConnectState = {
+    active: false,
+    status: 'idle',
+    sessionId: '',
+    shortCode: '',
+    approveUrl: '',
+    qrSvg: '',
+    expiresAt: '',
+    message: '',
+  };
+  let activeQrSession = null;
+  let activeGoogleLoopbackCleanup = null;
+  let cachedLanQrKey = '';
+  let cachedLanQrSvg = '';
   let connectionEpoch = 0;
   let reconnectAttempts = 0;
   let pendingDeviceNameSync = false;
@@ -2458,8 +2535,8 @@ function bootstrap() {
       organizationId: String(src.organizationId || '').trim(),
       branchId: String(src.branchId || '').trim(),
       printerName,
-      supabaseUrl: String(src.supabaseUrl || '').trim().replace(/\/+$/, ''),
-      supabaseKey: String(src.supabaseKey || '').trim(),
+      supabaseUrl: resolveSupabaseCredentials(src).supabaseUrl,
+      supabaseKey: resolveSupabaseCredentials(src).supabaseKey,
       pairCode: '',
       ripPresetId: activeProfile.ripPresetId,
       activeProgramProfileId: activeProfile.id,
@@ -2884,14 +2961,33 @@ function bootstrap() {
       wasteStats: computeWasteStats(config.wasteLog),
       shiftStatus: computeTodayShiftStatus(config.shiftChecklists),
       handsFreeStatus: structuredCloneSafe(handsFreeStatus),
-      lanInfo: {
-        enabled: Boolean(config.lanServerEnabled),
-        port: Number(config.lanPort || 47821),
-        token: String(config.lanToken || ''),
-        ips: getLanIpv4Addresses(),
-        listening: Boolean(lanServer && lanServer.listening),
-        pendingSyncCount: Array.isArray(config.pendingLanSyncLogs) ? config.pendingLanSyncLogs.length : 0,
-      },
+      qrConnect: structuredCloneSafe(qrConnectState),
+      lanInfo: (() => {
+        const ips = getLanIpv4Addresses();
+        const port = Number(config.lanPort || 47821);
+        const token = String(config.lanToken || '');
+        const primaryIp = ips[0] || '';
+        const qrUri = primaryIp && token ? `vc-lan://${primaryIp}:${port}?token=${encodeURIComponent(token)}` : '';
+        if (qrUri && qrUri !== cachedLanQrKey) {
+          cachedLanQrKey = qrUri;
+          cachedLanQrSvg = generateQrSvgSync(qrUri, 176);
+        } else if (!qrUri) {
+          cachedLanQrKey = '';
+          cachedLanQrSvg = '';
+        }
+        return {
+          enabled: Boolean(config.lanServerEnabled),
+          port,
+          discoveryPort: LAN_DISCOVERY_PORT,
+          token,
+          ips,
+          listening: Boolean(lanServer && lanServer.listening),
+          discoveryListening: Boolean(lanDiscoverySocket),
+          qrUri,
+          qrSvg: cachedLanQrSvg,
+          pendingSyncCount: Array.isArray(config.pendingLanSyncLogs) ? config.pendingLanSyncLogs.length : 0,
+        };
+      })(),
       defaultTelemetryRules: DEFAULT_TELEMETRY_RULES,
       logs: logs.slice(0, 80),
     };
@@ -3823,7 +3919,62 @@ function bootstrap() {
     res.end(payload);
   }
 
+  function stopLanDiscoverySocket() {
+    if (!lanDiscoverySocket) return;
+    const sock = lanDiscoverySocket;
+    lanDiscoverySocket = null;
+    try {
+      sock.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
+
+  function startLanDiscoverySocket() {
+    if (!config.lanServerEnabled) return;
+    if (lanDiscoverySocket) return;
+    try {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      sock.on('message', (msg, rinfo) => {
+        try {
+          const text = msg.toString('utf8').trim();
+          if (!text || !text.startsWith('VC_DISCOVER')) return;
+          const payload = buildLanDiscoveryPayload({
+            hostname: os.hostname(),
+            printerName: config.printerName,
+            ips: getLanIpv4Addresses(),
+            lanPort: Number(config.lanPort || 47821),
+            version: app.getVersion(),
+          });
+          const buf = Buffer.from(JSON.stringify(payload), 'utf8');
+          sock.send(buf, 0, buf.length, rinfo.port, rinfo.address, () => {});
+        } catch {
+          // Ignore malformed discovery packet
+        }
+      });
+      sock.on('error', (err) => {
+        appendLog('warn', `Auto-descubrimiento UDP (${LAN_DISCOVERY_PORT}) no disponible: ${err.message}`);
+        if (lanDiscoverySocket === sock) {
+          lanDiscoverySocket = null;
+        }
+        try {
+          sock.close();
+        } catch {
+          // Ignore close error
+        }
+      });
+      sock.bind(LAN_DISCOVERY_PORT, '0.0.0.0', () => {
+        lanDiscoverySocket = sock;
+        appendLog('info', `Auto-descubrimiento LAN UDP escuchando en puerto ${LAN_DISCOVERY_PORT}.`);
+        emitState();
+      });
+    } catch (err) {
+      appendLog('warn', `No se pudo iniciar socket UDP ${LAN_DISCOVERY_PORT}: ${err.message}`);
+    }
+  }
+
   function stopLanServer() {
+    stopLanDiscoverySocket();
     if (!lanServer) return Promise.resolve();
     const srv = lanServer;
     lanServer = null;
@@ -3838,8 +3989,10 @@ function bootstrap() {
 
   function startLanServer() {
     if (!config.lanServerEnabled) {
+      stopLanDiscoverySocket();
       return Promise.resolve({ ok: true, listening: false });
     }
+    startLanDiscoverySocket();
     if (lanServer && lanServer.listening) {
       return Promise.resolve({ ok: true, listening: true, port: Number(config.lanPort || 47821) });
     }
@@ -3997,6 +4150,572 @@ function bootstrap() {
     }, DEVICE_HEARTBEAT_INTERVAL_MS);
   }
 
+  async function applyBridgeEnrollmentSession({
+    supabaseUrl,
+    supabaseKey,
+    organizationId,
+    branchId,
+    printerId,
+    deviceId,
+    accessToken,
+    refreshToken,
+    sourceLabel = 'clave de emparejamiento',
+  }) {
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+      throw new Error('Windows no ofrece almacenamiento cifrado. No se guardará la sesión del dispositivo.');
+    }
+    const cleanOrgId = String(organizationId || '').trim();
+    const cleanBranchId = String(branchId || '').trim();
+    const cleanPrinterId = String(printerId || '').trim();
+    const cleanDeviceId = String(deviceId || config.deviceId || '').trim();
+    const cleanAccessToken = String(accessToken || '').trim();
+    const cleanRefreshToken = String(refreshToken || '').trim();
+    const resolvedCreds = resolveSupabaseCredentials({ supabaseUrl, supabaseKey });
+
+    if (!isUuid(cleanOrgId) || !isUuid(cleanBranchId) || !isUuid(cleanDeviceId) || (cleanPrinterId && !isUuid(cleanPrinterId))) {
+      throw new Error('El servicio no devolvió organización, sucursal y dispositivo válidos; la impresora puede quedar pendiente de asignación.');
+    }
+    if (cleanDeviceId !== config.deviceId) {
+      throw new Error('El ID del dispositivo no coincide con el equipo que solicitó la conexión.');
+    }
+    if (!cleanAccessToken || !cleanRefreshToken) {
+      throw new Error('El servicio no emitió una sesión propia del dispositivo.');
+    }
+
+    await teardownSupabase();
+    clearEncryptedAuthSession();
+    const sameScope = config.organizationId === cleanOrgId && config.branchId === cleanBranchId;
+    const existingTargets = sameScope && Array.isArray(config.printerTargets) ? config.printerTargets : [];
+    const priorTarget = cleanPrinterId
+      ? existingTargets.find((target) => target.printerId === cleanPrinterId)
+      : null;
+    const keepLegacyProfile = !cleanPrinterId || (sameScope && config.printerId === cleanPrinterId);
+    const localProfiles = priorTarget?.programProfiles?.length
+      ? structuredCloneSafe(priorTarget.programProfiles)
+      : keepLegacyProfile
+        ? structuredCloneSafe(config.programProfiles)
+        : retainLocalProgramProfiles([]);
+    const localActiveProfileId = localProfiles.some((profile) => profile.id === (priorTarget?.activeProgramProfileId || config.activeProgramProfileId))
+      ? (priorTarget?.activeProgramProfileId || config.activeProgramProfileId)
+      : localProfiles[0].id;
+    const localPrinterId = cleanPrinterId || (keepLegacyProfile ? config.printerId : '') || generatePrinterId();
+    const localPrinterName = String(config.printerName || os.hostname()).trim();
+    const enrollmentTarget = {
+      targetId: '',
+      printerId: localPrinterId,
+      printerName: localPrinterName,
+      assetCode: '',
+      assigned: false,
+      activeProgramProfileId: localActiveProfileId,
+      programProfiles: localProfiles,
+      metrics: keepLegacyProfile ? structuredCloneSafe(config.metrics) : null,
+    };
+
+    await teardownSupabase();
+    persistConfig({
+      ...config,
+      supabaseUrl: resolvedCreds.supabaseUrl,
+      supabaseKey: resolvedCreds.supabaseKey,
+      organizationId: cleanOrgId,
+      branchId: cleanBranchId,
+      printerId: localPrinterId,
+      printerName: localPrinterName,
+      targetId: '',
+      activePrinterTargetId: localPrinterId,
+      printerTargets: [enrollmentTarget],
+      programProfiles: localProfiles,
+      activeProgramProfileId: localActiveProfileId,
+      deviceId: cleanDeviceId,
+      pairCode: '',
+    });
+
+    supabaseClient = createAuthenticatedSupabaseClient();
+    const { data: sessionData, error: sessionError } = await supabaseClient.auth.setSession({
+      access_token: cleanAccessToken,
+      refresh_token: cleanRefreshToken,
+    });
+    if (sessionError || !sessionData?.session) {
+      clearEncryptedAuthSession();
+      supabaseClient = null;
+      throw new Error(`No se pudo guardar la sesión cifrada del puente: ${sessionError?.message || 'sesión vacía'}`);
+    }
+    appendLog('success', `Dispositivo Windows conectado vía ${sourceLabel} en sucursal ${cleanBranchId}.`);
+    reconnectAttempts = 0;
+    consecutiveHeartbeatFailures = 0;
+    lastAuthDecryptFailed = false;
+    pendingDeviceNameSync = false;
+    await connectSupabase();
+    emitState();
+    return config;
+  }
+
+  function extractEnrollmentSessionFromResponse(result) {
+    const sessionSource = result?.supabaseSession && typeof result.supabaseSession === 'object'
+      ? { ...result, ...result.supabaseSession }
+      : result;
+    return normalizeEnrollmentResponse(sessionSource);
+  }
+
+  function clearQrPollTimer() {
+    if (qrPollTimer) {
+      clearTimeout(qrPollTimer);
+      qrPollTimer = null;
+    }
+  }
+
+  function cancelQrConnect({ silent = false, status = 'idle', message = '' } = {}) {
+    clearQrPollTimer();
+    activeQrSession = null;
+    qrConnectState = {
+      active: false,
+      status,
+      sessionId: '',
+      shortCode: '',
+      approveUrl: '',
+      qrSvg: '',
+      expiresAt: '',
+      message,
+    };
+    if (!silent) emitState();
+    return { ok: true, state: getSnapshot() };
+  }
+
+  function scheduleQrPoll() {
+    clearQrPollTimer();
+    if (isQuitting || !activeQrSession) return;
+    const currentSession = activeQrSession;
+    qrPollTimer = setTimeout(async () => {
+      qrPollTimer = null;
+      if (isQuitting || !activeQrSession || activeQrSession !== currentSession) return;
+
+      if (currentSession.expiresAt) {
+        const expMs = Date.parse(currentSession.expiresAt);
+        if (Number.isFinite(expMs) && Date.now() >= expMs) {
+          cancelQrConnect({
+            status: 'expired',
+            message: 'El código QR expiró. Genera uno nuevo para continuar.',
+          });
+          appendLog('warn', 'Sesión QR expirada antes de aprobarse.');
+          return;
+        }
+      }
+
+      try {
+        const response = await fetch(`${currentSession.supabaseUrl}/functions/v1/printer-device-qr-auth`, {
+          method: 'POST',
+          headers: {
+            apikey: currentSession.supabaseKey,
+            Authorization: `Bearer ${currentSession.supabaseKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            action: 'poll',
+            sessionId: currentSession.sessionId,
+            pollToken: currentSession.pollToken,
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+
+        let result = {};
+        try {
+          result = await response.json();
+        } catch {
+          result = {};
+        }
+
+        if (!activeQrSession || activeQrSession !== currentSession) return;
+
+        if (response.status === 404 || response.status === 410) {
+          cancelQrConnect({
+            status: 'expired',
+            message: String(result?.message || 'La sesión QR expiró o fue cancelada.'),
+          });
+          return;
+        }
+
+        if (!response.ok) {
+          scheduleQrPoll();
+          return;
+        }
+
+        const status = String(result?.status || '').trim().toLowerCase();
+        if (status === 'approved') {
+          const normalized = extractEnrollmentSessionFromResponse(result);
+          clearQrPollTimer();
+          activeQrSession = null;
+          await applyBridgeEnrollmentSession({
+            supabaseUrl: result?.supabaseUrl || result?.supabase_url || currentSession.supabaseUrl,
+            supabaseKey: result?.anonKey || result?.anon_key || result?.supabaseKey || result?.supabase_key || currentSession.supabaseKey,
+            organizationId: normalized.organizationId,
+            branchId: normalized.branchId,
+            printerId: normalized.printerId,
+            deviceId: normalized.deviceId || config.deviceId,
+            accessToken: normalized.accessToken,
+            refreshToken: normalized.refreshToken,
+            sourceLabel: 'QR de Taller',
+          });
+          qrConnectState = {
+            active: false,
+            status: 'approved',
+            sessionId: currentSession.sessionId,
+            shortCode: qrConnectState.shortCode,
+            approveUrl: qrConnectState.approveUrl,
+            qrSvg: '',
+            expiresAt: currentSession.expiresAt,
+            message: 'PC conectada correctamente mediante QR.',
+          };
+          emitState();
+          return;
+        }
+
+        if (status === 'expired' || status === 'rejected' || status === 'cancelled') {
+          cancelQrConnect({
+            status: status === 'expired' ? 'expired' : 'error',
+            message: String(result?.message || (status === 'expired' ? 'El código QR expiró.' : 'Solicitud rechazada.')),
+          });
+          return;
+        }
+      } catch {
+        // Retry silently on transient network hiccups
+      }
+      scheduleQrPoll();
+    }, QR_POLL_INTERVAL_MS);
+  }
+
+  async function startQrConnect() {
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+      throw new Error('Windows no ofrece almacenamiento cifrado. No se puede iniciar el enlace QR.');
+    }
+    cancelQrConnect({ silent: true });
+
+    const { supabaseUrl, supabaseKey } = resolveSupabaseCredentials(config);
+    let response;
+    try {
+      response = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'start',
+          deviceId: config.deviceId,
+          hostname: os.hostname(),
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (error) {
+      throw new Error(`No se pudo iniciar la sesión QR: ${error.message}`);
+    }
+
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error('El servicio QR devolvió una respuesta inválida.');
+    }
+    if (!response.ok) {
+      throw new Error(String(result?.message || result?.error || `Error al iniciar QR (HTTP ${response.status}).`));
+    }
+
+    const sessionId = String(result?.sessionId || result?.session_id || '').trim();
+    const shortCode = String(result?.shortCode || result?.short_code || '').trim();
+    const pollToken = String(result?.pollToken || result?.poll_token || '').trim();
+    const expiresAt = String(result?.expiresAt || result?.expires_at || '').trim();
+    const approveUrl = String(result?.approveUrl || result?.approve_url || '').trim() ||
+      `${SUITE_APP_BASE_URL}/operaciones/herramientas/control-impresora?aprobar_pc=${encodeURIComponent(sessionId)}&codigo=${encodeURIComponent(shortCode)}`;
+
+    if (!sessionId || !pollToken) {
+      throw new Error('El servicio QR no devolvió identificador de sesión válido.');
+    }
+
+    const qrSvg = generateQrSvgSync(approveUrl, 220);
+    if (!qrSvg) {
+      throw new Error('No se pudo generar el código QR SVG.');
+    }
+
+    activeQrSession = {
+      sessionId,
+      pollToken,
+      supabaseUrl,
+      supabaseKey,
+      expiresAt,
+    };
+    qrConnectState = {
+      active: true,
+      status: 'pending',
+      sessionId,
+      shortCode,
+      approveUrl,
+      qrSvg,
+      expiresAt,
+      message: 'Esperando aprobación desde celular o web...',
+    };
+    emitState();
+    scheduleQrPoll();
+    appendLog('info', `Sesión QR iniciada (${shortCode || sessionId}).`);
+    return {
+      ok: true,
+      sessionId,
+      shortCode,
+      approveUrl,
+      qrSvg,
+      expiresAt,
+      state: getSnapshot(),
+    };
+  }
+
+  function buildGoogleLoopbackHtml({ ok, title, subtitle }) {
+    const badgeColor = ok ? '#22c55e' : '#ef4444';
+    const safeTitle = String(title || '').replace(/[<>&"]/g, '');
+    const safeSubtitle = String(subtitle || '').replace(/[<>&"]/g, '');
+    return `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${safeTitle} · Visual Corp</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at top right, #082f49, #05080f 65%);
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding: 24px;
+      }
+      .card {
+        max-width: 440px;
+        width: 100%;
+        padding: 32px 28px;
+        border-radius: 20px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+        text-align: center;
+      }
+      .dot {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 18px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        background: ${badgeColor}22;
+        border: 1px solid ${badgeColor}66;
+        color: ${badgeColor};
+        font-size: 26px;
+        font-weight: 700;
+      }
+      h1 { margin: 0 0 10px; font-size: 21px; font-weight: 700; }
+      p { margin: 0; color: #94a3b8; font-size: 14px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="dot">${ok ? '✓' : '!'}</div>
+      <h1>${safeTitle}</h1>
+      <p>${safeSubtitle}</p>
+    </div>
+  </body>
+</html>`;
+  }
+
+  async function connectWithGoogle() {
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+      throw new Error('Windows no ofrece almacenamiento cifrado. No se puede guardar la sesión del puente.');
+    }
+    if (typeof activeGoogleLoopbackCleanup === 'function') {
+      try {
+        activeGoogleLoopbackCleanup('Se inició una nueva conexión con Google.');
+      } catch {
+        // Ignore cleanup errors
+      }
+      activeGoogleLoopbackCleanup = null;
+    }
+
+    const { supabaseUrl, supabaseKey } = resolveSupabaseCredentials(config);
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let timeoutHandle = null;
+
+      const server = http.createServer(async (req, res) => {
+        let reqUrl;
+        try {
+          const address = server.address();
+          const port = typeof address === 'object' && address ? address.port : 0;
+          reqUrl = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Bad Request');
+          return;
+        }
+
+        if (reqUrl.pathname === '/favicon.ico') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        if (reqUrl.pathname !== '/callback') {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not found');
+          return;
+        }
+
+        const oauthError = reqUrl.searchParams.get('error_description') || reqUrl.searchParams.get('error') || '';
+        const authCode = String(reqUrl.searchParams.get('code') || '').trim();
+        if (oauthError || !authCode) {
+          const errMsg = oauthError || 'Google no devolvió un código de autorización válido.';
+          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(buildGoogleLoopbackHtml({
+            ok: false,
+            title: 'No se pudo conectar con Google',
+            subtitle: errMsg,
+          }));
+          finish({ ok: false, message: errMsg, state: getSnapshot() });
+          return;
+        }
+
+        try {
+          const tokenResp = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=pkce`, {
+            method: 'POST',
+            headers: {
+              apikey: supabaseKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              auth_code: authCode,
+              code_verifier: codeVerifier,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const tokenData = await tokenResp.json().catch(() => ({}));
+          let googleAccessToken = String(tokenData?.access_token || '').trim();
+          if (!tokenResp.ok || !googleAccessToken) {
+            throw new Error(String(tokenData?.error_description || tokenData?.msg || tokenData?.error || 'No se pudo validar el código de Google.'));
+          }
+
+          const enrollResp = await fetch(`${supabaseUrl}/functions/v1/printer-device-qr-auth`, {
+            method: 'POST',
+            headers: {
+              apikey: supabaseKey,
+              Authorization: `Bearer ${googleAccessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              action: 'direct_google_enroll',
+              deviceId: config.deviceId,
+              hostname: os.hostname(),
+            }),
+            signal: AbortSignal.timeout(20000),
+          });
+          // Discard personal Google token immediately after requesting bridge enrollment.
+          googleAccessToken = '';
+
+          const enrollData = await enrollResp.json().catch(() => ({}));
+          if (!enrollResp.ok) {
+            throw new Error(String(enrollData?.message || enrollData?.error || `Autorización denegada (HTTP ${enrollResp.status}).`));
+          }
+
+          const normalized = extractEnrollmentSessionFromResponse(enrollData);
+          cancelQrConnect({ silent: true });
+          await applyBridgeEnrollmentSession({
+            supabaseUrl: enrollData?.supabaseUrl || enrollData?.supabase_url || supabaseUrl,
+            supabaseKey: enrollData?.anonKey || enrollData?.anon_key || enrollData?.supabaseKey || enrollData?.supabase_key || supabaseKey,
+            organizationId: normalized.organizationId,
+            branchId: normalized.branchId,
+            printerId: normalized.printerId,
+            deviceId: normalized.deviceId || config.deviceId,
+            accessToken: normalized.accessToken,
+            refreshToken: normalized.refreshToken,
+            sourceLabel: 'Google (1 clic)',
+          });
+
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(buildGoogleLoopbackHtml({
+            ok: true,
+            title: 'PC conectada a Visual Corp',
+            subtitle: 'PC conectada a Visual Corp. Ya puedes cerrar esta pestaña.',
+          }));
+          showMainWindow();
+          finish({
+            ok: true,
+            message: 'PC conectada a Visual Corp con Google.',
+            state: getSnapshot(),
+          });
+        } catch (err) {
+          const errMsg = err?.message || 'Error al autorizar esta PC con Google.';
+          appendLog('warn', `Conexión con Google falló: ${errMsg}`);
+          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(buildGoogleLoopbackHtml({
+            ok: false,
+            title: 'No se pudo autorizar esta PC',
+            subtitle: errMsg,
+          }));
+          finish({ ok: false, message: errMsg, state: getSnapshot() });
+        }
+      });
+
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
+        if (activeGoogleLoopbackCleanup === cancelPending) {
+          activeGoogleLoopbackCleanup = null;
+        }
+        try {
+          server.close();
+        } catch {
+          // Ignore server close error
+        }
+        resolve(outcome);
+      };
+
+      const cancelPending = (reason) => {
+        finish({ ok: false, message: reason || 'Conexión con Google cancelada.', state: getSnapshot() });
+      };
+      activeGoogleLoopbackCleanup = cancelPending;
+
+      server.on('error', (err) => {
+        finish({ ok: false, message: `No se pudo iniciar servidor local de Google: ${err.message}`, state: getSnapshot() });
+      });
+
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address();
+        const port = typeof address === 'object' && address ? address.port : 0;
+        const redirectTo = `http://127.0.0.1:${port}/callback`;
+        const authUrl = `${supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`;
+
+        timeoutHandle = setTimeout(() => {
+          finish({
+            ok: false,
+            message: 'Tiempo de espera agotado (3 min) esperando confirmación de Google.',
+            state: getSnapshot(),
+          });
+        }, GOOGLE_AUTH_TIMEOUT_MS);
+
+        appendLog('info', 'Abriendo navegador para conectar esta PC con Google...');
+        shell.openExternal(authUrl).catch((err) => {
+          finish({
+            ok: false,
+            message: `No se pudo abrir el navegador: ${err.message}`,
+            state: getSnapshot(),
+          });
+        });
+      });
+    });
+  }
+
   async function enrollBridge(rawSetup) {
     const setup = parseSetupString(rawSetup);
     if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
@@ -4043,80 +4762,17 @@ function bootstrap() {
       accessToken,
       refreshToken,
     } = normalizeEnrollmentResponse(result);
-    if (!isUuid(organizationId) || !isUuid(branchId) || !isUuid(deviceId) || (printerId && !isUuid(printerId))) {
-      throw new Error('El servicio no devolvió organización, sucursal y dispositivo válidos; la impresora puede quedar pendiente de asignación.');
-    }
-    if (deviceId !== config.deviceId) {
-      throw new Error('El ID del dispositivo no coincide con el equipo que solicitó el emparejamiento.');
-    }
-    if (!accessToken || !refreshToken) {
-      throw new Error('El servicio no emitió una sesión propia del dispositivo.');
-    }
-
-    await teardownSupabase();
-    clearEncryptedAuthSession();
-    const sameScope = config.organizationId === organizationId && config.branchId === branchId;
-    const existingTargets = sameScope && Array.isArray(config.printerTargets) ? config.printerTargets : [];
-    const priorTarget = printerId
-      ? existingTargets.find((target) => target.printerId === printerId)
-      : null;
-    const keepLegacyProfile = !printerId || (sameScope && config.printerId === printerId);
-    const localProfiles = priorTarget?.programProfiles?.length
-      ? structuredCloneSafe(priorTarget.programProfiles)
-      : keepLegacyProfile
-        ? structuredCloneSafe(config.programProfiles)
-        : retainLocalProgramProfiles([]);
-    const localActiveProfileId = localProfiles.some((profile) => profile.id === (priorTarget?.activeProgramProfileId || config.activeProgramProfileId))
-      ? (priorTarget?.activeProgramProfileId || config.activeProgramProfileId)
-      : localProfiles[0].id;
-    const localPrinterId = printerId || (keepLegacyProfile ? config.printerId : '') || generatePrinterId();
-    const localPrinterName = String(config.printerName || os.hostname()).trim();
-    const enrollmentTarget = {
-      targetId: '',
-      printerId: localPrinterId,
-      printerName: localPrinterName,
-      assetCode: '',
-      assigned: false,
-      activeProgramProfileId: localActiveProfileId,
-      programProfiles: localProfiles,
-      metrics: keepLegacyProfile ? structuredCloneSafe(config.metrics) : null,
-    };
-    // End the previous Realtime/Auth client before replacing the shared session store.
-    await teardownSupabase();
-    persistConfig({
-      ...config,
+    return applyBridgeEnrollmentSession({
       supabaseUrl: setup.url,
       supabaseKey: setup.key,
       organizationId,
       branchId,
-      printerId: localPrinterId,
-      printerName: localPrinterName,
-      targetId: '',
-      activePrinterTargetId: localPrinterId,
-      printerTargets: [enrollmentTarget],
-      programProfiles: localProfiles,
-      activeProgramProfileId: localActiveProfileId,
+      printerId,
       deviceId,
-      pairCode: '',
+      accessToken,
+      refreshToken,
+      sourceLabel: 'clave de emparejamiento',
     });
-
-    supabaseClient = createAuthenticatedSupabaseClient();
-    const { data: sessionData, error: sessionError } = await supabaseClient.auth.setSession({
-      access_token: accessToken,
-      refresh_token: refreshToken,
-    });
-    if (sessionError || !sessionData?.session) {
-      clearEncryptedAuthSession();
-      supabaseClient = null;
-      throw new Error(`No se pudo guardar la sesión cifrada del puente: ${sessionError?.message || 'sesión vacía'}`);
-    }
-    appendLog('success', `Dispositivo Windows emparejado en sucursal ${branchId}.`);
-    reconnectAttempts = 0;
-    consecutiveHeartbeatFailures = 0;
-    lastAuthDecryptFailed = false;
-    pendingDeviceNameSync = false;
-    await connectSupabase();
-    return config;
   }
 
   function resolveWin32ScriptPath() {
@@ -7572,10 +8228,10 @@ function bootstrap() {
         const enrolled = isUuid(config.organizationId) && isUuid(config.branchId) && isUuid(config.deviceId);
         const requestedUrl = partial.supabaseUrl === undefined
           ? prevUrl
-          : String(partial.supabaseUrl || '').trim().replace(/\/+$/, '');
+          : (String(partial.supabaseUrl || '').trim().replace(/\/+$/, '') || DEFAULT_SUPABASE_URL);
         const requestedKey = partial.supabaseKey === undefined
           ? prevKey
-          : String(partial.supabaseKey || '').trim();
+          : (String(partial.supabaseKey || '').trim() || DEFAULT_SUPABASE_PUBLISHABLE_KEY);
         if (enrolled && (requestedUrl !== prevUrl || requestedKey !== prevKey)) {
           throw new Error('La conexión de un puente emparejado no se cambia manualmente. Usa una nueva clave de emparejamiento de un solo uso.');
         }
@@ -8931,6 +9587,28 @@ function bootstrap() {
         state: getSnapshot(),
       };
     });
+
+    ipcMain.handle('bridge:start-qr-connect', async () => {
+      try {
+        return await startQrConnect();
+      } catch (error) {
+        appendLog('warn', error.message);
+        return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:cancel-qr-connect', async () => {
+      return cancelQrConnect({ status: 'idle', message: '' });
+    });
+
+    ipcMain.handle('bridge:connect-with-google', async () => {
+      try {
+        return await connectWithGoogle();
+      } catch (error) {
+        appendLog('warn', error.message);
+        return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
   }
 
   function scheduleStatusPollLoop() {
@@ -9012,6 +9690,16 @@ function bootstrap() {
 
   app.on('before-quit', async () => {
     isQuitting = true;
+    clearQrPollTimer();
+    activeQrSession = null;
+    if (typeof activeGoogleLoopbackCleanup === 'function') {
+      try {
+        activeGoogleLoopbackCleanup('Aplicación cerrándose.');
+      } catch {
+        // Ignore cleanup errors
+      }
+      activeGoogleLoopbackCleanup = null;
+    }
     if (presenceTimer) {
       clearTimeout(presenceTimer);
       presenceTimer = null;

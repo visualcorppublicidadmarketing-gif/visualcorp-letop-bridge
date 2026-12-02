@@ -1,10 +1,13 @@
 package com.visualcorp.letopremote
 
 import android.os.Build
+import android.util.Base64
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -171,6 +174,166 @@ object DeviceEnrollmentClient {
             } catch (_: Exception) {
                 callback(false, "No se pudo renovar la sesión.")
             }
+        }
+    }
+
+    fun exchangeGooglePkceAndDiscoverScope(
+        configStore: ConfigStore,
+        authCode: String,
+        codeVerifier: String,
+        callback: (ok: Boolean, detail: String) -> Unit
+    ) {
+        val url = configStore.supabaseUrl
+        val anonKey = configStore.supabaseKey
+        val code = authCode.trim()
+        val verifier = codeVerifier.trim()
+        if (url.isBlank() || anonKey.isBlank() || code.isBlank() || verifier.isBlank()) {
+            callback(false, "Faltan datos de verificación PKCE para completar el acceso con Google.")
+            return
+        }
+
+        executor.execute {
+            try {
+                val tokenBody = JSONObject().apply {
+                    put("auth_code", code)
+                    put("code_verifier", verifier)
+                }.toString()
+                val tokenReq = Request.Builder()
+                    .url("${url.trimEnd('/')}/auth/v1/token?grant_type=pkce")
+                    .post(tokenBody.toRequestBody(jsonMediaType))
+                    .header("apikey", anonKey)
+                    .header("Content-Type", "application/json")
+                    .build()
+
+                val accessToken: String
+                val refreshToken: String
+                val expiresIn: Long
+                val userIdFromToken: String
+
+                client.newCall(tokenReq).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        callback(false, safeErrorMessage(raw, "No se pudo validar la sesión de Google (${response.code})."))
+                        return@execute
+                    }
+                    val tokenJson = JSONObject(raw)
+                    accessToken = tokenJson.readAny("access_token", "accessToken")
+                    refreshToken = tokenJson.readAny("refresh_token", "refreshToken")
+                    expiresIn = tokenJson.optLong("expires_in", tokenJson.optLong("expiresIn", 3600L))
+                    val userObj = tokenJson.optJSONObject("user")
+                    userIdFromToken = userObj?.readAny("id").orEmpty()
+                        .ifBlank { extractSubFromJwt(accessToken) }
+                }
+
+                if (accessToken.isBlank() || refreshToken.isBlank() || userIdFromToken.isBlank()) {
+                    callback(false, "Google no devolvió una sesión de usuario válida.")
+                    return@execute
+                }
+
+                val baseHttp = url.trimEnd('/').toHttpUrlOrNull()
+                    ?: throw IOException("URL de Supabase inválida")
+                val membersUrl = baseHttp.newBuilder()
+                    .addPathSegments("rest/v1/organization_memberships")
+                    .addQueryParameter("select", "organization_id,role,branch_id")
+                    .addQueryParameter("user_id", "eq.$userIdFromToken")
+                    .addQueryParameter("active", "eq.true")
+                    .build()
+                val membersReq = Request.Builder()
+                    .url(membersUrl)
+                    .get()
+                    .header("apikey", anonKey)
+                    .header("Authorization", "Bearer $accessToken")
+                    .header("Accept", "application/json")
+                    .build()
+
+                var organizationId = ""
+                var branchId = ""
+                client.newCall(membersReq).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        callback(false, safeErrorMessage(raw, "No se pudo consultar la organización del usuario (${response.code})."))
+                        return@execute
+                    }
+                    val rows = JSONArray(raw)
+                    if (rows.length() == 0) {
+                        callback(false, "Tu cuenta Google no pertenece a ninguna organización en Visual Corp.")
+                        return@execute
+                    }
+                    var chosen = rows.optJSONObject(0)
+                    for (i in 0 until rows.length()) {
+                        val candidate = rows.optJSONObject(i) ?: continue
+                        if (candidate.readAny("branch_id").isNotBlank()) {
+                            chosen = candidate
+                            break
+                        }
+                    }
+                    organizationId = chosen?.readAny("organization_id").orEmpty()
+                    branchId = chosen?.readAny("branch_id").orEmpty()
+                }
+
+                if (organizationId.isBlank()) {
+                    callback(false, "No se encontró una organización autorizada para tu cuenta.")
+                    return@execute
+                }
+
+                if (branchId.isBlank()) {
+                    val branchesUrl = baseHttp.newBuilder()
+                        .addPathSegments("rest/v1/branches")
+                        .addQueryParameter("select", "id,name")
+                        .addQueryParameter("organization_id", "eq.$organizationId")
+                        .addQueryParameter("limit", "1")
+                        .build()
+                    val branchesReq = Request.Builder()
+                        .url(branchesUrl)
+                        .get()
+                        .header("apikey", anonKey)
+                        .header("Authorization", "Bearer $accessToken")
+                        .header("Accept", "application/json")
+                        .build()
+                    client.newCall(branchesReq).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        if (response.isSuccessful) {
+                            val rows = JSONArray(raw)
+                            branchId = rows.optJSONObject(0)?.readAny("id").orEmpty()
+                        }
+                    }
+                }
+
+                if (branchId.isBlank()) {
+                    callback(false, "No se encontró una sucursal asignada. Configura la sucursal manualmente en Ajustes.")
+                    return@execute
+                }
+
+                val saved = configStore.completeGoogleStaffSignIn(
+                    accessToken = accessToken,
+                    refreshToken = refreshToken,
+                    expiresInSeconds = expiresIn,
+                    organizationId = organizationId,
+                    branchId = branchId,
+                    supabaseUrl = url,
+                    anonKey = anonKey
+                )
+                if (!saved) {
+                    callback(false, "No se pudo proteger la sesión de Google en Android Keystore.")
+                    return@execute
+                }
+                callback(true, "Sesión Google conectada a tu sucursal.")
+            } catch (_: IOException) {
+                callback(false, "Sin conexión para completar el acceso con Google.")
+            } catch (_: Exception) {
+                callback(false, "No se pudo completar el inicio de sesión con Google.")
+            }
+        }
+    }
+
+    private fun extractSubFromJwt(token: String): String {
+        return try {
+            val claimsPart = token.split('.').getOrNull(1).orEmpty().trim().trimEnd('=')
+            if (claimsPart.isBlank()) return ""
+            val decoded = Base64.decode(claimsPart, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            JSONObject(String(decoded, Charsets.UTF_8)).optString("sub", "").trim()
+        } catch (_: Exception) {
+            ""
         }
     }
 

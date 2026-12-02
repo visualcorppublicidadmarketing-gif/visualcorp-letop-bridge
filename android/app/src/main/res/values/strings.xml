@@ -75,14 +75,21 @@
     <string name="gesture_legend">Cada gesto actúa solo sobre la impresora seleccionada. El 3x empieza desactivado.</string>
 
     <string name="section_setup_title">Emparejar con Visual Corp</string>
-    <string name="section_setup_desc">Pega la clave rápida vc-impresoras://setup?d=... o vc-letop://setup?d=... generada en Visual Corp Suite.</string>
-    <string name="hint_setup_payload">vc-impresoras://setup?d=...</string>
+    <string name="section_setup_desc">Inicia sesión con tu cuenta Google de Visual Corp o pega una clave rápida / enlace vc-lan://...</string>
+    <string name="btn_google_sign_in">Continuar con Google</string>
+    <string name="unpaired_quick_title">Conecta este teléfono al taller</string>
+    <string name="unpaired_quick_desc">Inicia sesión con Google en 1 toque para controlar impresoras sin copiar códigos.</string>
+    <string name="hint_setup_payload">vc-impresoras://setup?d=... o vc-lan://...</string>
     <string name="btn_apply_setup">Aplicar clave</string>
+    <string name="hint_org_id">ID Organización (auto-descubierto)</string>
+    <string name="hint_branch_id">ID Sucursal (auto-descubierto)</string>
+    <string name="btn_save_scope">Guardar sucursal</string>
 
     <string name="section_lan_title">Respaldo Red Local (LAN Directo)</string>
     <string name="section_lan_desc">Opcional. Si cae internet o Supabase, los comandos se envían por Wi‑Fi directo a la PC.</string>
     <string name="hint_lan_host">IP:Puerto LAN (respaldo offline), ej: 192.168.1.50:47821</string>
     <string name="hint_lan_token">Token LAN (copiado desde Ajustes de la PC)</string>
+    <string name="btn_discover_lan">Buscar PCs en Wi-Fi</string>
     <string name="btn_save_lan">Guardar LAN</string>
     <string name="btn_test_lan">Probar LAN</string>
 

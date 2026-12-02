@@ -125,6 +125,47 @@
                         android:textSize="13sp" />
                 </LinearLayout>
 
+                <!-- Acceso rápido sin fricción cuando el teléfono no está emparejado -->
+                <LinearLayout
+                    android:id="@+id/cardUnpairedGoogleSignIn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_glass_card"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/unpaired_quick_title"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/unpaired_quick_desc"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnMandoGoogleSignIn"
+                        android:layout_width="match_parent"
+                        android:layout_height="52dp"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/btn_google_sign_in"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/brand_blue"
+                        app:cornerRadius="14dp" />
+                </LinearLayout>
+
                 <!-- Chip selector compacto de impresora activa -->
                 <LinearLayout
                     android:id="@+id/cardActivePrinterSelector"
@@ -996,11 +1037,24 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnGoogleSignIn"
+                        android:layout_width="match_parent"
+                        android:layout_height="52dp"
+                        android:layout_marginTop="12dp"
+                        android:text="@string/btn_google_sign_in"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/brand_blue"
+                        app:cornerRadius="14dp" />
+
                     <EditText
                         android:id="@+id/etSetupPayload"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="12dp"
                         android:background="@drawable/bg_input_field"
                         android:hint="@string/hint_setup_payload"
                         android:importantForAutofill="no"
@@ -1024,6 +1078,53 @@
                         android:textStyle="bold"
                         app:backgroundTint="@color/brand_magenta"
                         app:cornerRadius="14dp" />
+
+                    <EditText
+                        android:id="@+id/etOrgId"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_input_field"
+                        android:hint="@string/hint_org_id"
+                        android:importantForAutofill="no"
+                        android:inputType="textNoSuggestions"
+                        android:minHeight="44dp"
+                        android:padding="10dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etBranchId"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_input_field"
+                        android:hint="@string/hint_branch_id"
+                        android:importantForAutofill="no"
+                        android:inputType="textNoSuggestions"
+                        android:minHeight="44dp"
+                        android:padding="10dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnSaveScope"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/btn_save_scope"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="12dp"
+                        app:strokeColor="@color/bg_card_border"
+                        app:strokeWidth="1dp" />
                 </LinearLayout>
 
                 <!-- Respaldo Red Local (LAN Directo) -->
@@ -1083,10 +1184,25 @@
                         android:textColorHint="@color/text_secondary"
                         android:textSize="13sp" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnDiscoverLan"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="50dp"
+                        android:layout_marginTop="12dp"
+                        android:text="@string/btn_discover_lan"
+                        android:textAllCaps="false"
+                        android:textColor="@color/brand_cyan_soft"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="14dp"
+                        app:strokeColor="@color/bg_card_border_cyan"
+                        app:strokeWidth="1dp" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="horizontal">
 
                         <com.google.android.material.button.MaterialButton

@@ -26,7 +26,7 @@
           />
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Impresoras</span>
-            <span id="versionPill" class="pill pill-mono">v2.4.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.5.0</span>
           </div>
         </div>
 
@@ -168,6 +168,21 @@
             <div class="header-actions">
               <button id="forceReconnectBtn" type="button" class="btn btn-amber btn-sm">Reconectar ahora</button>
               <button id="goSettingsPairBtn" type="button" class="btn btn-ghost btn-sm">Ir a Ajustes</button>
+            </div>
+          </div>
+
+          <!-- Frictionless Unpaired Quick Connect -->
+          <div id="unpairedConnectCard" class="glass-card unpaired-connect-card hidden" role="region" aria-label="Conexión rápida sin fricción">
+            <div class="card-head">
+              <div>
+                <h2>Conecta esta PC en 1 clic</h2>
+                <p class="card-desc">Escanea el QR desde tu celular o inicia sesión con Google para enlazar esta PC a tu sucursal sin copiar códigos.</p>
+              </div>
+              <span class="pill pill-cyan">Sin fricción</span>
+            </div>
+            <div class="quick-connect-actions">
+              <button id="ctrlQrConnectBtn" type="button" class="btn btn-primary">Conectar con QR (Taller)</button>
+              <button id="ctrlGoogleConnectBtn" type="button" class="btn btn-blue">Conectar con Google (1 clic)</button>
             </div>
           </div>
 
@@ -1063,7 +1078,7 @@
             <div class="card-head">
               <div>
                 <h2>Identidad y emparejamiento</h2>
-                <p class="card-desc">En una PC nueva, pega la clave completa de la Suite; el código corto funciona cuando esa PC ya guardó la configuración pública. Después, la sesión cifrada mantiene el equipo conectado hasta que lo revoques.</p>
+                <p class="card-desc">Conecta esta PC al instante con QR desde tu celular o con Google en 1 clic. La sesión del puente se guarda cifrada en Windows.</p>
               </div>
             </div>
 
@@ -1080,20 +1095,55 @@
             </form>
             <p class="card-desc">El nombre personalizado de la PC se sincroniza con Visual Corp Suite y no se sobrescribe al asignar impresoras.</p>
 
-            <form id="quickSetupForm" class="form-row-wrap" novalidate>
-              <div class="field-grow">
-                <label for="quickSetupInput" class="field-label">Clave de emparejamiento</label>
-                <input id="quickSetupInput" type="text" class="input mono-input" placeholder="VC-… o vc-impresoras://setup?d=…" autocomplete="off" />
-              </div>
-              <button id="applySetupBtn" type="submit" class="btn btn-primary align-end">Conectar</button>
-            </form>
+            <div class="quick-connect-actions">
+              <button id="startQrConnectBtn" type="button" class="btn btn-primary">Conectar con QR (Taller)</button>
+              <button id="connectGoogleBtn" type="button" class="btn btn-blue">Conectar con Google (1 clic)</button>
+            </div>
 
-            <details id="manualSetupDetails" class="collapsible">
+            <div id="qrConnectPanel" class="qr-connect-panel hidden" role="region" aria-label="Conexión por código QR">
+              <div id="qrSvgContainer" class="qr-svg-frame" aria-label="Código QR de aprobación"></div>
+              <div class="qr-connect-meta">
+                <div class="field-label">Código visual de verificación</div>
+                <div id="qrShortCodeText" class="qr-short-code">VC-XXXX</div>
+                <p id="qrConnectStatusText" class="qr-status-text">Esperando aprobación desde celular o web...</p>
+                <div class="header-actions">
+                  <button id="copyQrLinkBtn" type="button" class="btn btn-ghost btn-sm">Copiar enlace de aprobación</button>
+                  <button id="cancelQrConnectBtn" type="button" class="btn btn-amber btn-sm">Cancelar</button>
+                </div>
+              </div>
+            </div>
+
+            <details id="advancedPairingDetails" class="collapsible advanced-pairing-box">
               <summary class="collapsible-summary">
-                <span>Sesión segura del puente</span>
-                <span class="summary-hint">Información</span>
+                <span>Opciones avanzadas (código manual o servidor propio)</span>
+                <span class="summary-hint">Opcional</span>
               </summary>
-              <p class="card-desc">La conexión se establece con el código de emparejamiento de un solo uso. El token de dispositivo se guarda cifrado por Windows; para cambiar sucursal o cuenta, usa una nueva clave rápida.</p>
+              <div class="advanced-pairing-body">
+                <form id="quickSetupForm" class="form-row-wrap" novalidate>
+                  <div class="field-grow">
+                    <label for="quickSetupInput" class="field-label">Clave de emparejamiento</label>
+                    <input id="quickSetupInput" type="text" class="input mono-input" placeholder="VC-… o vc-impresoras://setup?d=…" autocomplete="off" />
+                  </div>
+                  <button id="applySetupBtn" type="submit" class="btn btn-primary align-end">Conectar</button>
+                </form>
+
+                <form id="customSupabaseForm" class="form-stack" novalidate>
+                  <div class="form-row-wrap">
+                    <div class="field-grow">
+                      <label for="supabaseUrlInput" class="field-label">URL Supabase (dejar vacío para usar servidor oficial)</label>
+                      <input id="supabaseUrlInput" type="url" class="input mono-input" placeholder="https://iomdmclkimfmvlzcrkyz.supabase.co" autocomplete="off" />
+                    </div>
+                    <div class="field-grow">
+                      <label for="supabaseKeyInput" class="field-label">Publishable / Anon Key</label>
+                      <input id="supabaseKeyInput" type="password" class="input mono-input" placeholder="sb_publishable_..." autocomplete="off" />
+                    </div>
+                  </div>
+                  <div class="header-actions">
+                    <button id="saveCustomSupabaseBtn" type="submit" class="btn btn-ghost btn-sm">Guardar servidor Supabase</button>
+                  </div>
+                </form>
+                <p class="card-desc">La sesión del dispositivo se guarda cifrada por Windows. Para cambiar sucursal o cuenta, usa QR, Google o una nueva clave de un solo uso.</p>
+              </div>
             </details>
           </div>
 
@@ -1200,7 +1250,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.4.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.5.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -1318,7 +1368,15 @@
                   <button id="regenerateLanTokenBtn" type="button" class="btn btn-amber btn-sm">Regenerar token</button>
                 </div>
               </div>
-              <p id="lanSyncHint" class="hint-text">En Android → Ajustes, ingresa IP:Puerto (ej. 192.168.1.50:47821) y este token.</p>
+              <p id="lanSyncHint" class="hint-text">En Android → Ajustes, ingresa IP:Puerto (ej. 192.168.1.50:47821) y este token, o usa «Buscar PCs en Wi-Fi».</p>
+
+              <div id="lanQrPanel" class="lan-qr-panel hidden">
+                <div id="lanQrSvgContainer" class="qr-svg-frame qr-svg-frame-sm" aria-label="Código QR de conexión LAN"></div>
+                <div class="lan-qr-meta">
+                  <div class="field-label">Escaneo LAN directo (1 toque desde Android)</div>
+                  <p id="lanQrUriText" class="hint-text mono-input">vc-lan://...</p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1354,7 +1412,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Impresoras <span id="aboutVersionLabel" class="pill pill-mono">v2.4.0</span></h2>
+                  <h2>Visual Corp Impresoras <span id="aboutVersionLabel" class="pill pill-mono">v2.5.0</span></h2>
                   <p class="card-desc">Puente Windows multi-impresora · Arquitectura de taller Visual Corp</p>
                 </div>
               </div>

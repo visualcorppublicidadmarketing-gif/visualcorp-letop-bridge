@@ -44,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.4.0', 'version debe ser 2.4.0');
+  assert.equal(pkg.version, '2.5.0', 'version debe ser 2.5.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -273,12 +273,26 @@ await runTest('Validación de origen Web vs Android en órdenes durables', () =>
   });
   assert.equal(webBadUser.ok, false, 'Web sin requested_by UUID válido debe rechazarse');
 
-  const androidNullCtrl = bridgeCore.validateDurableCommandSourceIdentity({
+  const androidGoogleStaff = bridgeCore.validateDurableCommandSourceIdentity({
     source: 'android-button',
     controller_device_id: null,
     requested_by: validUser,
   });
-  assert.equal(androidNullCtrl.ok, false, 'Android sin controller_device_id UUID debe rechazarse');
+  assert.equal(androidGoogleStaff.ok, true, 'Android google_staff (controller_device_id null + requested_by UUID) debe ser válido');
+
+  const androidNullCtrlBadUser = bridgeCore.validateDurableCommandSourceIdentity({
+    source: 'android-button',
+    controller_device_id: null,
+    requested_by: 'no-uuid',
+  });
+  assert.equal(androidNullCtrlBadUser.ok, false, 'Android sin controller_device_id ni requested_by UUID válido debe rechazarse');
+
+  const androidMalformedCtrl = bridgeCore.validateDurableCommandSourceIdentity({
+    source: 'android-button',
+    controller_device_id: 'not-a-uuid',
+    requested_by: validUser,
+  });
+  assert.equal(androidMalformedCtrl.ok, false, 'Android con controller_device_id malformado debe rechazarse');
 
   const androidOk = bridgeCore.validateDurableCommandSourceIdentity({
     source: 'android-volume-1x',
@@ -287,7 +301,7 @@ await runTest('Validación de origen Web vs Android en órdenes durables', () =>
   });
   assert.equal(androidOk.ok, true, 'Android con controller_device_id UUID debe ser válido');
 
-  return 'web(null controller + requested_by) y android(controller UUID) validados';
+  return 'web(null controller + requested_by), android google_staff(null controller + requested_by) y android(controller UUID) validados';
 });
 
 await runTest('Evaluador determinista de hardware PC (evaluateHardwareAudit)', () => {
@@ -778,6 +792,51 @@ await runTest('Wake-on-LAN (buildWakeOnLanPacket) y acciones remotas v2.4.0', ()
   assert.throws(() => bridgeCore.buildWakeOnLanPacket('AA:BB:CC:DD:EE'), /inválida|Formato/i);
   assert.throws(() => bridgeCore.buildWakeOnLanPacket('GG:HH:II:JJ:KK:LL'), /inválida/i);
   return 'packet 102B (6xFF + 16xMAC), rechazo MAC inválida y VALID_REMOTE_ACTIONS verificados';
+});
+
+await runTest('Defaults públicos Supabase, QR SVG y payload UDP VC_DISCOVER (v2.5.0)', () => {
+  assert.equal(bridgeCore.DEFAULT_SUPABASE_URL, 'https://iomdmclkimfmvlzcrkyz.supabase.co');
+  assert.equal(bridgeCore.DEFAULT_SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_3NXz4lgwzTae9dC2S5NMLA_EOFQedMc');
+  assert.equal(bridgeCore.SUITE_APP_BASE_URL, 'https://visualcorp-suite.vercel.app');
+  assert.equal(bridgeCore.LAN_DISCOVERY_PORT, 47822);
+  assert.equal(bridgeCore.DEFAULT_CONFIG.supabaseUrl, bridgeCore.DEFAULT_SUPABASE_URL);
+  assert.equal(bridgeCore.DEFAULT_CONFIG.supabaseKey, bridgeCore.DEFAULT_SUPABASE_PUBLISHABLE_KEY);
+
+  const emptyCreds = bridgeCore.resolveSupabaseCredentials({ supabaseUrl: '', supabaseKey: '' });
+  assert.equal(emptyCreds.supabaseUrl, bridgeCore.DEFAULT_SUPABASE_URL);
+  assert.equal(emptyCreds.supabaseKey, bridgeCore.DEFAULT_SUPABASE_PUBLISHABLE_KEY);
+
+  const customCreds = bridgeCore.resolveSupabaseCredentials({
+    supabaseUrl: 'https://custom-branch.supabase.co/',
+    supabaseKey: 'custom-anon-key',
+  });
+  assert.equal(customCreds.supabaseUrl, 'https://custom-branch.supabase.co');
+  assert.equal(customCreds.supabaseKey, 'custom-anon-key');
+
+  const qrSvg = bridgeCore.generateQrSvgSync(
+    'https://visualcorp-suite.vercel.app/operaciones/herramientas/control-impresora?aprobar_pc=test&codigo=VC-1234',
+    200
+  );
+  assert.ok(qrSvg.startsWith('<svg') && qrSvg.includes('</svg>'), 'generateQrSvgSync debe generar SVG válido');
+
+  const discovery = bridgeCore.buildLanDiscoveryPayload({
+    hostname: 'PC-GALAXY-01',
+    printerName: 'Galaxy DX5',
+    ips: ['192.168.1.50', '10.0.0.5'],
+    lanPort: 47821,
+    version: '2.5.0',
+  });
+  assert.deepEqual(discovery, {
+    type: 'VC_BRIDGE',
+    hostname: 'PC-GALAXY-01',
+    printerName: 'Galaxy DX5',
+    ip: '192.168.1.50',
+    ips: ['192.168.1.50', '10.0.0.5'],
+    lanPort: 47821,
+    version: '2.5.0',
+  });
+
+  return 'defaults públicos, QR SVG y payload UDP VC_BRIDGE v2.5.0 verificados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

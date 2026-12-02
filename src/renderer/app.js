@@ -43,6 +43,9 @@
     connectionBannerMessage: document.getElementById('connectionBannerMessage'),
     forceReconnectBtn: document.getElementById('forceReconnectBtn'),
     goSettingsPairBtn: document.getElementById('goSettingsPairBtn'),
+    unpairedConnectCard: document.getElementById('unpairedConnectCard'),
+    ctrlQrConnectBtn: document.getElementById('ctrlQrConnectBtn'),
+    ctrlGoogleConnectBtn: document.getElementById('ctrlGoogleConnectBtn'),
     uipiAlertBanner: document.getElementById('uipiAlertBanner'),
     restartAdminBtn: document.getElementById('restartAdminBtn'),
     watchdogAlertBanner: document.getElementById('watchdogAlertBanner'),
@@ -212,6 +215,18 @@
     quickSetupForm: document.getElementById('quickSetupForm'),
     quickSetupInput: document.getElementById('quickSetupInput'),
     applySetupBtn: document.getElementById('applySetupBtn'),
+    startQrConnectBtn: document.getElementById('startQrConnectBtn'),
+    connectGoogleBtn: document.getElementById('connectGoogleBtn'),
+    qrConnectPanel: document.getElementById('qrConnectPanel'),
+    qrSvgContainer: document.getElementById('qrSvgContainer'),
+    qrShortCodeText: document.getElementById('qrShortCodeText'),
+    qrConnectStatusText: document.getElementById('qrConnectStatusText'),
+    copyQrLinkBtn: document.getElementById('copyQrLinkBtn'),
+    cancelQrConnectBtn: document.getElementById('cancelQrConnectBtn'),
+    customSupabaseForm: document.getElementById('customSupabaseForm'),
+    supabaseUrlInput: document.getElementById('supabaseUrlInput'),
+    supabaseKeyInput: document.getElementById('supabaseKeyInput'),
+    saveCustomSupabaseBtn: document.getElementById('saveCustomSupabaseBtn'),
     printerTargetSelect: document.getElementById('printerTargetSelect'),
     programProfileSelect: document.getElementById('programProfileSelect'),
     programProfileNameInput: document.getElementById('programProfileNameInput'),
@@ -268,6 +283,9 @@
     copyLanTokenBtn: document.getElementById('copyLanTokenBtn'),
     regenerateLanTokenBtn: document.getElementById('regenerateLanTokenBtn'),
     lanSyncHint: document.getElementById('lanSyncHint'),
+    lanQrPanel: document.getElementById('lanQrPanel'),
+    lanQrSvgContainer: document.getElementById('lanQrSvgContainer'),
+    lanQrUriText: document.getElementById('lanQrUriText'),
 
     // Support Modal
     supportModalOverlay: document.getElementById('supportModalOverlay'),
@@ -514,6 +532,9 @@
           els.forceReconnectBtn.classList.toggle('hidden', !hasPairing);
         }
       }
+    }
+    if (els.unpairedConnectCard) {
+      els.unpairedConnectCard.classList.toggle('hidden', sb.state !== 'unconfigured');
     }
 
     // Live Bridge Health Strip
@@ -1165,6 +1186,8 @@
       els.hfCaptureInput,
       els.hfFocusInput,
       els.hfCooldownInput,
+      els.supabaseUrlInput,
+      els.supabaseKeyInput,
     ];
     if (active && editableInputs.includes(active) && !force) return;
 
@@ -1173,6 +1196,8 @@
     const formsSig = JSON.stringify({
       d: config.deviceName || '',
       p: config.printerName || '',
+      su: config.supabaseUrl || '',
+      sk: config.supabaseKey || '',
       r: config.ripPresetId || 'custom',
       prof,
       rules,
@@ -1244,6 +1269,12 @@
       els.hfFocusInput.value = config.handsFree.focusShortcut || '';
       els.hfCooldownInput.value = String(config.handsFree.cooldownMs || 1200);
     }
+    if (els.supabaseUrlInput) {
+      els.supabaseUrlInput.value = config.supabaseUrl || '';
+    }
+    if (els.supabaseKeyInput) {
+      els.supabaseKeyInput.value = config.supabaseKey || '';
+    }
     formDirty = false;
   }
 
@@ -1297,6 +1328,61 @@
     els.ripPresetSelect.value = activeId;
   }
 
+  function renderSvgIntoContainer(container, svgText) {
+    if (!container) return;
+    const raw = String(svgText || '').trim();
+    if (!raw) {
+      container.replaceChildren();
+      return;
+    }
+    try {
+      const doc = new DOMParser().parseFromString(raw, 'image/svg+xml');
+      const svgEl = doc?.documentElement;
+      if (svgEl && svgEl.nodeName.toLowerCase() === 'svg') {
+        container.replaceChildren(document.importNode(svgEl, true));
+        return;
+      }
+    } catch {
+      // Fallback to data URL img below
+    }
+    const img = document.createElement('img');
+    img.alt = 'Código QR';
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`;
+    container.replaceChildren(img);
+  }
+
+  function renderQrConnectState(state) {
+    if (!els.qrConnectPanel) return;
+    const qr = state?.qrConnect || {};
+    const sig = JSON.stringify({
+      active: Boolean(qr.active),
+      status: qr.status || 'idle',
+      sessionId: qr.sessionId || '',
+      shortCode: qr.shortCode || '',
+      approveUrl: qr.approveUrl || '',
+      message: qr.message || '',
+      hasSvg: Boolean(qr.qrSvg),
+    });
+    if (!hasRenderChanged('qrConnect', sig)) return;
+
+    const showPanel = Boolean(qr.active && qr.qrSvg);
+    els.qrConnectPanel.classList.toggle('hidden', !showPanel);
+    if (showPanel) {
+      renderSvgIntoContainer(els.qrSvgContainer, qr.qrSvg);
+      if (els.qrShortCodeText) {
+        els.qrShortCodeText.textContent = qr.shortCode || 'VC-XXXX';
+      }
+      if (els.qrConnectStatusText) {
+        els.qrConnectStatusText.textContent = qr.message || 'Esperando aprobación desde celular o web...';
+      }
+      if (els.copyQrLinkBtn) {
+        els.copyQrLinkBtn.dataset.approveUrl = qr.approveUrl || '';
+      }
+    } else {
+      renderSvgIntoContainer(els.qrSvgContainer, '');
+    }
+  }
+
   function renderLanInfo(state) {
     const lan = state?.lanInfo;
     if (!lan) return;
@@ -1306,6 +1392,8 @@
       port: lan.port,
       ips: lan.ips || [],
       token: lan.token || '',
+      qrUri: lan.qrUri || '',
+      hasQrSvg: Boolean(lan.qrSvg),
       pending: lan.pendingSyncCount || 0,
     });
     if (!hasRenderChanged('lanInfo', sig)) return;
@@ -1340,7 +1428,20 @@
     if (els.lanSyncHint) {
       const primaryHost = Array.isArray(lan.ips) && lan.ips.length ? `${lan.ips[0]}:${lan.port}` : `192.168.x.x:${lan.port}`;
       const pendingTxt = lan.pendingSyncCount > 0 ? ` · ${lan.pendingSyncCount} acción(es) offline por sincronizar.` : '';
-      els.lanSyncHint.textContent = `En Android → Ajustes, ingresa IP:Puerto (ej. ${primaryHost}) y este token.${pendingTxt}`;
+      els.lanSyncHint.textContent = `En Android → Ajustes, ingresa IP:Puerto (ej. ${primaryHost}) y este token, o usa «Buscar PCs en Wi-Fi».${pendingTxt}`;
+    }
+    if (els.lanQrPanel) {
+      const showLanQr = Boolean(lan.enabled && lan.qrSvg && lan.qrUri);
+      els.lanQrPanel.classList.toggle('hidden', !showLanQr);
+      if (showLanQr) {
+        renderSvgIntoContainer(els.lanQrSvgContainer, lan.qrSvg);
+        if (els.lanQrUriText) {
+          const maskedUri = String(lan.qrUri).replace(/token=[^&]+/i, 'token=••••');
+          els.lanQrUriText.textContent = `${maskedUri} (escanea para configurar IP y token en 1 toque)`;
+        }
+      } else {
+        renderSvgIntoContainer(els.lanQrSvgContainer, '');
+      }
     }
   }
 
@@ -1350,6 +1451,7 @@
     renderSidebarAndControl(nextState);
     renderPrinterTargets(nextState.config);
     renderRipPresets(nextState);
+    renderQrConnectState(nextState);
     renderLanInfo(nextState);
     renderUpdateStatus(nextState.updateStatus);
     populateForms(nextState.config, forceForms);
@@ -2326,6 +2428,92 @@
         els.applySetupBtn.disabled = false;
       }
     });
+
+    const handleStartQr = async ({ switchToSettings = false } = {}) => {
+      if (switchToSettings) setActiveView('settings');
+      if (els.startQrConnectBtn) els.startQrConnectBtn.disabled = true;
+      if (els.ctrlQrConnectBtn) els.ctrlQrConnectBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.startQrConnect();
+        if (res?.state) renderState(res.state);
+        if (res?.ok) {
+          showToast(`QR listo (${res.shortCode || 'escanea para aprobar'}).`, 'info');
+        } else {
+          showToast(res?.message || 'No se pudo generar el código QR.', 'error');
+        }
+      } finally {
+        if (els.startQrConnectBtn) els.startQrConnectBtn.disabled = false;
+        if (els.ctrlQrConnectBtn) els.ctrlQrConnectBtn.disabled = false;
+      }
+    };
+
+    const handleGoogleConnect = async () => {
+      const buttons = [els.connectGoogleBtn, els.ctrlGoogleConnectBtn].filter(Boolean);
+      buttons.forEach((btn) => {
+        btn.disabled = true;
+        btn.dataset.prevText = btn.textContent;
+        btn.textContent = 'Esperando navegador...';
+      });
+      try {
+        showToast('Abriendo navegador para iniciar sesión con Google...', 'info');
+        const res = await window.letopBridge.connectWithGoogle();
+        if (res?.state) renderState(res.state, { forceForms: Boolean(res.ok) });
+        showToast(res?.message || (res?.ok ? 'PC conectada con Google.' : 'No se pudo conectar con Google.'), res?.ok ? 'success' : 'error');
+      } finally {
+        buttons.forEach((btn) => {
+          btn.disabled = false;
+          if (btn.dataset.prevText) btn.textContent = btn.dataset.prevText;
+        });
+      }
+    };
+
+    if (els.startQrConnectBtn) {
+      els.startQrConnectBtn.addEventListener('click', () => handleStartQr());
+    }
+    if (els.ctrlQrConnectBtn) {
+      els.ctrlQrConnectBtn.addEventListener('click', () => handleStartQr({ switchToSettings: true }));
+    }
+    if (els.connectGoogleBtn) {
+      els.connectGoogleBtn.addEventListener('click', handleGoogleConnect);
+    }
+    if (els.ctrlGoogleConnectBtn) {
+      els.ctrlGoogleConnectBtn.addEventListener('click', handleGoogleConnect);
+    }
+    if (els.cancelQrConnectBtn) {
+      els.cancelQrConnectBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.cancelQrConnect();
+        if (res?.state) renderState(res.state);
+        showToast('Conexión QR cancelada.', 'info');
+      });
+    }
+    if (els.copyQrLinkBtn) {
+      els.copyQrLinkBtn.addEventListener('click', async () => {
+        const url = els.copyQrLinkBtn.dataset.approveUrl || appState?.qrConnect?.approveUrl || '';
+        if (!url) return showToast('No hay enlace de aprobación activo.', 'error');
+        try {
+          await navigator.clipboard.writeText(url);
+          showToast('Enlace de aprobación copiado.', 'success');
+        } catch {
+          showToast('No se pudo copiar el enlace.', 'error');
+        }
+      });
+    }
+    if (els.customSupabaseForm) {
+      els.customSupabaseForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (els.saveCustomSupabaseBtn) els.saveCustomSupabaseBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.saveConfig({
+            supabaseUrl: els.supabaseUrlInput ? els.supabaseUrlInput.value.trim() : '',
+            supabaseKey: els.supabaseKeyInput ? els.supabaseKeyInput.value.trim() : '',
+          });
+          if (res?.state) renderState(res.state, { forceForms: true });
+          showToast(res?.message || 'Servidor Supabase actualizado.', res?.ok ? 'success' : 'error');
+        } finally {
+          if (els.saveCustomSupabaseBtn) els.saveCustomSupabaseBtn.disabled = false;
+        }
+      });
+    }
 
     els.detectWindowsBtn.addEventListener('click', async () => {
       els.detectWindowsBtn.disabled = true;

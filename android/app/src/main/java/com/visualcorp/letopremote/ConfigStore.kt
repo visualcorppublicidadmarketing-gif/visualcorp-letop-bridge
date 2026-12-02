@@ -43,14 +43,36 @@ class ConfigStore(context: Context) {
 
     var supabaseUrl: String
         get() = prefs.getString(KEY_SUPABASE_URL, "").orEmpty().trim().trimEnd('/')
+            .ifEmpty { DEFAULT_SUPABASE_URL }
         set(value) {
             prefs.edit().putString(KEY_SUPABASE_URL, value.trim().trimEnd('/')).apply()
         }
 
     var supabaseKey: String
         get() = prefs.getString(KEY_SUPABASE_KEY, "").orEmpty().trim()
+            .ifEmpty { DEFAULT_SUPABASE_KEY }
         set(value) {
             prefs.edit().putString(KEY_SUPABASE_KEY, value.trim()).apply()
+        }
+
+    var authMode: String
+        get() = prefs.getString(KEY_AUTH_MODE, AUTH_MODE_PAIRED_DEVICE).orEmpty().trim()
+            .ifEmpty { AUTH_MODE_PAIRED_DEVICE }
+        set(value) {
+            val normalized = if (value.trim() == AUTH_MODE_GOOGLE_STAFF) {
+                AUTH_MODE_GOOGLE_STAFF
+            } else {
+                AUTH_MODE_PAIRED_DEVICE
+            }
+            prefs.edit().putString(KEY_AUTH_MODE, normalized).apply()
+        }
+
+    fun isGoogleStaffMode(): Boolean = authMode == AUTH_MODE_GOOGLE_STAFF
+
+    var pendingPkceVerifier: String
+        get() = getEncryptedSecret(KEY_PENDING_PKCE_VERIFIER)
+        set(value) {
+            putEncryptedSecret(KEY_PENDING_PKCE_VERIFIER, value.trim())
         }
 
     val accessToken: String
@@ -72,14 +94,27 @@ class ConfigStore(context: Context) {
     val accessTokenExpiresAt: Long
         get() = prefs.getLong(KEY_ACCESS_TOKEN_EXPIRES_AT, 0L)
 
-    val organizationId: String
+    var organizationId: String
         get() = prefs.getString(KEY_ORGANIZATION_ID, "").orEmpty().trim()
+        set(value) {
+            prefs.edit().putString(KEY_ORGANIZATION_ID, value.trim()).apply()
+        }
 
-    val branchId: String
+    var branchId: String
         get() = prefs.getString(KEY_BRANCH_ID, "").orEmpty().trim()
+        set(value) {
+            prefs.edit().putString(KEY_BRANCH_ID, value.trim()).apply()
+        }
 
     val enrolledDeviceId: String
         get() = prefs.getString(KEY_ENROLLED_DEVICE_ID, "").orEmpty().trim()
+
+    fun isEnrolledControllerDevice(): Boolean {
+        return !isGoogleStaffMode() &&
+            enrolledDeviceId.isNotBlank() &&
+            enrolledDeviceId == deviceId &&
+            UUID_PATTERN.matches(deviceId)
+    }
 
     var webUrl: String
         get() = prefs.getString(KEY_WEB_URL, "").orEmpty().trim()
@@ -297,13 +332,76 @@ class ConfigStore(context: Context) {
     }
 
     fun isPaired(): Boolean {
-        return organizationId.isNotEmpty() && branchId.isNotEmpty() &&
-            supabaseUrl.isNotEmpty() && supabaseKey.isNotEmpty() && accessToken.isNotEmpty() &&
-            refreshToken.isNotEmpty() && enrolledDeviceId == deviceId
+        val hasScopeAndSession = organizationId.isNotEmpty() && branchId.isNotEmpty() &&
+            supabaseUrl.isNotEmpty() && supabaseKey.isNotEmpty() &&
+            accessToken.isNotEmpty() && refreshToken.isNotEmpty()
+        if (!hasScopeAndSession) return false
+        return if (isGoogleStaffMode()) {
+            UUID_PATTERN.matches(authUserId)
+        } else {
+            enrolledDeviceId == deviceId
+        }
     }
 
     fun hasPendingEnrollment(): Boolean {
         return pendingEnrollmentCode.isNotEmpty() && supabaseUrl.isNotEmpty() && supabaseKey.isNotEmpty()
+    }
+
+    fun completeGoogleStaffSignIn(
+        accessToken: String,
+        refreshToken: String,
+        expiresInSeconds: Long,
+        organizationId: String,
+        branchId: String,
+        supabaseUrl: String = this.supabaseUrl,
+        anonKey: String = this.supabaseKey
+    ): Boolean {
+        if (accessToken.isBlank() || refreshToken.isBlank() ||
+            organizationId.isBlank() || branchId.isBlank() ||
+            supabaseUrl.isBlank() || anonKey.isBlank()
+        ) return false
+
+        val previousBranchId = this.branchId
+        prefs.edit()
+            .putString(KEY_SUPABASE_URL, supabaseUrl.trim().trimEnd('/'))
+            .putString(KEY_SUPABASE_KEY, anonKey.trim())
+            .putString(KEY_AUTH_MODE, AUTH_MODE_GOOGLE_STAFF)
+            .putString(KEY_ORGANIZATION_ID, organizationId.trim())
+            .putString(KEY_BRANCH_ID, branchId.trim())
+            .remove(KEY_ENROLLED_DEVICE_ID)
+            .putLong(KEY_ACCESS_TOKEN_EXPIRES_AT, System.currentTimeMillis() + expiresInSeconds.coerceAtLeast(0L) * 1000L)
+            .apply()
+        val secretsSaved = putEncryptedSecret(KEY_ACCESS_TOKEN, accessToken) &&
+            putEncryptedSecret(KEY_REFRESH_TOKEN, refreshToken)
+        if (!secretsSaved) {
+            clearAuthSession()
+            return false
+        }
+        pendingEnrollmentCode = ""
+        pendingPkceVerifier = ""
+        if (previousBranchId.isNotBlank() && previousBranchId != branchId) {
+            selectPrinter("", "")
+            saveCachedPrinters(emptyList())
+        }
+        return true
+    }
+
+    fun importLanQrUri(raw: String): Boolean {
+        val cleaned = raw.trim().trim('"', '\'')
+        if (!cleaned.startsWith("vc-lan://", ignoreCase = true)) return false
+        return try {
+            val uri = Uri.parse(cleaned)
+            val host = uri.host?.trim().orEmpty()
+            if (host.isBlank()) return false
+            val port = if (uri.port in 1..65535) uri.port else 47821
+            val token = uri.getQueryParameter("token")?.trim().orEmpty()
+            if (token.isBlank()) return false
+            lanHost = "$host:$port"
+            lanToken = token
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun completeEnrollment(
@@ -326,6 +424,7 @@ class ConfigStore(context: Context) {
         val editor = prefs.edit()
             .putString(KEY_SUPABASE_URL, supabaseUrl.trim().trimEnd('/'))
             .putString(KEY_SUPABASE_KEY, anonKey.trim())
+            .putString(KEY_AUTH_MODE, AUTH_MODE_PAIRED_DEVICE)
             .putString(KEY_ORGANIZATION_ID, organizationId.trim())
             .putString(KEY_BRANCH_ID, branchId.trim())
             .putString(KEY_ENROLLED_DEVICE_ID, enrolledDeviceId.trim().ifBlank { deviceId })
@@ -364,11 +463,13 @@ class ConfigStore(context: Context) {
     fun clearAuthSession() {
         putEncryptedSecret(KEY_ACCESS_TOKEN, "")
         putEncryptedSecret(KEY_REFRESH_TOKEN, "")
+        putEncryptedSecret(KEY_PENDING_PKCE_VERIFIER, "")
         prefs.edit()
             .remove(KEY_ACCESS_TOKEN_EXPIRES_AT)
             .remove(KEY_ORGANIZATION_ID)
             .remove(KEY_BRANCH_ID)
             .remove(KEY_ENROLLED_DEVICE_ID)
+            .remove(KEY_AUTH_MODE)
             .apply()
     }
 
@@ -508,6 +609,11 @@ class ConfigStore(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_SUPABASE_URL = "https://iomdmclkimfmvlzcrkyz.supabase.co"
+        const val DEFAULT_SUPABASE_KEY = "sb_publishable_3NXz4lgwzTae9dC2S5NMLA_EOFQedMc"
+        const val AUTH_MODE_PAIRED_DEVICE = "paired_device"
+        const val AUTH_MODE_GOOGLE_STAFF = "google_staff"
+
         const val ALL_PRINTERS_ID = "ALL"
         const val DEFAULT_ALL_PRINTERS_NAME = "Todas las impresoras"
         const val DEFAULT_NO_PRINTER_NAME = "Selecciona una impresora"
@@ -559,5 +665,7 @@ class ConfigStore(context: Context) {
         private const val KEY_CACHED_PRINTERS = "cached_printers"
         private const val KEY_LAN_HOST = "lan_host"
         private const val KEY_LAN_TOKEN = "lan_token_enc"
+        private const val KEY_AUTH_MODE = "auth_mode"
+        private const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier_enc"
     }
 }

@@ -68,6 +68,7 @@ object SupabaseBroadcaster {
         val supabaseKey = configStore.supabaseKey
         val accessToken = configStore.accessToken
         val phoneId = configStore.deviceId
+        val isEnrolledDevice = configStore.isEnrolledControllerDevice()
         val resolvedAssetId = targetPrinterId?.trim().orEmpty()
         val selectedTarget = configStore.loadCachedPrinters()
             .firstOrNull { it.printerId == resolvedAssetId }
@@ -102,7 +103,7 @@ object SupabaseBroadcaster {
             return fail(0, "El puente de esta impresora no tiene una identidad válida. No se envió el comando.")
         }
         if (!UUID_PATTERN.matches(assetId) || !UUID_PATTERN.matches(stableCommandId) ||
-            !UUID_PATTERN.matches(phoneId) || !UUID_PATTERN.matches(userId) ||
+            (isEnrolledDevice && !UUID_PATTERN.matches(phoneId)) || !UUID_PATTERN.matches(userId) ||
             !UUID_PATTERN.matches(configStore.organizationId) || !UUID_PATTERN.matches(branchId)
         ) {
             return fail(0, "La identidad de la impresora, del teléfono o de la sesión no es válida.")
@@ -170,13 +171,14 @@ object SupabaseBroadcaster {
         }
 
         val commandPayload = actionData.payload
+        val expectedControllerId = if (isEnrolledDevice) phoneId else ""
         val rowWithoutTarget = JSONObject().apply {
             put("id", stableCommandId)
             put("organization_id", configStore.organizationId)
             put("branch_id", branchId)
             put("printer_asset_id", assetId)
             put("device_id", bridgeId)
-            put("controller_device_id", phoneId)
+            put("controller_device_id", if (isEnrolledDevice) phoneId else JSONObject.NULL)
             put("requested_by", userId)
             put("source", sourceKey)
             put("action_key", actionData.actionKey)
@@ -217,7 +219,7 @@ object SupabaseBroadcaster {
                         expectedAssetId = assetId,
                         expectedBridgeId = bridgeId,
                         expectedBranchId = branchId,
-                        expectedControllerId = phoneId,
+                        expectedControllerId = expectedControllerId,
                         expectedUserId = userId,
                         expectedActionKey = actionData.actionKey,
                         expectedSource = sourceKey
@@ -243,7 +245,7 @@ object SupabaseBroadcaster {
                     assetId = assetId,
                     branchId = branchId,
                     bridgeId = bridgeId,
-                    controllerId = phoneId,
+                    controllerId = expectedControllerId,
                     source = sourceKey,
                     triggerKey = triggerKey
                 )
@@ -252,7 +254,9 @@ object SupabaseBroadcaster {
                     return@execute
                 }
                 postSuccess(callback, broadcastOk.statusCode, "Comando guardado y enviado al puente (${broadcastOk.statusCode}).")
-                sendHeartbeatSync(configStore, accessToken)
+                if (isEnrolledDevice) {
+                    sendHeartbeatSync(configStore, accessToken)
+                }
             } catch (ex: TargetResolutionException) {
                 postFailure(callback, ex.statusCode, ex.message ?: "No se encontró un destino activo para la impresora seleccionada.")
             } catch (_: IOException) {
@@ -554,7 +558,7 @@ object SupabaseBroadcaster {
             put("targetPrinterId", assetId)
             put("branchId", branchId)
             put("deviceId", bridgeId)
-            put("controllerDeviceId", controllerId)
+            if (controllerId.isNotBlank()) put("controllerDeviceId", controllerId)
             put("source", source)
             if (!triggerKey.isNullOrBlank()) put("triggerKey", triggerKey.trim())
         }
@@ -599,8 +603,9 @@ object SupabaseBroadcaster {
     }
 
     fun sendHeartbeatBestEffort(configStore: ConfigStore) {
-        if (!configStore.isPaired() || configStore.supabaseUrl.isBlank() ||
-            configStore.supabaseKey.isBlank() || configStore.accessToken.isBlank()
+        if (!configStore.isPaired() || !configStore.isEnrolledControllerDevice() ||
+            configStore.supabaseUrl.isBlank() || configStore.supabaseKey.isBlank() ||
+            configStore.accessToken.isBlank()
         ) {
             return
         }
