@@ -21,6 +21,7 @@
     letopBadgeText: document.getElementById('letopBadgeText'),
     privilegePill: document.getElementById('privilegePill'),
     machineSubtitle: document.getElementById('machineSubtitle'),
+    sidebarSupportBtn: document.getElementById('sidebarSupportBtn'),
     sidebarWebsiteLink: document.getElementById('sidebarWebsiteLink'),
     sidebarCreditLink: document.getElementById('sidebarCreditLink'),
     toastBanner: document.getElementById('toastBanner'),
@@ -32,6 +33,7 @@
     operatorLockBtn: document.getElementById('operatorLockBtn'),
     operatorLockLabel: document.getElementById('operatorLockLabel'),
     quickE2eBtn: document.getElementById('quickE2eBtn'),
+    controlSupportBtn: document.getElementById('controlSupportBtn'),
     e2eQuickResult: document.getElementById('e2eQuickResult'),
     refreshStatusBtn: document.getElementById('refreshStatusBtn'),
     focusAppBtn: document.getElementById('focusAppBtn'),
@@ -182,6 +184,9 @@
     hwAiReviewBanner: document.getElementById('hwAiReviewBanner'),
     hwCollectorsRow: document.getElementById('hwCollectorsRow'),
     scanHardwareBtn: document.getElementById('scanHardwareBtn'),
+    runSafeCleanupBtn: document.getElementById('runSafeCleanupBtn'),
+    hwCleanupResultBanner: document.getElementById('hwCleanupResultBanner'),
+    hwCleanupResultText: document.getElementById('hwCleanupResultText'),
     uploadHardwareBtn: document.getElementById('uploadHardwareBtn'),
     copyHardwareReportBtn: document.getElementById('copyHardwareReportBtn'),
     hwScoreRing: document.getElementById('hwScoreRing'),
@@ -252,6 +257,30 @@
     testE2eBtn: document.getElementById('testE2eBtn'),
     runDiagnosticsBtn: document.getElementById('runDiagnosticsBtn'),
     diagnosticsOutput: document.getElementById('diagnosticsOutput'),
+
+    // LAN Backup
+    lanServerStatusPill: document.getElementById('lanServerStatusPill'),
+    lanServerEnabledCheckbox: document.getElementById('lanServerEnabledCheckbox'),
+    lanIpsInput: document.getElementById('lanIpsInput'),
+    lanPortInput: document.getElementById('lanPortInput'),
+    lanTokenInput: document.getElementById('lanTokenInput'),
+    toggleLanTokenBtn: document.getElementById('toggleLanTokenBtn'),
+    copyLanTokenBtn: document.getElementById('copyLanTokenBtn'),
+    regenerateLanTokenBtn: document.getElementById('regenerateLanTokenBtn'),
+    lanSyncHint: document.getElementById('lanSyncHint'),
+
+    // Support Modal
+    supportModalOverlay: document.getElementById('supportModalOverlay'),
+    supportTicketForm: document.getElementById('supportTicketForm'),
+    supportCategorySelect: document.getElementById('supportCategorySelect'),
+    supportSeveritySelect: document.getElementById('supportSeveritySelect'),
+    supportTitleInput: document.getElementById('supportTitleInput'),
+    supportDescInput: document.getElementById('supportDescInput'),
+    supportReporterInput: document.getElementById('supportReporterInput'),
+    supportIncludeShotCheckbox: document.getElementById('supportIncludeShotCheckbox'),
+    submitSupportTicketBtn: document.getElementById('submitSupportTicketBtn'),
+    closeSupportModalBtn: document.getElementById('closeSupportModalBtn'),
+    cancelSupportModalBtn: document.getElementById('cancelSupportModalBtn'),
   };
 
   const ctrlKeyEls = Object.fromEntries(
@@ -1235,6 +1264,83 @@
     } else if (activeView === 'settings') {
       renderTargetSummary(state);
       renderProgramProfiles(state.config);
+      renderLanInfo(state);
+    }
+  }
+
+  const RIP_CATEGORY_LABELS = {
+    gran_formato: 'Gran Formato',
+    corte_laser: 'Láser',
+    plotter_corte: 'Plotter Corte',
+    dtf_sublimacion: 'DTF / Sublimación',
+    pantalla_local: 'Pantalla Local',
+    personalizado: 'Personalizado',
+  };
+
+  function renderRipPresets(state) {
+    if (!els.ripPresetSelect) return;
+    const presets = Array.isArray(state?.ripPresets) ? state.ripPresets : [];
+    if (!presets.length) return;
+    const activeId = String(state?.config?.ripPresetId || 'custom');
+    const sig = presets.map((p) => `${p.id}:${p.category || ''}:${p.name}`).join('|');
+    if (hasRenderChanged('ripPresets', sig)) {
+      const frag = document.createDocumentFragment();
+      for (const preset of presets) {
+        const opt = document.createElement('option');
+        opt.value = preset.id;
+        const catLabel = RIP_CATEGORY_LABELS[preset.category] || preset.category || 'Taller';
+        opt.textContent = `[${catLabel}] ${preset.name}`;
+        frag.appendChild(opt);
+      }
+      els.ripPresetSelect.replaceChildren(frag);
+    }
+    els.ripPresetSelect.value = activeId;
+  }
+
+  function renderLanInfo(state) {
+    const lan = state?.lanInfo;
+    if (!lan) return;
+    const sig = JSON.stringify({
+      enabled: Boolean(lan.enabled),
+      listening: Boolean(lan.listening),
+      port: lan.port,
+      ips: lan.ips || [],
+      token: lan.token || '',
+      pending: lan.pendingSyncCount || 0,
+    });
+    if (!hasRenderChanged('lanInfo', sig)) return;
+
+    if (els.lanServerEnabledCheckbox) {
+      els.lanServerEnabledCheckbox.checked = Boolean(lan.enabled);
+    }
+    if (els.lanServerStatusPill) {
+      if (!lan.enabled) {
+        els.lanServerStatusPill.textContent = 'Deshabilitado';
+        els.lanServerStatusPill.className = 'pill pill-neutral';
+      } else if (lan.listening) {
+        els.lanServerStatusPill.textContent = `Activo :${lan.port}`;
+        els.lanServerStatusPill.className = 'pill pill-success';
+      } else {
+        els.lanServerStatusPill.textContent = 'Puerto ocupado';
+        els.lanServerStatusPill.className = 'pill pill-amber';
+      }
+    }
+    if (els.lanIpsInput) {
+      const ips = Array.isArray(lan.ips) && lan.ips.length ? lan.ips : [];
+      els.lanIpsInput.value = ips.length
+        ? ips.map((ip) => `${ip}:${lan.port}`).join('  |  ')
+        : 'Sin IP LAN detectada';
+    }
+    if (els.lanPortInput) {
+      els.lanPortInput.value = String(lan.port || 47821);
+    }
+    if (els.lanTokenInput) {
+      els.lanTokenInput.value = String(lan.token || '');
+    }
+    if (els.lanSyncHint) {
+      const primaryHost = Array.isArray(lan.ips) && lan.ips.length ? `${lan.ips[0]}:${lan.port}` : `192.168.x.x:${lan.port}`;
+      const pendingTxt = lan.pendingSyncCount > 0 ? ` · ${lan.pendingSyncCount} acción(es) offline por sincronizar.` : '';
+      els.lanSyncHint.textContent = `En Android → Ajustes, ingresa IP:Puerto (ej. ${primaryHost}) y este token.${pendingTxt}`;
     }
   }
 
@@ -1243,6 +1349,8 @@
     appState = nextState;
     renderSidebarAndControl(nextState);
     renderPrinterTargets(nextState.config);
+    renderRipPresets(nextState);
+    renderLanInfo(nextState);
     renderUpdateStatus(nextState.updateStatus);
     populateForms(nextState.config, forceForms);
     renderActiveView(nextState, { forceForms });
@@ -2632,6 +2740,157 @@
         els.runDiagnosticsBtn.disabled = false;
       }
     });
+
+    // Safe Cleanup in Hardware View
+    if (els.runSafeCleanupBtn) {
+      els.runSafeCleanupBtn.addEventListener('click', async () => {
+        els.runSafeCleanupBtn.disabled = true;
+        const prevText = els.runSafeCleanupBtn.textContent;
+        els.runSafeCleanupBtn.textContent = 'Limpiando...';
+        try {
+          const api = window.vcBridge?.runSafeCleanup ? window.vcBridge : window.letopBridge;
+          const res = await api.runSafeCleanup({ includeRecycleBin: false });
+          if (res?.state) renderState(res.state);
+          if (els.hwCleanupResultBanner && els.hwCleanupResultText) {
+            if (res?.ok) {
+              els.hwCleanupResultText.textContent = `${Number(res.freedMb || 0).toFixed(2)} MB liberados (${res.filesDeleted || 0} archivos, ${res.foldersCleaned || 0} carpetas). Libre en disco: ${Number(res.diskFreeAfterGb || 0).toFixed(2)} GB.`;
+              els.hwCleanupResultBanner.classList.remove('hidden');
+            } else {
+              els.hwCleanupResultBanner.classList.add('hidden');
+            }
+          }
+          showToast(
+            res?.ok
+              ? `Limpieza lista: ${Number(res.freedMb || 0).toFixed(2)} MB liberados.`
+              : res?.message || 'No se pudo completar la limpieza segura.',
+            res?.ok ? 'success' : 'error'
+          );
+        } finally {
+          els.runSafeCleanupBtn.disabled = false;
+          els.runSafeCleanupBtn.textContent = prevText;
+        }
+      });
+    }
+
+    // LAN Direct Backup Controls
+    if (els.lanServerEnabledCheckbox) {
+      els.lanServerEnabledCheckbox.addEventListener('change', async () => {
+        const res = await window.letopBridge.toggleLanServer(els.lanServerEnabledCheckbox.checked);
+        if (res?.state) renderState(res.state);
+        showToast(res?.message || 'Estado LAN actualizado.', res?.ok ? 'success' : 'error');
+      });
+    }
+
+    if (els.toggleLanTokenBtn && els.lanTokenInput) {
+      els.toggleLanTokenBtn.addEventListener('click', () => {
+        const isHidden = els.lanTokenInput.type === 'password';
+        els.lanTokenInput.type = isHidden ? 'text' : 'password';
+        els.toggleLanTokenBtn.textContent = isHidden ? 'Ocultar' : 'Mostrar';
+      });
+    }
+
+    if (els.copyLanTokenBtn && els.lanTokenInput) {
+      els.copyLanTokenBtn.addEventListener('click', async () => {
+        const token = els.lanTokenInput.value.trim();
+        if (!token) return showToast('No hay token LAN disponible.', 'error');
+        try {
+          await navigator.clipboard.writeText(token);
+          showToast('Token LAN copiado al portapapeles.', 'success');
+        } catch {
+          showToast('No se pudo copiar el token LAN.', 'error');
+        }
+      });
+    }
+
+    if (els.regenerateLanTokenBtn) {
+      els.regenerateLanTokenBtn.addEventListener('click', async () => {
+        els.regenerateLanTokenBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.regenerateLanToken();
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Token LAN regenerado.', res?.ok ? 'success' : 'error');
+        } finally {
+          els.regenerateLanTokenBtn.disabled = false;
+        }
+      });
+    }
+
+    // Support Ticket Modal
+    const openSupportModal = () => {
+      if (!els.supportModalOverlay) return;
+      els.supportModalOverlay.classList.remove('hidden');
+      if (els.supportTitleInput) {
+        els.supportTitleInput.focus();
+      }
+    };
+    const closeSupportModal = () => {
+      if (!els.supportModalOverlay) return;
+      els.supportModalOverlay.classList.add('hidden');
+    };
+
+    if (els.sidebarSupportBtn) {
+      els.sidebarSupportBtn.addEventListener('click', openSupportModal);
+    }
+    if (els.controlSupportBtn) {
+      els.controlSupportBtn.addEventListener('click', openSupportModal);
+    }
+    if (els.closeSupportModalBtn) {
+      els.closeSupportModalBtn.addEventListener('click', closeSupportModal);
+    }
+    if (els.cancelSupportModalBtn) {
+      els.cancelSupportModalBtn.addEventListener('click', closeSupportModal);
+    }
+    if (els.supportModalOverlay) {
+      els.supportModalOverlay.addEventListener('click', (ev) => {
+        if (ev.target === els.supportModalOverlay) closeSupportModal();
+      });
+    }
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && els.supportModalOverlay && !els.supportModalOverlay.classList.contains('hidden')) {
+        closeSupportModal();
+      }
+    });
+
+    if (els.supportTicketForm) {
+      els.supportTicketForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = els.supportTitleInput?.value?.trim() || '';
+        if (!title) {
+          showToast('Escribe un título breve para enviar el ticket.', 'error');
+          els.supportTitleInput?.focus();
+          return;
+        }
+        if (els.submitSupportTicketBtn) {
+          els.submitSupportTicketBtn.disabled = true;
+          els.submitSupportTicketBtn.textContent = 'Enviando...';
+        }
+        try {
+          const api = window.vcBridge?.submitSupportTicket ? window.vcBridge : window.letopBridge;
+          const res = await api.submitSupportTicket({
+            category: els.supportCategorySelect?.value || 'general',
+            severity: els.supportSeveritySelect?.value || 'media',
+            title,
+            description: els.supportDescInput?.value?.trim() || '',
+            reportedByName: els.supportReporterInput?.value?.trim() || '',
+            includeScreenshot: Boolean(els.supportIncludeShotCheckbox?.checked),
+          });
+          if (res?.state) renderState(res.state);
+          if (res?.ok) {
+            if (els.supportTitleInput) els.supportTitleInput.value = '';
+            if (els.supportDescInput) els.supportDescInput.value = '';
+            closeSupportModal();
+            showToast(res.message || 'Ticket enviado a soporte.', 'success');
+          } else {
+            showToast(res?.message || 'No se pudo enviar el ticket.', 'error');
+          }
+        } finally {
+          if (els.submitSupportTicketBtn) {
+            els.submitSupportTicketBtn.disabled = false;
+            els.submitSupportTicketBtn.textContent = 'Enviar ticket';
+          }
+        }
+      });
+    }
   }
 
   async function init() {

@@ -68,6 +68,14 @@ contextBridge.exposeInMainWorld('letopBridge', {
   openExternal: (url) => ipcRenderer.invoke('bridge:open-external', url),
   testE2eConnection: () => ipcRenderer.invoke('bridge:test-e2e-connection'),
 
+  // v2.4.0 capabilities
+  runSafeCleanup: (options) => ipcRenderer.invoke('bridge:run-safe-cleanup', options),
+  cancelScheduledPower: () => ipcRenderer.invoke('bridge:cancel-scheduled-power'),
+  sendWakeOnLan: (payload) => ipcRenderer.invoke('bridge:send-wake-lan', payload),
+  submitSupportTicket: (payload) => ipcRenderer.invoke('bridge:submit-support-ticket', payload),
+  regenerateLanToken: () => ipcRenderer.invoke('bridge:regenerate-lan-token'),
+  toggleLanServer: (payload) => ipcRenderer.invoke('bridge:toggle-lan-server', payload),
+
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -80,4 +88,6 @@ contextBridge.exposeInMainWorld('letopBridge', {
 contextBridge.exposeInMainWorld('vcBridge', {
   openExternal: (url) => ipcRenderer.invoke('bridge:open-external', url),
   saveHardwareUsage: (payload) => ipcRenderer.invoke('bridge:save-hardware-usage', payload),
+  runSafeCleanup: (options) => ipcRenderer.invoke('bridge:run-safe-cleanup', options),
+  submitSupportTicket: (payload) => ipcRenderer.invoke('bridge:submit-support-ticket', payload),
 });

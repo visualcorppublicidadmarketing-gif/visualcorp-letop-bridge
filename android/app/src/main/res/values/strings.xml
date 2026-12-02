@@ -79,6 +79,13 @@
     <string name="hint_setup_payload">vc-impresoras://setup?d=...</string>
     <string name="btn_apply_setup">Aplicar clave</string>
 
+    <string name="section_lan_title">Respaldo Red Local (LAN Directo)</string>
+    <string name="section_lan_desc">Opcional. Si cae internet o Supabase, los comandos se envían por Wi‑Fi directo a la PC.</string>
+    <string name="hint_lan_host">IP:Puerto LAN (respaldo offline), ej: 192.168.1.50:47821</string>
+    <string name="hint_lan_token">Token LAN (copiado desde Ajustes de la PC)</string>
+    <string name="btn_save_lan">Guardar LAN</string>
+    <string name="btn_test_lan">Probar LAN</string>
+
     <string name="section_web_title">Mando visual en navegador</string>
     <string name="hint_web_url">https://tu-sitio-visualcorp.com/letop</string>
     <string name="btn_open_web">Abrir mando visual en navegador</string>

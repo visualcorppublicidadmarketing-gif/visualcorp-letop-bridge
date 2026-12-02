@@ -820,6 +820,136 @@ if ($volList.Count -eq 0) {
 }
 
 # 6. Network & Internet/DNS check (Get-NetAdapter -> CIM -> WMI -> wmic / netsh / ipconfig)
+function Normalize-MacAddress {
+  param([string]$RawMac)
+  if ([string]::IsNullOrWhiteSpace($RawMac)) { return $null }
+  $hex = ($RawMac -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+  if ($hex.Length -ne 12) { return $null }
+  if ($hex -eq '000000000000') { return $null }
+  return ($hex -replace '(.{2})(?=.)', '$1:')
+}
+
+function Test-UsableIpv4 {
+  param([string]$Ip)
+  if ([string]::IsNullOrWhiteSpace($Ip)) { return $false }
+  $clean = ($Ip -replace '\(.*$', '').Trim()
+  if ($clean -notmatch '^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$') {
+    return $false
+  }
+  if ($clean.StartsWith('127.') -or $clean.StartsWith('169.254.') -or $clean -eq '0.0.0.0') {
+    return $false
+  }
+  return $true
+}
+
+function Clean-Ipv4String {
+  param([string]$Ip)
+  if ([string]::IsNullOrWhiteSpace($Ip)) { return $null }
+  $clean = ($Ip -replace '\(.*$', '').Trim()
+  if (Test-UsableIpv4 $clean) { return $clean }
+  return $null
+}
+
+$ipByIndex = @{}
+$ipByName = @{}
+$ipByDesc = @{}
+$macByIndex = @{}
+$macByName = @{}
+$macByDesc = @{}
+
+try {
+  $netIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop)
+  foreach ($entry in $netIps) {
+    $ipVal = Clean-Ipv4String ([string]$entry.IPAddress)
+    if (-not $ipVal) { continue }
+    $ifIdx = [string]$entry.InterfaceIndex
+    $ifAlias = ([string]$entry.InterfaceAlias).Trim()
+    if ($ifIdx -and -not $ipByIndex.ContainsKey($ifIdx)) { $ipByIndex[$ifIdx] = $ipVal }
+    if ($ifAlias -and -not $ipByName.ContainsKey($ifAlias.ToLowerInvariant())) { $ipByName[$ifAlias.ToLowerInvariant()] = $ipVal }
+  }
+} catch {}
+
+try {
+  $nacList = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter "IPEnabled=True" -OperationTimeoutSec 6)
+  if ($nacList.Count -gt 0) { Add-CollectorUsed "CIM" }
+  foreach ($nac in $nacList) {
+    $ifIdx = [string]$nac.InterfaceIndex
+    $desc = ([string]$nac.Description).Trim()
+    $macNorm = Normalize-MacAddress ([string]$nac.MACAddress)
+    if ($macNorm) {
+      if ($ifIdx -and -not $macByIndex.ContainsKey($ifIdx)) { $macByIndex[$ifIdx] = $macNorm }
+      if ($desc -and -not $macByDesc.ContainsKey($desc.ToLowerInvariant())) { $macByDesc[$desc.ToLowerInvariant()] = $macNorm }
+    }
+    $ipCand = $null
+    foreach ($addr in @($nac.IPAddress)) {
+      $c = Clean-Ipv4String ([string]$addr)
+      if ($c) { $ipCand = $c; break }
+    }
+    if ($ipCand) {
+      if ($ifIdx -and -not $ipByIndex.ContainsKey($ifIdx)) { $ipByIndex[$ifIdx] = $ipCand }
+      if ($desc -and -not $ipByDesc.ContainsKey($desc.ToLowerInvariant())) { $ipByDesc[$desc.ToLowerInvariant()] = $ipCand }
+    }
+  }
+} catch {}
+
+$ipconfigAdapters = New-Object System.Collections.ArrayList
+try {
+  $ipAllLines = @(& ipconfig.exe /all 2>$null)
+  $curIfName = $null
+  $curDesc = $null
+  $curMac = $null
+  $curIp = $null
+  foreach ($ln in $ipAllLines) {
+    if ($ln -match '^(?:Adaptador(?: de [^:]+)?|Ethernet adapter|Wireless LAN adapter|Unknown adapter)\s+(.+?):\s*$') {
+      if ($curIfName) {
+        [void]$ipconfigAdapters.Add(@{ name = $curIfName; description = $curDesc; macAddress = $curMac; ipv4 = $curIp })
+      }
+      $curIfName = $Matches[1].Trim()
+      $curDesc = $null
+      $curMac = $null
+      $curIp = $null
+    } elseif ($curIfName -and $ln -match '^\s*(?:Description|Descripci[oó]n)[\s.]*:\s*(.+)$') {
+      $curDesc = $Matches[1].Trim()
+    } elseif ($curIfName -and $ln -match '^\s*(?:Physical Address|Direcci[oó]n f[ií]sica)[\s.]*:\s*([0-9A-Fa-f:-]+)\s*$') {
+      $curMac = Normalize-MacAddress $Matches[1]
+      if ($curMac) {
+        if (-not $macByName.ContainsKey($curIfName.ToLowerInvariant())) { $macByName[$curIfName.ToLowerInvariant()] = $curMac }
+        if ($curDesc -and -not $macByDesc.ContainsKey($curDesc.ToLowerInvariant())) { $macByDesc[$curDesc.ToLowerInvariant()] = $curMac }
+      }
+    } elseif ($curIfName -and $ln -match '^\s*(?:IPv4 Address|Direcci[oó]n IPv4)[\s.]*:\s*([^\s]+)') {
+      $parsedIp = Clean-Ipv4String $Matches[1]
+      if ($parsedIp) {
+        $curIp = $parsedIp
+        if (-not $ipByName.ContainsKey($curIfName.ToLowerInvariant())) { $ipByName[$curIfName.ToLowerInvariant()] = $parsedIp }
+        if ($curDesc -and -not $ipByDesc.ContainsKey($curDesc.ToLowerInvariant())) { $ipByDesc[$curDesc.ToLowerInvariant()] = $parsedIp }
+      }
+    }
+  }
+  if ($curIfName) {
+    [void]$ipconfigAdapters.Add(@{ name = $curIfName; description = $curDesc; macAddress = $curMac; ipv4 = $curIp })
+  }
+} catch {}
+
+function Resolve-AdapterMacAndIp {
+  param(
+    [string]$IfIndex,
+    [string]$Name,
+    [string]$Description,
+    [string]$RawMac
+  )
+  $mac = Normalize-MacAddress $RawMac
+  if (-not $mac -and $IfIndex -and $macByIndex.ContainsKey($IfIndex)) { $mac = $macByIndex[$IfIndex] }
+  if (-not $mac -and $Name -and $macByName.ContainsKey($Name.ToLowerInvariant())) { $mac = $macByName[$Name.ToLowerInvariant()] }
+  if (-not $mac -and $Description -and $macByDesc.ContainsKey($Description.ToLowerInvariant())) { $mac = $macByDesc[$Description.ToLowerInvariant()] }
+
+  $ip = $null
+  if ($IfIndex -and $ipByIndex.ContainsKey($IfIndex)) { $ip = $ipByIndex[$IfIndex] }
+  if (-not $ip -and $Name -and $ipByName.ContainsKey($Name.ToLowerInvariant())) { $ip = $ipByName[$Name.ToLowerInvariant()] }
+  if (-not $ip -and $Description -and $ipByDesc.ContainsKey($Description.ToLowerInvariant())) { $ip = $ipByDesc[$Description.ToLowerInvariant()] }
+
+  return @{ macAddress = $mac; ipv4 = $ip }
+}
+
 $netList = New-Object System.Collections.ArrayList
 try {
   $adapters = @(Get-NetAdapter -Physical -ErrorAction Stop)
@@ -832,12 +962,17 @@ try {
       $speedMbps = Parse-LinkSpeedMbps -LinkSpeed ([string]$a.LinkSpeed)
       $mediaType = [string]$a.PhysicalMediaType
       if ([string]::IsNullOrWhiteSpace($mediaType)) { $mediaType = [string]$a.MediaType }
+      $aName = ([string]$a.Name).Trim()
+      $aDesc = ([string]$a.InterfaceDescription).Trim()
+      $netMeta = Resolve-AdapterMacAndIp -IfIndex ([string]$a.ifIndex) -Name $aName -Description $aDesc -RawMac ([string]$a.MacAddress)
       [void]$netList.Add(@{
-        name = ([string]$a.Name).Trim()
-        description = ([string]$a.InterfaceDescription).Trim()
+        name = $aName
+        description = $aDesc
         linkSpeedMbps = $speedMbps
         mediaType = $mediaType
         status = [string]$a.Status
+        macAddress = $netMeta.macAddress
+        ipv4 = $netMeta.ipv4
       })
     }
   }
@@ -850,12 +985,17 @@ if ($netList.Count -eq 0) {
       Add-CollectorUsed "CIM"
       foreach ($a in $wmiNets) {
         $speedMbps = if ($a.Speed -gt 0) { Parse-LinkSpeedMbps -SpeedBps ([UInt64]$a.Speed) } else { 0 }
+        $aName = ([string]$a.NetConnectionID).Trim()
+        $aDesc = ([string]$a.Name).Trim()
+        $netMeta = Resolve-AdapterMacAndIp -IfIndex ([string]$a.InterfaceIndex) -Name $aName -Description $aDesc -RawMac ([string]$a.MACAddress)
         [void]$netList.Add(@{
-          name = ([string]$a.NetConnectionID).Trim()
-          description = ([string]$a.Name).Trim()
+          name = $aName
+          description = $aDesc
           linkSpeedMbps = $speedMbps
           mediaType = [string]$a.AdapterType
           status = if ($a.NetConnectionStatus -eq 2) { "Up" } else { "Disconnected" }
+          macAddress = $netMeta.macAddress
+          ipv4 = $netMeta.ipv4
         })
       }
     }
@@ -869,12 +1009,17 @@ if ($netList.Count -eq 0) {
       Add-CollectorUsed "WMI"
       foreach ($a in $wmiNetsLegacy) {
         $speedMbps = if ($a.Speed -gt 0) { Parse-LinkSpeedMbps -SpeedBps ([UInt64]$a.Speed) } else { 0 }
+        $aName = ([string]$a.NetConnectionID).Trim()
+        $aDesc = ([string]$a.Name).Trim()
+        $netMeta = Resolve-AdapterMacAndIp -IfIndex ([string]$a.InterfaceIndex) -Name $aName -Description $aDesc -RawMac ([string]$a.MACAddress)
         [void]$netList.Add(@{
-          name = ([string]$a.NetConnectionID).Trim()
-          description = ([string]$a.Name).Trim()
+          name = $aName
+          description = $aDesc
           linkSpeedMbps = $speedMbps
           mediaType = [string]$a.AdapterType
           status = if ($a.NetConnectionStatus -eq 2) { "Up" } else { "Disconnected" }
+          macAddress = $netMeta.macAddress
+          ipv4 = $netMeta.ipv4
         })
       }
     }
@@ -882,20 +1027,24 @@ if ($netList.Count -eq 0) {
 }
 
 if ($netList.Count -eq 0) {
-  $wmicNets = Invoke-WmicCsv "nic where `"PhysicalAdapter=True`" get NetConnectionID,Name,Speed,AdapterType,NetConnectionStatus"
+  $wmicNets = Invoke-WmicCsv "nic where `"PhysicalAdapter=True`" get NetConnectionID,Name,Speed,AdapterType,NetConnectionStatus,MACAddress,InterfaceIndex"
   if ($wmicNets.Count -gt 0) {
     Add-CollectorUsed "CMD"
     foreach ($a in $wmicNets) {
       $nName = ([string]$a.NetConnectionID).Trim()
       if ([string]::IsNullOrWhiteSpace($nName)) { $nName = ([string]$a.Name).Trim() }
       if ([string]::IsNullOrWhiteSpace($nName)) { continue }
+      $aDesc = ([string]$a.Name).Trim()
       $speedMbps = if ("$($a.Speed)" -match '^\d+$' -and [UInt64]$a.Speed -gt 0) { Parse-LinkSpeedMbps -SpeedBps ([UInt64]$a.Speed) } else { 0 }
+      $netMeta = Resolve-AdapterMacAndIp -IfIndex ([string]$a.InterfaceIndex) -Name $nName -Description $aDesc -RawMac ([string]$a.MACAddress)
       [void]$netList.Add(@{
         name = $nName
-        description = ([string]$a.Name).Trim()
+        description = $aDesc
         linkSpeedMbps = $speedMbps
         mediaType = [string]$a.AdapterType
         status = if ("$($a.NetConnectionStatus)" -eq "2") { "Up" } else { "Disconnected" }
+        macAddress = $netMeta.macAddress
+        ipv4 = $netMeta.ipv4
       })
     }
   }
@@ -910,38 +1059,35 @@ if ($netList.Count -eq 0) {
         $stateWord = $Matches[2]
         $ifName = $Matches[3].Trim()
         $isUp = $stateWord -match '^(Connected|Conectado)$'
+        $netMeta = Resolve-AdapterMacAndIp -IfIndex "" -Name $ifName -Description $ifName -RawMac ""
         [void]$netList.Add(@{
           name = $ifName
           description = $ifName
           linkSpeedMbps = 0
           mediaType = if ($ifName -match '(?i)wi-?fi|wireless|wlan') { "Wireless 802.11" } else { "Ethernet 802.3" }
           status = if ($isUp) { "Up" } else { "Disconnected" }
+          macAddress = $netMeta.macAddress
+          ipv4 = $netMeta.ipv4
         })
         $parsedAny = $true
       }
     }
     if ($parsedAny) {
       Add-CollectorUsed "CMD"
-    } else {
-      $ipOut = @(& ipconfig.exe /all 2>$null)
-      $curAdapter = $null
-      foreach ($ln in $ipOut) {
-        if ($ln -match '^(Adaptador|Ethernet adapter|Wireless LAN adapter)\s+(.+?):\s*$') {
-          $curAdapter = $Matches[2].Trim()
-        } elseif ($curAdapter -and $ln -match '^\s*(Description|Descripci[oó]n)[\s.]*:\s*(.+)$') {
-          $desc = $Matches[2].Trim()
-          [void]$netList.Add(@{
-            name = $curAdapter
-            description = $desc
-            linkSpeedMbps = 0
-            mediaType = if ("$curAdapter $desc" -match '(?i)wi-?fi|wireless') { "Wireless 802.11" } else { "Ethernet 802.3" }
-            status = "Up"
-          })
-          $curAdapter = $null
-          $parsedAny = $true
-        }
+    } elseif ($ipconfigAdapters.Count -gt 0) {
+      foreach ($ic in $ipconfigAdapters) {
+        $desc = if ($ic.description) { $ic.description } else { $ic.name }
+        [void]$netList.Add(@{
+          name = $ic.name
+          description = $desc
+          linkSpeedMbps = 0
+          mediaType = if ("$($ic.name) $desc" -match '(?i)wi-?fi|wireless') { "Wireless 802.11" } else { "Ethernet 802.3" }
+          status = if ($ic.ipv4) { "Up" } else { "Disconnected" }
+          macAddress = $ic.macAddress
+          ipv4 = $ic.ipv4
+        })
       }
-      if ($parsedAny) { Add-CollectorUsed "CMD" }
+      Add-CollectorUsed "CMD"
     }
   } catch {}
 }

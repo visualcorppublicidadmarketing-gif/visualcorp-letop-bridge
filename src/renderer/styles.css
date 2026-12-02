@@ -1434,6 +1434,38 @@ code {
 
 .hidden { display: none !important; }
 
+/* Glassmorphism Support Modal & Extras */
+.sidebar-support-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.textarea-input {
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.45;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(5, 8, 15, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+.modal-card {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  border-color: var(--glass-border-strong);
+}
+
 /* Responsive (Zero Overflow down to 360px Electron minWidth) */
 @media (max-width: 900px) {
   .control-deck { grid-template-columns: repeat(2, minmax(0, 1fr)); }

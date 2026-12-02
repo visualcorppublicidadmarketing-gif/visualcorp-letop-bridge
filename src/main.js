@@ -12,6 +12,8 @@ const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const http = require('http');
+const dgram = require('dgram');
 const { StringDecoder } = require('string_decoder');
 const { execFile, spawn } = require('child_process');
 const WebSocket = require('ws');
@@ -29,6 +31,7 @@ const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
 const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
   'focus_app', 'inspect_app', 'capture_screenshot', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
+  'pc_cleanup', 'pc_power', 'wake_lan',
 ]);
 const VALID_REMOTE_SOURCES = new Set([
   'web', 'android-button', 'android-volume-1x', 'android-volume-2x', 'android-volume-3x',
@@ -91,6 +94,7 @@ const DEFAULT_TELEMETRY_RULES = {
 const RIP_PRESETS = [
   {
     id: 'letop_galaxy',
+    category: 'gran_formato',
     name: 'LETOP / Galaxy',
     description: 'Software estándar para impresoras Galaxy / LETOP gran formato.',
     targetProfile: {
@@ -115,6 +119,7 @@ const RIP_PRESETS = [
   },
   {
     id: 'printexp_hoson',
+    category: 'gran_formato',
     name: 'PrintExp / Hoson',
     description: 'Controlador Hosonsoft PrintExp para cabezales DX5/i3200/XP600.',
     targetProfile: {
@@ -145,6 +150,7 @@ const RIP_PRESETS = [
   },
   {
     id: 'maintop',
+    category: 'gran_formato',
     name: 'Maintop',
     description: 'RIP Maintop DTP para gigantografía, lona y vinil.',
     targetProfile: {
@@ -161,6 +167,7 @@ const RIP_PRESETS = [
   },
   {
     id: 'photoprint_flexi',
+    category: 'gran_formato',
     name: 'PhotoPrint / Flexi',
     description: 'SAi Flexi / PhotoPrint Production Manager.',
     targetProfile: {
@@ -177,6 +184,7 @@ const RIP_PRESETS = [
   },
   {
     id: 'ultraprint_byhx',
+    category: 'gran_formato',
     name: 'UltraPrint / BYHX',
     description: 'Controlador BYHX PrinterManager / UltraPrint.',
     targetProfile: {
@@ -205,7 +213,89 @@ const RIP_PRESETS = [
     },
   },
   {
+    id: 'lightburn',
+    category: 'corte_laser',
+    name: 'LightBurn — Corte / Grabado Láser',
+    description: 'Software LightBurn para cortadoras y grabadoras láser.',
+    targetProfile: {
+      processName: 'LightBurn',
+      className: '',
+      windowMatch: 'LightBurn',
+    },
+    watchdogKeywords: ['error', 'alarm', 'busy', 'disconnected', 'homing', 'limit', 'warning', 'failed'],
+    telemetryRules: {
+      inkRegex: '(\\b(power|speed|layer|pass|laser)\\b)',
+      metersRegex: '(\\b\\d+([.,]\\d+)?\\s*(mm|cm|m\\b)|\\b(time|duration|area)\\b)',
+      progressRegex: '(\\d{1,3})\\s*%',
+    },
+  },
+  {
+    id: 'rdworks',
+    category: 'corte_laser',
+    name: 'RDWorks / Ruida — Láser CO2',
+    description: 'Controlador RDWorksV8 / Ruida para corte y grabado láser CO2.',
+    targetProfile: {
+      processName: 'RDWorksV8',
+      className: '',
+      windowMatch: 'RDWorks',
+    },
+    watchdogKeywords: ['error', 'alarm', 'communication', 'limit', 'water', 'temp', 'warning', 'failed'],
+    telemetryRules: {
+      inkRegex: '(\\b(power|speed|laser|water|temp)\\b)',
+      metersRegex: '(\\b\\d+([.,]\\d+)?\\s*(mm|cm|m\\b)|\\b(time|work|area)\\b)',
+      progressRegex: '(\\d{1,3})\\s*%',
+    },
+  },
+  {
+    id: 'signmaster_cut',
+    category: 'plotter_corte',
+    name: 'SignMaster / CutStudio — Plotter de Corte',
+    description: 'Software SignMaster / CutStudio para plotters de corte de vinil.',
+    targetProfile: {
+      processName: 'SignMaster',
+      className: '',
+      windowMatch: 'SignMaster',
+    },
+    watchdogKeywords: ['error', 'port', 'usb', 'offline', 'spool', 'communication', 'warning', 'failed'],
+    telemetryRules: {
+      inkRegex: '(\\b(force|speed|blade|offset|pressure)\\b)',
+      metersRegex: '(\\b\\d+([.,]\\d+)?\\s*(mm|cm|m\\b|m2|m²)|\\b(length|width|area|copies)\\b)',
+      progressRegex: '(\\d{1,3})\\s*%',
+    },
+  },
+  {
+    id: 'acrorip_dtf',
+    category: 'dtf_sublimacion',
+    name: 'AcroRIP / Digital Factory — DTF y Sublimación',
+    description: 'RIP AcroRIP / Digital Factory para impresión DTF y sublimación.',
+    targetProfile: {
+      processName: 'AcroRIP',
+      className: '',
+      windowMatch: 'AcroRIP',
+    },
+    watchdogKeywords: ['error', 'ink', 'white', 'usb', 'port', 'offline', 'paper', 'head', 'warning', 'failed'],
+    telemetryRules: {
+      inkRegex: '(\\b(ink|cyan|magenta|yellow|black|white|cmyk|w)\\b|\\b[CMYKW]\\s*[:=]?\\s*\\d{1,3}\\s*%)',
+      metersRegex: '(\\b\\d+([.,]\\d+)?\\s*(m²|m2|cm|mm|m\\b)|\\b(copies|length|area)\\b)',
+      progressRegex: '(\\d{1,3})\\s*%',
+    },
+  },
+  {
+    id: 'kiosk_presentation',
+    category: 'pantalla_local',
+    name: 'Pantalla / Presentación Local',
+    description: 'Control de presentaciones o pantallas locales (PowerPoint / Kiosco).',
+    targetProfile: {
+      processName: '',
+      className: '',
+      windowMatch: 'PowerPoint',
+    },
+    watchdogKeywords: ['error', 'failed', 'not responding', 'warning'],
+    telemetryRules: { ...DEFAULT_TELEMETRY_RULES },
+  },
+  {
     id: 'custom',
+    category: 'personalizado',
     name: 'Personalizado',
     description: 'Configuración manual libre para cualquier software RIP o de impresión.',
     targetProfile: null,
@@ -474,6 +564,10 @@ const DEFAULT_CONFIG = {
   },
   lastHardwareFingerprint: '',
   lastHardwareSnapshot: null,
+  lanServerEnabled: true,
+  lanPort: 47821,
+  lanToken: '',
+  pendingLanSyncLogs: [],
 };
 
 if (electronModule && app) {
@@ -1507,8 +1601,103 @@ function mergeFullBridgeBackup(currentCfg, rawBackup) {
   };
 }
 
+function normalizeMacAddress(mac) {
+  const raw = String(mac || '').trim();
+  if (!raw) {
+    throw new Error('Dirección MAC vacía.');
+  }
+  const cleaned = raw.replace(/[:-]/g, '');
+  if (!/^[0-9a-fA-F]{12}$/.test(cleaned)) {
+    throw new Error(`Dirección MAC inválida: "${raw}"`);
+  }
+  if (/[:-]/.test(raw) && !/^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/.test(raw)) {
+    throw new Error(`Formato de dirección MAC inválido: "${raw}"`);
+  }
+  return cleaned.toUpperCase().match(/.{2}/g).join(':');
+}
+
+function buildWakeOnLanPacket(mac) {
+  const normalized = normalizeMacAddress(mac);
+  const macBytes = Buffer.from(normalized.replace(/:/g, ''), 'hex');
+  const packet = Buffer.alloc(102);
+  packet.fill(0xff, 0, 6);
+  for (let i = 0; i < 16; i += 1) {
+    macBytes.copy(packet, 6 + i * 6);
+  }
+  return packet;
+}
+
+function sendWakeOnLan(mac, broadcastIp = '255.255.255.255', port = 9) {
+  return new Promise((resolve, reject) => {
+    let normalizedMac;
+    let packet;
+    try {
+      normalizedMac = normalizeMacAddress(mac);
+      packet = buildWakeOnLanPacket(normalizedMac);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const targetIp = String(broadcastIp || '255.255.255.255').trim() || '255.255.255.255';
+    const rawPort = Number(port);
+    const targetPort = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 9;
+    const socket = dgram.createSocket('udp4');
+    let settled = false;
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.close();
+      } catch {
+        // Ignore socket close error
+      }
+      if (err) {
+        reject(err);
+      } else {
+        resolve({
+          ok: true,
+          mac: normalizedMac,
+          broadcastIp: targetIp,
+          port: targetPort,
+          bytes: packet.length,
+          message: `Paquete Wake-on-LAN enviado a ${normalizedMac} (${targetIp}:${targetPort}).`,
+        });
+      }
+    };
+    socket.on('error', finish);
+    socket.bind(() => {
+      try {
+        socket.setBroadcast(true);
+        socket.send(packet, 0, packet.length, targetPort, targetIp, (err) => finish(err));
+      } catch (err) {
+        finish(err);
+      }
+    });
+  });
+}
+
+function getLanIpv4Addresses() {
+  try {
+    const ifaces = os.networkInterfaces();
+    const ips = [];
+    for (const entries of Object.values(ifaces || {})) {
+      for (const item of entries || []) {
+        if (!item || item.internal) continue;
+        if (item.family !== 'IPv4' && item.family !== 4) continue;
+        const addr = String(item.address || '').trim();
+        if (!addr || addr.startsWith('169.254.') || addr.startsWith('127.')) continue;
+        if (!ips.includes(addr)) ips.push(addr);
+      }
+    }
+    return ips;
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   RIP_PRESETS,
+  VALID_REMOTE_ACTIONS,
   PC_USAGE_ROLES,
   WASTE_REASONS,
   DEFAULT_WATCHDOG_KEYWORDS,
@@ -1541,6 +1730,10 @@ module.exports = {
   computeHardwareFingerprint,
   computeHardwareDiff,
   evaluateHardwareAudit,
+  normalizeMacAddress,
+  buildWakeOnLanPacket,
+  sendWakeOnLan,
+  getLanIpv4Addresses,
 };
 
 function bootstrap() {
@@ -1565,6 +1758,7 @@ function bootstrap() {
   let statusPollTimer = null;
   let watchdogTimer = null;
   let updateTimer = null;
+  let lanServer = null;
   let connectionEpoch = 0;
   let reconnectAttempts = 0;
   let pendingDeviceNameSync = false;
@@ -2311,6 +2505,17 @@ function bootstrap() {
         src.lastHardwareSnapshot && typeof src.lastHardwareSnapshot === 'object'
           ? structuredCloneSafe(src.lastHardwareSnapshot)
           : null,
+      lanServerEnabled: src.lanServerEnabled === undefined ? true : Boolean(src.lanServerEnabled),
+      lanPort:
+        Number.isInteger(Number(src.lanPort)) && Number(src.lanPort) >= 1024 && Number(src.lanPort) <= 65535
+          ? Number(src.lanPort)
+          : 47821,
+      lanToken: /^[0-9a-f]{32}$/i.test(String(src.lanToken || '').trim())
+        ? String(src.lanToken).trim().toLowerCase()
+        : crypto.randomBytes(16).toString('hex'),
+      pendingLanSyncLogs: Array.isArray(src.pendingLanSyncLogs)
+        ? src.pendingLanSyncLogs.filter((entry) => entry && typeof entry === 'object').slice(0, 100)
+        : [],
     };
   }
 
@@ -2333,7 +2538,7 @@ function bootstrap() {
       } else {
         const raw = fs.readFileSync(filePath, 'utf8');
         const parsed = JSON.parse(raw);
-        if (!parsed.printerId || !parsed.targetProfile || !parsed.deviceId || !parsed.programProfiles) {
+        if (!parsed.printerId || !parsed.targetProfile || !parsed.deviceId || !parsed.programProfiles || !parsed.lanToken) {
           shouldPersistMigration = true;
         }
         config = normalizeConfig(parsed);
@@ -2679,6 +2884,14 @@ function bootstrap() {
       wasteStats: computeWasteStats(config.wasteLog),
       shiftStatus: computeTodayShiftStatus(config.shiftChecklists),
       handsFreeStatus: structuredCloneSafe(handsFreeStatus),
+      lanInfo: {
+        enabled: Boolean(config.lanServerEnabled),
+        port: Number(config.lanPort || 47821),
+        token: String(config.lanToken || ''),
+        ips: getLanIpv4Addresses(),
+        listening: Boolean(lanServer && lanServer.listening),
+        pendingSyncCount: Array.isArray(config.pendingLanSyncLogs) ? config.pendingLanSyncLogs.length : 0,
+      },
       defaultTelemetryRules: DEFAULT_TELEMETRY_RULES,
       logs: logs.slice(0, 80),
     };
@@ -3075,6 +3288,650 @@ function bootstrap() {
         message: msg,
       };
     }
+  }
+
+  function resolveSafeCleanupScriptPath() {
+    const candidates = app.isPackaged
+      ? [
+          path.join(process.resourcesPath, 'scripts', 'pc-safe-cleanup.ps1'),
+          path.join(process.resourcesPath, 'pc-safe-cleanup.ps1'),
+        ]
+      : [path.join(__dirname, '..', 'scripts', 'pc-safe-cleanup.ps1')];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    throw new Error(`No se encontró pc-safe-cleanup.ps1 en: ${candidates.join(', ')}`);
+  }
+
+  function runSafeCleanup({ includeRecycleBin = false } = {}) {
+    return new Promise((resolve) => {
+      let scriptPath;
+      try {
+        scriptPath = resolveSafeCleanupScriptPath();
+      } catch (error) {
+        appendLog('error', error.message);
+        resolve({ ok: false, message: error.message });
+        return;
+      }
+
+      const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath];
+      if (includeRecycleBin) {
+        args.push('-IncludeRecycleBin');
+      }
+
+      execFile(
+        'powershell.exe',
+        args,
+        {
+          windowsHide: true,
+          timeout: 60000,
+          maxBuffer: 2 * 1024 * 1024,
+          encoding: 'utf8',
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const msg = `No se pudo ejecutar la limpieza segura: ${error.message}`;
+            appendLog('error', msg);
+            resolve({ ok: false, message: msg, stderr: String(stderr || '').trim() });
+            return;
+          }
+          const rawLine = String(stdout || '')
+            .replace(/^\uFEFF/, '')
+            .trim()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .pop();
+          if (!rawLine) {
+            const msg = 'El script de limpieza segura no devolvió respuesta.';
+            appendLog('error', msg);
+            resolve({ ok: false, message: msg });
+            return;
+          }
+          try {
+            const parsed = JSON.parse(rawLine);
+            const freedMb = Number(parsed?.freedMb || 0);
+            const filesDeleted = Number(parsed?.filesDeleted || 0);
+            const foldersCleaned = Number(parsed?.foldersCleaned || 0);
+            const diskFreeBeforeGb = Number(parsed?.diskFreeBeforeGb || 0);
+            const diskFreeAfterGb = Number(parsed?.diskFreeAfterGb || 0);
+            const warnings = Array.isArray(parsed?.warnings) ? parsed.warnings : [];
+            const msg = `Limpieza segura PC: ${freedMb.toFixed(2)} MB liberados (${filesDeleted} archivos, ${foldersCleaned} carpetas). Disco libre: ${diskFreeAfterGb.toFixed(2)} GB.`;
+            appendLog('success', msg);
+            emitState();
+            resolve({
+              ok: Boolean(parsed?.ok),
+              freedMb,
+              filesDeleted,
+              foldersCleaned,
+              diskFreeBeforeGb,
+              diskFreeAfterGb,
+              warnings,
+              message: msg,
+            });
+          } catch (parseErr) {
+            const msg = `Salida inválida de limpieza segura: ${parseErr.message}`;
+            appendLog('error', msg);
+            resolve({ ok: false, message: msg });
+          }
+        }
+      );
+    });
+  }
+
+  function isActivePrintingForPowerGuard() {
+    const pct = telemetryData?.progressPercent;
+    if (typeof pct === 'number' && pct > 0 && pct < 100) {
+      return true;
+    }
+    const nowMs = Date.now();
+    const lastPrintMs = config.metrics?.lastPrintAt ? Date.parse(config.metrics.lastPrintAt) : NaN;
+    if (Number.isFinite(lastPrintMs) && nowMs - lastPrintMs < 2 * 60 * 1000) {
+      return true;
+    }
+    const teleCaptureMs = telemetryData?.capturedAt ? Date.parse(telemetryData.capturedAt) : NaN;
+    if (
+      telemetryData?.statusHint === 'printing' &&
+      Number.isFinite(teleCaptureMs) &&
+      nowMs - teleCaptureMs < 2 * 60 * 1000
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function executePowerAction({ mode, delaySeconds = 30, force = false, operatorName = 'PC Local', source = 'pc' } = {}) {
+    return new Promise((resolve) => {
+      const normalizedMode = String(mode || '').trim().toLowerCase();
+      if (!['shutdown', 'restart', 'sleep', 'cancel_power'].includes(normalizedMode)) {
+        resolve({ ok: false, message: `Modo de energía no soportado: "${normalizedMode || 'vacío'}".` });
+        return;
+      }
+
+      if ((normalizedMode === 'shutdown' || normalizedMode === 'restart') && !force && isActivePrintingForPowerGuard()) {
+        const blockMsg = 'Hay una impresión activa; envía force=true o espera a que termine.';
+        appendLog('warn', `Control de energía (${normalizedMode}) bloqueado: ${blockMsg}`);
+        recordAudit({
+          operatorName,
+          source,
+          action: 'pc_power',
+          label: `Energía (${normalizedMode})`,
+          ok: false,
+          message: blockMsg,
+        });
+        emitState();
+        resolve({ ok: false, blocked: true, mode: normalizedMode, message: blockMsg });
+        return;
+      }
+
+      if (process.platform !== 'win32') {
+        resolve({ ok: false, mode: normalizedMode, message: 'Control de energía solo disponible en Windows.' });
+        return;
+      }
+
+      const rawDelay = Number(delaySeconds);
+      const delay = Number.isFinite(rawDelay) ? Math.max(0, Math.min(3600, Math.round(rawDelay))) : 30;
+
+      let cmd = 'shutdown.exe';
+      let args = [];
+      let actionMsg = '';
+
+      if (normalizedMode === 'shutdown') {
+        args = ['/s', '/t', String(delay), '/c', 'Visual Corp Impresoras: apagado programado'];
+        actionMsg = `Apagado programado en ${delay}s.`;
+      } else if (normalizedMode === 'restart') {
+        args = ['/r', '/t', String(delay), '/c', 'Visual Corp Impresoras: reinicio programado'];
+        actionMsg = `Reinicio programado en ${delay}s.`;
+      } else if (normalizedMode === 'cancel_power') {
+        args = ['/a'];
+        actionMsg = 'Apagado o reinicio programado cancelado.';
+      } else if (normalizedMode === 'sleep') {
+        cmd = 'rundll32.exe';
+        args = ['powrprof.dll,SetSuspendState', '0,1,0'];
+        actionMsg = 'Suspensión del equipo iniciada.';
+      }
+
+      execFile(cmd, args, { windowsHide: true, timeout: 10000, encoding: 'utf8' }, (error, _stdout, stderr) => {
+        if (error) {
+          const detail = String(stderr || error.message || '').trim();
+          const errMsg = normalizedMode === 'cancel_power'
+            ? `No hay apagado programado o no se pudo cancelar (${detail || 'sin tarea activa'}).`
+            : `No se pudo ejecutar ${normalizedMode}: ${detail || error.message}`;
+          appendLog('warn', errMsg);
+          recordAudit({
+            operatorName,
+            source,
+            action: 'pc_power',
+            label: `Energía (${normalizedMode})`,
+            ok: false,
+            message: errMsg,
+          });
+          emitState();
+          resolve({ ok: false, mode: normalizedMode, message: errMsg });
+          return;
+        }
+        appendLog('success', actionMsg);
+        recordAudit({
+          operatorName,
+          source,
+          action: 'pc_power',
+          label: `Energía (${normalizedMode})`,
+          ok: true,
+          message: actionMsg,
+        });
+        emitState();
+        resolve({ ok: true, mode: normalizedMode, delaySeconds: delay, message: actionMsg });
+      });
+    });
+  }
+
+  function shrinkJpegDataUrl(dataUrl, maxBytes = 350 * 1024) {
+    if (!dataUrl || typeof dataUrl !== 'string') return '';
+    const match = dataUrl.match(/^data:image\/[^;]+;base64,(.+)$/i);
+    if (!match) return '';
+    const rawBuf = Buffer.from(match[1], 'base64');
+    if (rawBuf.length <= maxBytes) return dataUrl;
+    if (!nativeImage) return '';
+    try {
+      let img = nativeImage.createFromDataURL(dataUrl);
+      if (img.isEmpty()) return '';
+      for (const quality of [48, 36, 28]) {
+        const jpeg = img.toJPEG(quality);
+        if (jpeg.length <= maxBytes) {
+          return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+        }
+      }
+      const size = img.getSize();
+      if (size?.width > 520) {
+        img = img.resize({ width: 520 });
+        const jpeg = img.toJPEG(36);
+        if (jpeg.length <= maxBytes) {
+          return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+        }
+      }
+    } catch {
+      return '';
+    }
+    return '';
+  }
+
+  async function submitSupportTicket(payload = {}) {
+    const src = payload && typeof payload === 'object' ? payload : {};
+    const validCategories = new Set(['impresion', 'hardware', 'red', 'software', 'general']);
+    const validSeverities = new Set(['alta', 'media', 'baja']);
+    const title = String(src.title || '').trim().slice(0, 140);
+    const category = validCategories.has(String(src.category || '').trim().toLowerCase())
+      ? String(src.category).trim().toLowerCase()
+      : 'general';
+    const severity = validSeverities.has(String(src.severity || '').trim().toLowerCase())
+      ? String(src.severity).trim().toLowerCase()
+      : 'media';
+    const description = String(src.description || '').trim().slice(0, 2000);
+    const includeScreenshot = src.includeScreenshot !== false;
+    const reportedByName = String(src.reportedByName || config.deviceName || os.hostname() || 'Operador')
+      .trim()
+      .slice(0, 80);
+
+    if (!title) {
+      return { ok: false, message: 'Escribe un título breve para el reporte.' };
+    }
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId) || !isUuid(config.deviceId)) {
+      return {
+        ok: false,
+        message: 'El puente debe estar emparejado y conectado a Visual Corp Suite para enviar el ticket.',
+      };
+    }
+
+    let screenshotDataUrl = null;
+    if (includeScreenshot) {
+      try {
+        const shot = await enqueueWin32Action(() => callWin32({ mode: 'screenshot', maxWidth: 720, quality: 52 }, 12000));
+        if (shot?.ok && shot.screenshotDataUrl) {
+          const fitted = shrinkJpegDataUrl(shot.screenshotDataUrl, 350 * 1024);
+          if (fitted) screenshotDataUrl = fitted;
+        }
+      } catch {
+        // Screenshot is optional best-effort
+      }
+    }
+
+    const hardwareSnapshot = lastHardwareAudit?.ok
+      ? {
+          overallScore: lastHardwareAudit.overallScore,
+          healthGrade: lastHardwareAudit.healthGrade,
+          summary: lastHardwareAudit.summary,
+          collectedAt: lastHardwareAudit.collectedAt,
+          os: lastHardwareAudit.raw?.os || null,
+          cpu: lastHardwareAudit.raw?.cpu || null,
+          ram: lastHardwareAudit.raw?.ram || null,
+          storage: lastHardwareAudit.raw?.storage || null,
+          network: lastHardwareAudit.raw?.network || null,
+        }
+      : {
+          lightweight: true,
+          os: {
+            hostname: os.hostname(),
+            platform: os.platform(),
+            release: os.release(),
+            arch: os.arch(),
+            uptimeHours: Number((os.uptime() / 3600).toFixed(1)),
+          },
+          ram: {
+            totalGb: Number((os.totalmem() / (1024 ** 3)).toFixed(2)),
+            freeGb: Number((os.freemem() / (1024 ** 3)).toFixed(2)),
+          },
+          lanIps: getLanIpv4Addresses(),
+        };
+
+    const diagnosticSnapshot = {
+      appVersion: app.getVersion(),
+      printerId: config.printerId,
+      printerName: config.printerName,
+      supabaseState,
+      appStatus: structuredCloneSafe(appStatus),
+      hardware: hardwareSnapshot,
+      logs: logs.slice(0, 25),
+      capturedAt: new Date().toISOString(),
+    };
+
+    try {
+      const row = {
+        organization_id: config.organizationId,
+        branch_id: config.branchId,
+        device_id: config.deviceId,
+        hostname: String(config.deviceName || os.hostname() || '').trim(),
+        category,
+        severity,
+        title,
+        description,
+        status: 'abierto',
+        diagnostic_snapshot: diagnosticSnapshot,
+        screenshot_data_url: screenshotDataUrl,
+        reported_by_name: reportedByName,
+      };
+      const { data, error } = await supabaseClient
+        .from('pc_support_tickets')
+        .insert(row)
+        .select('id,created_at')
+        .maybeSingle();
+
+      if (error) {
+        const msgLower = String(error.message || '').toLowerCase();
+        const isMissingTable =
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          msgLower.includes('pc_support_tickets') ||
+          msgLower.includes('schema cache') ||
+          msgLower.includes('does not exist');
+        const errMsg = isMissingTable
+          ? 'La tabla pc_support_tickets aún no existe en Supabase (migración SQL pendiente).'
+          : `No se pudo enviar el ticket de soporte: ${error.message}`;
+        appendLog('warn', errMsg);
+        return { ok: false, pendingMigration: isMissingTable, message: errMsg };
+      }
+
+      const okMsg = `Ticket enviado a soporte (${category} · ${severity}): "${title}".`;
+      appendLog('success', okMsg);
+      recordAudit({
+        operatorName: reportedByName,
+        source: 'pc',
+        action: 'support_ticket',
+        label: 'Ticket Soporte',
+        ok: true,
+        message: okMsg,
+      });
+      emitState();
+      return {
+        ok: true,
+        ticketId: data?.id || null,
+        hasScreenshot: Boolean(screenshotDataUrl),
+        message: okMsg,
+      };
+    } catch (err) {
+      const errMsg = `Error enviando ticket de soporte: ${err.message}`;
+      appendLog('error', errMsg);
+      return { ok: false, message: errMsg };
+    }
+  }
+
+  function verifyLanToken(headerValue) {
+    const expected = String(config.lanToken || '').trim();
+    const provided = String(headerValue || '').trim();
+    if (!expected || !provided) return false;
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(provided, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function pushPendingLanSyncLog(entry) {
+    const list = Array.isArray(config.pendingLanSyncLogs) ? [...config.pendingLanSyncLogs] : [];
+    list.unshift(entry);
+    config.pendingLanSyncLogs = list.slice(0, 100);
+    try {
+      persistConfig(config, { silent: true });
+    } catch {
+      // Ignore persist error
+    }
+  }
+
+  async function flushPendingLanSyncLogs(epoch = connectionEpoch) {
+    if (epoch !== connectionEpoch || supabaseState !== 'connected') return 0;
+    const pending = Array.isArray(config.pendingLanSyncLogs) ? config.pendingLanSyncLogs : [];
+    if (!pending.length) return 0;
+    const count = pending.length;
+    for (const item of [...pending].reverse()) {
+      const detail = `[LAN Offline Sync ${item.timestamp || ''}] ${item.operatorName || 'Operador LAN'}: ${item.action || ''} -> ${item.message || ''}`;
+      appendLog(item.ok === false ? 'warn' : 'info', detail);
+    }
+    config.pendingLanSyncLogs = [];
+    try {
+      persistConfig(config, { silent: true });
+    } catch {
+      // Ignore persist error
+    }
+    appendLog('success', `Sincronizados ${count} comando(s) ejecutado(s) en modo Red Local (LAN).`);
+    emitState();
+    return count;
+  }
+
+  async function executeLanCommand(body = {}) {
+    const action = String(body.action || '').trim().toLowerCase();
+    const operatorName = String(body.operatorName || 'Operador LAN').trim().slice(0, 40) || 'Operador LAN';
+    const source = 'android-lan';
+    const allowedLanActions = new Set(['play', 'pause_resume', 'cancel', 'focus_app', 'ping', 'custom_macro', 'run_sequence']);
+    if (!allowedLanActions.has(action)) {
+      return { ok: false, statusCode: 400, message: `Acción LAN no soportada: "${action || 'vacía'}".`, executedVia: 'lan' };
+    }
+
+    if (config.soundOnCommand && action !== 'ping') {
+      try {
+        shell.beep();
+      } catch {
+        // Ignore beep errors
+      }
+    }
+
+    let ok = false;
+    let message = '';
+    let label = action;
+
+    if (action === 'ping') {
+      const st = await refreshAppStatus({ force: true });
+      ok = true;
+      label = 'Ping LAN';
+      message = st.found
+        ? `LAN OK · "${config.printerName}" activa (${st.title}).`
+        : `LAN OK · "${config.printerName}" en línea. Programa objetivo no detectado.`;
+    } else if (action === 'focus_app') {
+      const res = await enqueueWin32Action(() => callWin32({ mode: 'focus' }, 10000));
+      ok = Boolean(res?.ok);
+      label = 'Enfocar ventana';
+      message = String(res?.message || (ok ? 'Ventana enfocada por LAN.' : 'No se pudo enfocar la ventana.'));
+    } else if (action === 'run_sequence') {
+      const sequenceId = String(body.sequenceId || '').trim();
+      const seqResult = await executeSequenceById(sequenceId, { operatorName, source });
+      ok = Boolean(seqResult.ok);
+      label = seqResult.label || 'Secuencia LAN';
+      message = seqResult.message;
+      if (ok) notifyRendererTts(`Secuencia ${label} ejecutada por red local`);
+      pushPendingLanSyncLog({
+        id: `lan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        operatorName,
+        source,
+        action,
+        label,
+        ok,
+        message,
+      });
+      emitState();
+      return { ok, statusCode: ok ? 200 : 400, message, executedVia: 'lan' };
+    } else if (action === 'custom_macro') {
+      const macroId = String(body.macroId || '').trim();
+      const macro = (config.customMacros || []).find((m) => m.id === macroId);
+      if (!macro) {
+        ok = false;
+        label = 'Macro LAN';
+        message = `Macro "${macroId}" no encontrada.`;
+      } else {
+        label = macro.label;
+        let res;
+        if (macro.type === 'hotkey') {
+          res = macro.hotkey
+            ? await enqueueWin32Action(() => callWin32({ mode: 'hotkey', hotkey: macro.hotkey }, 12000))
+            : { ok: false, message: `La macro "${macro.label}" no tiene atajo configurado.` };
+        } else {
+          res = macro.point
+            ? await executePointClick(macro.point)
+            : { ok: false, message: `La macro "${macro.label}" no está calibrada.` };
+        }
+        ok = Boolean(res?.ok);
+        if (ok && macro.type === 'click') sessionClicks += 1;
+        message = String(res?.message || (ok ? `Macro "${macro.label}" ejecutada por LAN.` : 'Error ejecutando macro.'));
+        if (ok) notifyRendererTts(`Macro ${macro.label} ejecutada por red local`);
+      }
+    } else {
+      const point = config.points?.[action];
+      label = action === 'play' ? 'Play / Print' : action === 'pause_resume' ? 'Pausa / Continuar' : 'Cancelar';
+      if (!point || !Number.isFinite(point.relX) || !Number.isFinite(point.relY)) {
+        ok = false;
+        message = `Botón "${label}" no calibrado en "${config.printerName}".`;
+      } else {
+        const res = await executePointClick(point);
+        ok = Boolean(res?.ok);
+        message = String(res?.message || (ok ? `${label} ejecutado por LAN.` : 'No se pudo ejecutar el clic.'));
+        if (ok) {
+          sessionClicks += 1;
+          if (action === 'play') {
+            ensureDailyMetricsReset();
+            config.metrics.lastPrintAt = new Date().toISOString();
+            persistConfig(config, { silent: true });
+          }
+          notifyRendererTts(`${label} ejecutado por red local`);
+        }
+      }
+      await refreshAppStatus({ force: true });
+    }
+
+    lastAction = { action, ok, message, at: new Date().toISOString() };
+    appendLog(ok ? 'success' : 'warn', `[LAN ${operatorName}] ${label}: ${message}`);
+    recordAudit({ operatorName, source, action, label, ok, message });
+    pushPendingLanSyncLog({
+      id: `lan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      operatorName,
+      source,
+      action,
+      label,
+      ok,
+      message,
+    });
+    emitState();
+    return { ok, statusCode: ok ? 200 : 400, message, executedVia: 'lan' };
+  }
+
+  function sendJsonResponse(res, statusCode, data) {
+    if (res.writableEnded) return;
+    const payload = JSON.stringify(data);
+    res.writeHead(statusCode, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(payload);
+  }
+
+  function stopLanServer() {
+    if (!lanServer) return Promise.resolve();
+    const srv = lanServer;
+    lanServer = null;
+    return new Promise((resolve) => {
+      try {
+        srv.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  function startLanServer() {
+    if (!config.lanServerEnabled) {
+      return Promise.resolve({ ok: true, listening: false });
+    }
+    if (lanServer && lanServer.listening) {
+      return Promise.resolve({ ok: true, listening: true, port: Number(config.lanPort || 47821) });
+    }
+    const port = Number(config.lanPort || 47821);
+    return new Promise((resolve) => {
+      const server = http.createServer((req, res) => {
+        const reqUrl = (req.url || '/').split('?')[0];
+        if (req.method === 'GET' && reqUrl === '/api/health') {
+          sendJsonResponse(res, 200, {
+            ok: true,
+            appVersion: app.getVersion(),
+            hostname: os.hostname(),
+            lanIps: getLanIpv4Addresses(),
+            lanPort: port,
+            printerName: config.printerName,
+            printerId: config.printerId,
+            branchId: config.branchId,
+            targetFound: Boolean(appStatus.found),
+            targetTitle: appStatus.title || null,
+            targetProcess: appStatus.processName || null,
+            calibrated: getCalibratedSummary(),
+            macros: getPublicMacrosSummary(),
+            sequences: getPublicSequencesSummary(),
+          });
+          return;
+        }
+
+        if (req.method === 'POST' && reqUrl === '/api/command') {
+          const tokenHeader = req.headers['x-vc-lan-token'];
+          if (!verifyLanToken(tokenHeader)) {
+            sendJsonResponse(res, 401, { ok: false, message: 'Token LAN inválido o ausente.', executedVia: 'lan' });
+            return;
+          }
+
+          let rawBody = '';
+          let tooLarge = false;
+          req.setEncoding('utf8');
+          req.on('data', (chunk) => {
+            if (tooLarge) return;
+            rawBody += chunk;
+            if (rawBody.length > 64 * 1024) {
+              tooLarge = true;
+              sendJsonResponse(res, 413, { ok: false, message: 'Payload demasiado grande.', executedVia: 'lan' });
+            }
+          });
+          req.on('end', () => {
+            if (tooLarge) return;
+            let parsedBody = {};
+            try {
+              parsedBody = rawBody.trim() ? JSON.parse(rawBody) : {};
+            } catch {
+              sendJsonResponse(res, 400, { ok: false, message: 'JSON inválido en comando LAN.', executedVia: 'lan' });
+              return;
+            }
+            const queued = commandQueue.then(() => executeLanCommand(parsedBody));
+            commandQueue = queued.catch((err) => {
+              appendLog('error', `Error en comando LAN: ${err.message}`);
+            });
+            queued
+              .then((result) => {
+                sendJsonResponse(res, result?.statusCode || (result?.ok ? 200 : 400), {
+                  ok: Boolean(result?.ok),
+                  message: result?.message || '',
+                  executedVia: 'lan',
+                });
+              })
+              .catch((err) => {
+                sendJsonResponse(res, 500, { ok: false, message: err.message, executedVia: 'lan' });
+              });
+          });
+          return;
+        }
+
+        sendJsonResponse(res, 404, { ok: false, message: 'Ruta LAN no encontrada.' });
+      });
+
+      server.on('error', (err) => {
+        appendLog('warn', `Servidor LAN en puerto ${port} no disponible: ${err.message}`);
+        if (lanServer === server) {
+          lanServer = null;
+        }
+        emitState();
+        resolve({ ok: false, listening: false, message: err.message });
+      });
+
+      server.listen(port, '0.0.0.0', () => {
+        lanServer = server;
+        appendLog('info', `Respaldo LAN directo escuchando en puerto ${port} (${getLanIpv4Addresses().join(', ') || '0.0.0.0'}).`);
+        emitState();
+        resolve({ ok: true, listening: true, port });
+      });
+    });
   }
 
   async function sendDeviceHeartbeat(epoch = connectionEpoch) {
@@ -4489,6 +5346,7 @@ function bootstrap() {
         'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
         'screenshotAvailable', 'width', 'height', 'capturedAt',
         'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
+        'freedMb', 'filesDeleted', 'foldersCleaned',
       ]) {
         if (payload[key] !== undefined && payload[key] !== null) stored[key] = payload[key];
       }
@@ -4509,6 +5367,7 @@ function bootstrap() {
         'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
         'screenshotAvailable', 'width', 'height', 'capturedAt',
         'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
+        'freedMb', 'filesDeleted', 'foldersCleaned',
       ]) {
         if (payload[key] !== undefined && payload[key] !== null) acknowledgement[key] = payload[key];
       }
@@ -4792,6 +5651,83 @@ function bootstrap() {
         usageRole: audit.usageRole,
         hardwareChanged: Boolean(uploadRes.ok ? uploadRes.hardwareChanged : audit.hardwareChanged),
         aiReviewPending: Boolean(uploadRes.ok ? uploadRes.aiReviewPending : false),
+      });
+      return;
+    }
+
+    if (action === 'pc_cleanup') {
+      const includeRecycleBin = Boolean(command.includeRecycleBin);
+      const cleanRes = await runSafeCleanup({ includeRecycleBin });
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'pc_cleanup',
+        label: 'Limpieza Segura PC',
+        ok: Boolean(cleanRes?.ok),
+        message: cleanRes?.message || 'Limpieza finalizada.',
+      });
+      emitState();
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(cleanRes?.ok),
+        message: String(cleanRes?.message || 'No se pudo completar la limpieza.'),
+        freedMb: Number(cleanRes?.freedMb || 0),
+        filesDeleted: Number(cleanRes?.filesDeleted || 0),
+        foldersCleaned: Number(cleanRes?.foldersCleaned || 0),
+      });
+      return;
+    }
+
+    if (action === 'pc_power') {
+      const powerRes = await executePowerAction({
+        mode: command.mode,
+        delaySeconds: command.delaySeconds ?? 30,
+        force: Boolean(command.force),
+        operatorName,
+        source: sourceLabel,
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(powerRes?.ok),
+        message: String(powerRes?.message || 'Acción de energía finalizada.'),
+      });
+      return;
+    }
+
+    if (action === 'wake_lan') {
+      const mac = String(command.mac || command.macAddress || '').trim();
+      const broadcastIp = String(command.broadcastIp || '255.255.255.255').trim() || '255.255.255.255';
+      const port = command.port ?? 9;
+      let wolRes;
+      try {
+        wolRes = await sendWakeOnLan(mac, broadcastIp, port);
+        appendLog('success', wolRes.message);
+      } catch (wolErr) {
+        wolRes = { ok: false, message: `Error Wake-on-LAN: ${wolErr.message}` };
+        appendLog('warn', wolRes.message);
+      }
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'wake_lan',
+        label: 'Wake-on-LAN',
+        ok: Boolean(wolRes.ok),
+        message: wolRes.message,
+      });
+      emitState();
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(wolRes.ok),
+        message: wolRes.message,
       });
       return;
     }
@@ -5930,6 +6866,7 @@ function bootstrap() {
               if (synced) targetProfilesSyncedAt.set(target.targetId, Date.now());
             }
             await sweepQueuedDurableCommands(epoch);
+            await flushPendingLanSyncLogs(epoch);
             await publishPresence(epoch, { force: true });
             schedulePresenceLoop(epoch);
             if (pendingDeviceNameSync && config.deviceName) {
@@ -7910,6 +8847,90 @@ function bootstrap() {
         state: getSnapshot(),
       };
     });
+
+    ipcMain.handle('bridge:run-safe-cleanup', async (_event, options = {}) => {
+      const includeRecycleBin = Boolean(options?.includeRecycleBin);
+      const res = await runSafeCleanup({ includeRecycleBin });
+      return { ...res, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:cancel-scheduled-power', async () => {
+      const res = await executePowerAction({
+        mode: 'cancel_power',
+        operatorName: 'PC Local',
+        source: 'pc',
+      });
+      return { ...res, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:send-wake-lan', async (_event, payload) => {
+      const isObj = payload && typeof payload === 'object';
+      const mac = isObj ? payload.mac || payload.macAddress || '' : String(payload || '');
+      const broadcastIp = isObj && payload.broadcastIp ? payload.broadcastIp : '255.255.255.255';
+      const port = isObj && payload.port ? payload.port : 9;
+      try {
+        const res = await sendWakeOnLan(mac, broadcastIp, port);
+        appendLog('success', res.message);
+        recordAudit({
+          operatorName: 'PC Local',
+          source: 'pc',
+          action: 'wake_lan',
+          label: 'Wake-on-LAN',
+          ok: true,
+          message: res.message,
+        });
+        emitState();
+        return { ...res, state: getSnapshot() };
+      } catch (err) {
+        const msg = `Error Wake-on-LAN: ${err.message}`;
+        appendLog('warn', msg);
+        return { ok: false, message: msg, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:submit-support-ticket', async (_event, payload) => {
+      const res = await submitSupportTicket(payload);
+      return { ...res, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:regenerate-lan-token', async () => {
+      const nextToken = crypto.randomBytes(16).toString('hex');
+      persistConfig({ ...config, lanToken: nextToken });
+      appendLog('info', 'Token LAN directo regenerado.');
+      return { ok: true, lanToken: nextToken, message: 'Token LAN regenerado.', state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:toggle-lan-server', async (_event, payload) => {
+      const requested =
+        typeof payload === 'boolean'
+          ? payload
+          : payload && typeof payload === 'object' && typeof payload.enabled === 'boolean'
+            ? payload.enabled
+            : !config.lanServerEnabled;
+      persistConfig({ ...config, lanServerEnabled: Boolean(requested) });
+      if (config.lanServerEnabled) {
+        const startRes = await startLanServer();
+        return {
+          ok: Boolean(startRes.ok),
+          enabled: Boolean(config.lanServerEnabled),
+          port: Number(config.lanPort || 47821),
+          message: startRes.ok
+            ? `Servidor LAN activo en puerto ${config.lanPort}.`
+            : `No se pudo iniciar servidor LAN: ${startRes.message || 'error'}`,
+          state: getSnapshot(),
+        };
+      }
+      await stopLanServer();
+      appendLog('info', 'Respaldo LAN directo deshabilitado.');
+      emitState();
+      return {
+        ok: true,
+        enabled: false,
+        port: Number(config.lanPort || 47821),
+        message: 'Respaldo LAN directo deshabilitado.',
+        state: getSnapshot(),
+      };
+    });
   }
 
   function scheduleStatusPollLoop() {
@@ -8021,6 +9042,7 @@ function bootstrap() {
       // Ignore final metrics persist
     }
     stopWin32Worker({ immediate: true });
+    await stopLanServer();
     await teardownSupabase();
   });
 
@@ -8054,6 +9076,9 @@ function bootstrap() {
     registerIpcHandlers();
     createWindow();
     setupAutoUpdater();
+    if (config.lanServerEnabled) {
+      startLanServer().catch(() => {});
+    }
 
     const enrolledFromDeepLink = await handleDeepLinkFromArgv(process.argv);
     await ensureWin32Worker({ ignoreBackoff: true });

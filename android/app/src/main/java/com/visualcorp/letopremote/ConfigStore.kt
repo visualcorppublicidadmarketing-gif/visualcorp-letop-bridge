@@ -93,6 +93,26 @@ class ConfigStore(context: Context) {
             prefs.edit().putString(KEY_OPERATOR_NAME, value.trim()).apply()
         }
 
+    var lanHost: String
+        get() = prefs.getString(KEY_LAN_HOST, "").orEmpty().trim()
+        set(value) {
+            val cleaned = value.trim()
+                .removePrefix("http://")
+                .removePrefix("https://")
+                .trimEnd('/')
+            prefs.edit().putString(KEY_LAN_HOST, cleaned).apply()
+        }
+
+    var lanToken: String
+        get() = getEncryptedSecret(KEY_LAN_TOKEN)
+        set(value) {
+            putEncryptedSecret(KEY_LAN_TOKEN, value.trim())
+        }
+
+    fun hasLanConfig(): Boolean {
+        return lanHost.isNotBlank() && lanToken.isNotBlank()
+    }
+
     var ttsEnabled: Boolean
         get() = prefs.getBoolean(KEY_TTS_ENABLED, false)
         set(value) {
@@ -537,5 +557,7 @@ class ConfigStore(context: Context) {
         private const val KEY_SELECTED_PRINTER_ID = "selected_printer_id"
         private const val KEY_SELECTED_PRINTER_NAME = "selected_printer_name"
         private const val KEY_CACHED_PRINTERS = "cached_printers"
+        private const val KEY_LAN_HOST = "lan_host"
+        private const val KEY_LAN_TOKEN = "lan_token_enc"
     }
 }

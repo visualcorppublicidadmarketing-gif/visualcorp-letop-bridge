@@ -39,6 +39,13 @@ object SupabaseBroadcaster {
         .retryOnConnectionFailure(false)
         .build()
 
+    private val lanHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
     fun sendCommand(
         configStore: ConfigStore,
         action: String,
@@ -117,6 +124,23 @@ object SupabaseBroadcaster {
             }
             DeviceEnrollmentClient.refresh(configStore) { refreshed, detail ->
                 if (!refreshed) {
+                    if (configStore.hasLanConfig() && detail.contains("conexión", ignoreCase = true)) {
+                        executor.execute {
+                            val lanRes = trySendViaLan(
+                                configStore = configStore,
+                                action = actionData.actionKey,
+                                macroId = macroId,
+                                sequenceId = sequenceId,
+                                operatorName = operatorName
+                            )
+                            if (lanRes.ok) {
+                                postSuccess(callback, lanRes.statusCode, "Ejecutado por Red Local (LAN)")
+                            } else {
+                                postFailure(callback, 401, "$detail · LAN: ${lanRes.message}")
+                            }
+                        }
+                        return@refresh
+                    }
                     mainHandler.post { callback(false, 401, detail) }
                     return@refresh
                 }
@@ -232,7 +256,22 @@ object SupabaseBroadcaster {
             } catch (ex: TargetResolutionException) {
                 postFailure(callback, ex.statusCode, ex.message ?: "No se encontró un destino activo para la impresora seleccionada.")
             } catch (_: IOException) {
-                postFailure(callback, 0, "No hay conexión para registrar el comando. No se confirmó su envío.")
+                if (configStore.hasLanConfig()) {
+                    val lanRes = trySendViaLan(
+                        configStore = configStore,
+                        action = actionData.actionKey,
+                        macroId = macroId,
+                        sequenceId = sequenceId,
+                        operatorName = operatorName
+                    )
+                    if (lanRes.ok) {
+                        postSuccess(callback, lanRes.statusCode, "Ejecutado por Red Local (LAN)")
+                    } else {
+                        postFailure(callback, lanRes.statusCode, "Sin internet y falló respaldo LAN: ${lanRes.message}")
+                    }
+                } else {
+                    postFailure(callback, 0, "No hay conexión para registrar el comando. No se confirmó su envío.")
+                }
             } catch (_: Exception) {
                 postFailure(callback, 0, "No se pudo preparar el comando seguro para esta impresora.")
             }
@@ -241,6 +280,124 @@ object SupabaseBroadcaster {
         return stableCommandId
     }
 
+    fun testLanHealth(
+        lanHost: String,
+        lanToken: String = "",
+        callback: (ok: Boolean, statusCode: Int, detail: String) -> Unit
+    ) {
+        val url = normalizeLanUrl(lanHost, "/api/health")
+        if (url == null) {
+            postFailure(callback, 0, "Ingresa IP:Puerto LAN válido (ej. 192.168.1.50:47821).")
+            return
+        }
+        executor.execute {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept", "application/json")
+                if (lanToken.isNotBlank()) {
+                    reqBuilder.header("X-VC-LAN-Token", lanToken.trim())
+                }
+                lanHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        postFailure(callback, response.code, "PC LAN respondió HTTP ${response.code}.")
+                        return@execute
+                    }
+                    val json = JSONObject(raw)
+                    val ok = json.optBoolean("ok", false)
+                    val printer = json.optString("printerName", "").ifBlank { json.optString("hostname", "PC") }
+                    val targetFound = json.optBoolean("targetFound", false)
+                    val targetTitle = json.optString("targetTitle", "")
+                    val ver = json.optString("appVersion", "")
+                    if (ok) {
+                        val targetInfo = if (targetFound) {
+                            " · Ventana: ${targetTitle.ifBlank { "activa" }}"
+                        } else {
+                            " · Programa cerrado"
+                        }
+                        val verSuffix = if (ver.isNotBlank()) " v$ver" else ""
+                        postSuccess(callback, response.code, "LAN OK · $printer$verSuffix$targetInfo")
+                    } else {
+                        postFailure(callback, response.code, "El servidor LAN no confirmó estado saludable.")
+                    }
+                }
+            } catch (ex: IOException) {
+                postFailure(callback, 0, "No se pudo conectar por LAN (${ex.message ?: "timeout/red"}). Verifica Wi‑Fi e IP.")
+            } catch (_: Exception) {
+                postFailure(callback, 0, "Respuesta LAN inválida.")
+            }
+        }
+    }
+
+    private fun trySendViaLan(
+        configStore: ConfigStore,
+        action: String,
+        macroId: String?,
+        sequenceId: String?,
+        operatorName: String?
+    ): LanCallResult {
+        val normalizedAction = action.trim().lowercase()
+        if (normalizedAction !in LAN_ALLOWED_ACTIONS) {
+            return LanCallResult(false, 400, "Acción \"$normalizedAction\" no soportada en modo LAN.")
+        }
+        val url = normalizeLanUrl(configStore.lanHost, "/api/command")
+            ?: return LanCallResult(false, 0, "IP:Puerto LAN inválido.")
+        val token = configStore.lanToken.trim()
+        if (token.isBlank()) {
+            return LanCallResult(false, 401, "Falta el Token LAN.")
+        }
+
+        val payload = JSONObject().apply {
+            put("action", normalizedAction)
+            put("source", "android-lan")
+            if (!macroId.isNullOrBlank()) put("macroId", macroId.trim())
+            if (!sequenceId.isNullOrBlank()) put("sequenceId", sequenceId.trim())
+            val op = operatorName?.trim().orEmpty().ifBlank { configStore.operatorName }
+            if (op.isNotBlank()) put("operatorName", op.take(40))
+        }
+
+        return try {
+            val request = Request.Builder()
+                .url(url)
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("X-VC-LAN-Token", token)
+                .build()
+            lanHttpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val parsed = try {
+                    if (raw.isNotBlank()) JSONObject(raw) else null
+                } catch (_: Exception) {
+                    null
+                }
+                val msg = parsed?.optString("message", "").orEmpty()
+                if (response.isSuccessful && parsed?.optBoolean("ok", true) == true) {
+                    LanCallResult(true, response.code, "Ejecutado por Red Local (LAN)")
+                } else {
+                    LanCallResult(false, response.code, msg.ifBlank { "HTTP ${response.code}" })
+                }
+            }
+        } catch (ex: IOException) {
+            LanCallResult(false, 0, ex.message ?: "Sin respuesta LAN")
+        } catch (ex: Exception) {
+            LanCallResult(false, 0, ex.message ?: "Error LAN")
+        }
+    }
+
+    private fun normalizeLanUrl(rawHost: String, path: String): HttpUrl? {
+        val cleaned = rawHost.trim()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .trimEnd('/')
+        if (cleaned.isBlank()) return null
+        val hostWithPort = if (':' in cleaned) cleaned else "$cleaned:47821"
+        return "http://$hostWithPort$path".toHttpUrlOrNull()
+    }
+
+    private data class LanCallResult(val ok: Boolean, val statusCode: Int, val message: String)
     private data class ActionData(
         val actionKey: String,
         val payload: JSONObject,
@@ -499,4 +656,7 @@ object SupabaseBroadcaster {
 
     private const val TOKEN_REFRESH_MARGIN_MS = 30_000L
     private const val BROADCAST_RETRY_DELAY_MS = 350L
+    private val LAN_ALLOWED_ACTIONS = setOf(
+        "play", "pause_resume", "cancel", "focus_app", "ping", "custom_macro", "run_sequence"
+    )
 }

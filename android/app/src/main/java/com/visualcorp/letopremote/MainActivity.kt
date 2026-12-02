@@ -166,6 +166,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnTripleTapAction: MaterialButton
     private lateinit var etSetupPayload: EditText
     private lateinit var btnApplySetup: MaterialButton
+    private lateinit var etLanHost: EditText
+    private lateinit var etLanToken: EditText
+    private lateinit var btnSaveLan: MaterialButton
+    private lateinit var btnTestLan: MaterialButton
     private lateinit var etWebUrl: EditText
     private lateinit var btnOpenWeb: MaterialButton
     private lateinit var tvAppVersion: TextView
@@ -408,6 +412,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
         etSetupPayload = findViewById(R.id.etSetupPayload)
         btnApplySetup = findViewById(R.id.btnApplySetup)
+        etLanHost = findViewById(R.id.etLanHost)
+        etLanToken = findViewById(R.id.etLanToken)
+        btnSaveLan = findViewById(R.id.btnSaveLan)
+        btnTestLan = findViewById(R.id.btnTestLan)
         etWebUrl = findViewById(R.id.etWebUrl)
         btnOpenWeb = findViewById(R.id.btnOpenWeb)
         tvAppVersion = findViewById(R.id.tvAppVersion)
@@ -547,6 +555,39 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         btnOpenWeb.setOnClickListener {
             openWebController()
+        }
+
+        btnSaveLan.setOnClickListener {
+            val host = etLanHost.text.toString().trim()
+            val token = etLanToken.text.toString().trim()
+            configStore.lanHost = host
+            configStore.lanToken = token
+            etLanHost.setText(configStore.lanHost)
+            renderAllPrinterViews()
+            val msg = if (configStore.hasLanConfig()) {
+                "Respaldo LAN guardado (${configStore.lanHost})."
+            } else {
+                "Configuración LAN limpiada o incompleta."
+            }
+            setStatus(msg)
+            appendLog(msg, isError = false)
+        }
+
+        btnTestLan.setOnClickListener {
+            val host = etLanHost.text.toString().trim().ifBlank { configStore.lanHost }
+            val token = etLanToken.text.toString().trim().ifBlank { configStore.lanToken }
+            if (host.isBlank()) {
+                setStatus("Ingresa IP:Puerto LAN antes de probar.")
+                return@setOnClickListener
+            }
+            btnTestLan.isEnabled = false
+            setStatus("Probando conexión LAN con $host…")
+            SupabaseBroadcaster.testLanHealth(host, token) { ok, _, detail ->
+                if (isFinishing || isDestroyed) return@testLanHealth
+                btnTestLan.isEnabled = true
+                setStatus(detail)
+                appendLog(detail, isError = !ok)
+            }
         }
 
         btnCheckUpdate.setOnClickListener {
@@ -965,9 +1006,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             btnPauseAllEmergency.visibility = View.GONE
         }
         val hasSelectedTarget = activePrinter?.online == true
-        btnPauseResume.isEnabled = hasSelectedTarget
-        btnPlayPrint.isEnabled = hasSelectedTarget
-        btnCancelPrint.isEnabled = hasSelectedTarget
+        val canControlTarget = hasSelectedTarget || (activePrinter != null && configStore.hasLanConfig())
+        btnPauseResume.isEnabled = canControlTarget
+        btnPlayPrint.isEnabled = canControlTarget
+        btnCancelPrint.isEnabled = canControlTarget
         btnCaptureScreenshot.isEnabled = hasSelectedTarget
 
         renderQuickPrinterChips(selectedId)
@@ -1532,7 +1574,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             setStatus("La impresora seleccionada no aparece en esta sucursal. Actualiza la lista y vuelve a elegir.")
             return
         }
-        if (!targetPrinter.online) {
+        if (!targetPrinter.online && !configStore.hasLanConfig()) {
             setStatus("El puente de ${targetPrinter.printerName} está desconectado. No se envió el comando.")
             return
         }
@@ -1738,6 +1780,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
         if (configStore.operatorName.isNotEmpty() && etOperatorName.text.isNullOrBlank()) {
             etOperatorName.setText(configStore.operatorName)
+        }
+        if (configStore.lanHost.isNotEmpty() && etLanHost.text.isNullOrBlank()) {
+            etLanHost.setText(configStore.lanHost)
+        }
+        if (configStore.lanToken.isNotEmpty() && etLanToken.text.isNullOrBlank()) {
+            etLanToken.setText(configStore.lanToken)
         }
 
         suppressTtsSwitchEvents = true

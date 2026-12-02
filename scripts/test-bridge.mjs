@@ -44,11 +44,15 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.3.2', 'version debe ser 2.3.2');
+  assert.equal(pkg.version, '2.4.0', 'version debe ser 2.4.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
     'extraResources debe incluir scripts/pc-hardware-audit.ps1'
+  );
+  assert.ok(
+    Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-safe-cleanup.ps1'),
+    'extraResources debe incluir scripts/pc-safe-cleanup.ps1'
   );
   const pub = pkg.build?.publish?.[0];
   assert.equal(pub?.owner, 'visualcorppublicidadmarketing-gif');
@@ -86,23 +90,42 @@ await runTest('Respuesta de enrolamiento acepta camelCase y snake_case', () => {
 // 2. RIP Presets Validation
 await runTest('Presets de fábrica RIP y validez de regex', () => {
   const presets = bridgeCore.RIP_PRESETS;
-  assert.ok(Array.isArray(presets) && presets.length >= 6, 'Debe haber al menos 6 presets RIP');
+  assert.ok(Array.isArray(presets) && presets.length >= 11, 'Debe haber al menos 11 presets RIP/taller');
   const expectedIds = [
     'letop_galaxy',
     'printexp_hoson',
     'maintop',
     'photoprint_flexi',
     'ultraprint_byhx',
+    'lightburn',
+    'rdworks',
+    'signmaster_cut',
+    'acrorip_dtf',
+    'kiosk_presentation',
     'custom',
   ];
+  const validCategories = new Set([
+    'gran_formato',
+    'corte_laser',
+    'plotter_corte',
+    'dtf_sublimacion',
+    'pantalla_local',
+    'personalizado',
+  ]);
   for (const id of expectedIds) {
     const p = presets.find((item) => item.id === id);
     assert.ok(p, `Falta preset RIP "${id}"`);
+    assert.ok(validCategories.has(p.category), `Preset "${id}" tiene category inválida: "${p.category}"`);
     if (p.telemetryRules) {
       const check = bridgeCore.validateTelemetryRules(p.telemetryRules);
       assert.equal(check.ok, true, `Regex inválida en preset ${id}: ${check.errors.join(', ')}`);
     }
   }
+  assert.equal(presets.find((p) => p.id === 'lightburn')?.category, 'corte_laser');
+  assert.equal(presets.find((p) => p.id === 'rdworks')?.category, 'corte_laser');
+  assert.equal(presets.find((p) => p.id === 'signmaster_cut')?.category, 'plotter_corte');
+  assert.equal(presets.find((p) => p.id === 'acrorip_dtf')?.category, 'dtf_sublimacion');
+  assert.equal(presets.find((p) => p.id === 'kiosk_presentation')?.category, 'pantalla_local');
   return `${presets.length} presets validados (${presets.map((p) => p.name).join(', ')})`;
 });
 
@@ -727,6 +750,34 @@ await runTest('Enlaces externos, firma de presencia estable y logos Visual Corp 
   assert.ok(symSvg.includes('<svg') && symSvg.includes('#009ee2'), 'visualcorp-symbol.svg debe ser SVG válido con colores de marca');
   assert.ok(wmSvg.includes('<svg') && wmSvg.includes('VISUAL CORP'), 'visualcorp-wordmark.svg debe contener wordmark VISUAL CORP');
   return 'whitelist web, hash de targets y activos SVG verificados';
+});
+
+await runTest('Wake-on-LAN (buildWakeOnLanPacket) y acciones remotas v2.4.0', () => {
+  const actions = bridgeCore.VALID_REMOTE_ACTIONS;
+  assert.ok(actions instanceof Set, 'VALID_REMOTE_ACTIONS debe ser un Set');
+  for (const requiredAction of ['pc_cleanup', 'pc_power', 'wake_lan']) {
+    assert.equal(actions.has(requiredAction), true, `VALID_REMOTE_ACTIONS debe incluir "${requiredAction}"`);
+  }
+
+  const pkt = bridgeCore.buildWakeOnLanPacket('18:c0:4d:db:6d:2b');
+  assert.equal(Buffer.isBuffer(pkt), true);
+  assert.equal(pkt.length, 102, 'Magic packet debe medir exactamente 102 bytes');
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(pkt[i], 0xff, `Byte ${i} de cabecera debe ser 0xFF`);
+  }
+  const expectedMac = Buffer.from([0x18, 0xc0, 0x4d, 0xdb, 0x6d, 0x2b]);
+  for (let rep = 0; rep < 16; rep += 1) {
+    const slice = pkt.subarray(6 + rep * 6, 12 + rep * 6);
+    assert.equal(Buffer.compare(slice, expectedMac), 0, `Repetición ${rep + 1} de MAC no coincide`);
+  }
+
+  const pktDash = bridgeCore.buildWakeOnLanPacket('AA-BB-CC-DD-EE-FF');
+  assert.equal(pktDash.length, 102);
+
+  assert.throws(() => bridgeCore.buildWakeOnLanPacket(''), /vacía|inválida/i);
+  assert.throws(() => bridgeCore.buildWakeOnLanPacket('AA:BB:CC:DD:EE'), /inválida|Formato/i);
+  assert.throws(() => bridgeCore.buildWakeOnLanPacket('GG:HH:II:JJ:KK:LL'), /inválida/i);
+  return 'packet 102B (6xFF + 16xMAC), rechazo MAC inválida y VALID_REMOTE_ACTIONS verificados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

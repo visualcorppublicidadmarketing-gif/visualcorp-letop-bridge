@@ -26,7 +26,7 @@
           />
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Impresoras</span>
-            <span id="versionPill" class="pill pill-mono">v2.3.2</span>
+            <span id="versionPill" class="pill pill-mono">v2.4.0</span>
           </div>
         </div>
 
@@ -108,6 +108,14 @@
             <span id="machineSubtitle" class="meta-muted">PC local</span>
           </div>
           <button
+            id="sidebarSupportBtn"
+            type="button"
+            class="btn btn-ghost btn-sm sidebar-support-btn"
+            title="Enviar diagnóstico y captura al Centro de Soporte"
+          >
+            Reportar a Soporte
+          </button>
+          <button
             id="sidebarWebsiteLink"
             type="button"
             class="sidebar-web-link"
@@ -142,6 +150,7 @@
                 <span id="operatorLockLabel">Modo Operador</span>
               </button>
               <button id="quickE2eBtn" type="button" class="btn btn-ghost btn-sm">Probar E2E</button>
+              <button id="controlSupportBtn" type="button" class="btn btn-ghost btn-sm">Reportar a Soporte</button>
               <button id="refreshStatusBtn" type="button" class="btn btn-ghost btn-sm">Verificar estado</button>
               <button id="focusAppBtn" type="button" class="btn btn-ghost btn-sm">Enfocar ventana</button>
               <button id="launchRipBtn" type="button" class="btn btn-blue btn-sm hidden">Relanzar RIP</button>
@@ -931,10 +940,18 @@
             </div>
             <div class="header-actions">
               <button id="scanHardwareBtn" type="button" class="btn btn-primary btn-sm">Escanear esta PC</button>
+              <button id="runSafeCleanupBtn" type="button" class="btn btn-ghost btn-sm">Limpieza segura PC</button>
               <button id="uploadHardwareBtn" type="button" class="btn btn-blue btn-sm" disabled>Subir a Visual Corp Suite</button>
               <button id="copyHardwareReportBtn" type="button" class="btn btn-ghost btn-sm" disabled>Copiar informe para compras</button>
             </div>
           </header>
+
+          <div id="hwCleanupResultBanner" class="alert-banner alert-info hidden" role="status" aria-live="polite">
+            <div class="alert-copy">
+              <strong>Limpieza segura completada</strong>
+              <p id="hwCleanupResultText"></p>
+            </div>
+          </div>
 
           <div class="glass-card">
             <div class="card-head">
@@ -1116,14 +1133,19 @@
 
             <form id="ripPresetForm" class="form-row-wrap" novalidate>
               <div class="field-grow">
-                <label for="ripPresetSelect" class="field-label">Preset de fábrica del software RIP</label>
+                <label for="ripPresetSelect" class="field-label">Preset de fábrica del software de taller / RIP</label>
                 <select id="ripPresetSelect" class="input select-input">
-                  <option value="letop_galaxy">LETOP / Galaxy</option>
-                  <option value="printexp_hoson">PrintExp / Hoson</option>
-                  <option value="maintop">Maintop</option>
-                  <option value="photoprint_flexi">PhotoPrint / Flexi</option>
-                  <option value="ultraprint_byhx">UltraPrint / BYHX</option>
-                  <option value="custom">Personalizado</option>
+                  <option value="letop_galaxy">[Gran Formato] LETOP / Galaxy</option>
+                  <option value="printexp_hoson">[Gran Formato] PrintExp / Hoson</option>
+                  <option value="maintop">[Gran Formato] Maintop</option>
+                  <option value="photoprint_flexi">[Gran Formato] PhotoPrint / Flexi</option>
+                  <option value="ultraprint_byhx">[Gran Formato] UltraPrint / BYHX</option>
+                  <option value="lightburn">[Láser] LightBurn — Corte / Grabado Láser</option>
+                  <option value="rdworks">[Láser] RDWorks / Ruida — Láser CO2</option>
+                  <option value="signmaster_cut">[Plotter Corte] SignMaster / CutStudio — Plotter de Corte</option>
+                  <option value="acrorip_dtf">[DTF / Sublimación] AcroRIP / Digital Factory — DTF y Sublimación</option>
+                  <option value="kiosk_presentation">[Pantalla Local] Pantalla / Presentación Local</option>
+                  <option value="custom">[Personalizado] Personalizado</option>
                 </select>
               </div>
               <button id="applyRipPresetBtn" type="submit" class="btn btn-blue align-end">Aplicar preset</button>
@@ -1178,7 +1200,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.3.2</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.4.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -1259,6 +1281,47 @@
             <p id="handsFreeStatusText" class="card-desc" style="margin-top: 8px;">Configura un atajo y presiona Guardar atajos.</p>
           </div>
 
+          <!-- Offline LAN Direct Backup -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Respaldo Red Local (LAN Directo)</h2>
+                <p class="card-desc">Permite que la app Android envíe comandos directamente por Wi‑Fi local si cae internet o Supabase.</p>
+              </div>
+              <span id="lanServerStatusPill" class="pill pill-neutral">Inactivo</span>
+            </div>
+
+            <div class="form-stack">
+              <label class="toggle-row" for="lanServerEnabledCheckbox">
+                <input id="lanServerEnabledCheckbox" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label">Habilitar servidor LAN directo en esta PC</span>
+              </label>
+
+              <div class="form-row-wrap">
+                <div class="field-grow">
+                  <label for="lanIpsInput" class="field-label">IP(s) locales de esta PC</label>
+                  <input id="lanIpsInput" type="text" class="input mono-input" readonly value="Detectando..." />
+                </div>
+                <div class="field-sm">
+                  <label for="lanPortInput" class="field-label">Puerto LAN</label>
+                  <input id="lanPortInput" type="text" class="input mono-input" readonly value="47821" />
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="lanTokenInput" class="field-label">Token LAN (header <code>X-VC-LAN-Token</code>)</label>
+                <div class="input-with-action">
+                  <input id="lanTokenInput" type="password" class="input mono-input" readonly autocomplete="off" />
+                  <button id="toggleLanTokenBtn" type="button" class="btn btn-ghost btn-sm">Mostrar</button>
+                  <button id="copyLanTokenBtn" type="button" class="btn btn-ghost btn-sm">Copiar</button>
+                  <button id="regenerateLanTokenBtn" type="button" class="btn btn-amber btn-sm">Regenerar token</button>
+                </div>
+              </div>
+              <p id="lanSyncHint" class="hint-text">En Android → Ajustes, ingresa IP:Puerto (ej. 192.168.1.50:47821) y este token.</p>
+            </div>
+          </div>
+
           <!-- Profile Portability & Self-Diagnostics -->
           <div class="glass-card">
             <div class="card-head">
@@ -1291,7 +1354,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Impresoras <span id="aboutVersionLabel" class="pill pill-mono">v2.3.2</span></h2>
+                  <h2>Visual Corp Impresoras <span id="aboutVersionLabel" class="pill pill-mono">v2.4.0</span></h2>
                   <p class="card-desc">Puente Windows multi-impresora · Arquitectura de taller Visual Corp</p>
                 </div>
               </div>
@@ -1315,6 +1378,68 @@
           </div>
         </section>
       </main>
+    </div>
+
+    <!-- Support Ticket Modal -->
+    <div id="supportModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="supportModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="supportModalTitle">Reportar a Soporte</h2>
+            <p class="card-desc">Envía el estado actual de esta PC, logs recientes y captura opcional en 1 clic.</p>
+          </div>
+          <button id="closeSupportModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+
+        <form id="supportTicketForm" class="form-stack" novalidate>
+          <div class="form-row-wrap">
+            <div class="field-grow">
+              <label for="supportCategorySelect" class="field-label">Categoría</label>
+              <select id="supportCategorySelect" class="input select-input">
+                <option value="impresion">Impresión / RIP</option>
+                <option value="hardware">Hardware / PC</option>
+                <option value="red">Red / Conectividad</option>
+                <option value="software">Software / Puente</option>
+                <option value="general">General</option>
+              </select>
+            </div>
+            <div class="field-fixed">
+              <label for="supportSeveritySelect" class="field-label">Severidad</label>
+              <select id="supportSeveritySelect" class="input select-input">
+                <option value="alta">Alta (detiene taller)</option>
+                <option value="media" selected>Media</option>
+                <option value="baja">Baja / Consulta</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="supportTitleInput" class="field-label">Título breve del problema</label>
+            <input id="supportTitleInput" type="text" class="input" maxlength="140" placeholder="Ej: Error de comunicación con cabezal DX5" required />
+          </div>
+
+          <div class="field-group">
+            <label for="supportDescInput" class="field-label">Descripción / Qué estaba ocurriendo</label>
+            <textarea id="supportDescInput" class="input textarea-input" rows="3" maxlength="2000" placeholder="Detalla los síntomas o pasos previos..."></textarea>
+          </div>
+
+          <div class="field-group">
+            <label for="supportReporterInput" class="field-label">Reportado por (opcional)</label>
+            <input id="supportReporterInput" type="text" class="input" maxlength="80" placeholder="Ej: Carlos / Turno mañana" />
+          </div>
+
+          <label class="toggle-row" for="supportIncludeShotCheckbox">
+            <input id="supportIncludeShotCheckbox" type="checkbox" class="toggle-input" checked />
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            <span class="toggle-label">Adjuntar diagnóstico, logs y captura</span>
+          </label>
+
+          <div class="form-actions">
+            <button id="cancelSupportModalBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+            <button id="submitSupportTicketBtn" type="submit" class="btn btn-primary btn-sm">Enviar ticket</button>
+          </div>
+        </form>
+      </div>
     </div>
 
     <script src="app.js"></script>
