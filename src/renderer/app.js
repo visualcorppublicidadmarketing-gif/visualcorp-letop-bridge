@@ -299,7 +299,14 @@
     saveSmbMountBtn: document.getElementById('saveSmbMountBtn'),
     smbMountsList: document.getElementById('smbMountsList'),
     cloudSharesCountPill: document.getElementById('cloudSharesCountPill'),
+    mountAllCloudSharesBtn: document.getElementById('mountAllCloudSharesBtn'),
     cloudSharesList: document.getElementById('cloudSharesList'),
+    fleetMessagesCountPill: document.getElementById('fleetMessagesCountPill'),
+    fleetMsgForm: document.getElementById('fleetMsgForm'),
+    fleetMsgPrioritySelect: document.getElementById('fleetMsgPrioritySelect'),
+    fleetMsgInput: document.getElementById('fleetMsgInput'),
+    sendFleetMsgBtn: document.getElementById('sendFleetMsgBtn'),
+    fleetMessagesList: document.getElementById('fleetMessagesList'),
     remotePkgQueuePill: document.getElementById('remotePkgQueuePill'),
     wingetStatusPill: document.getElementById('wingetStatusPill'),
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
@@ -3801,6 +3808,57 @@
       });
     }
 
+    if (els.mountAllCloudSharesBtn) {
+      els.mountAllCloudSharesBtn.addEventListener('click', async () => {
+        if (!window.letopBridge?.mountAllCloudShares) return;
+        els.mountAllCloudSharesBtn.disabled = true;
+        els.mountAllCloudSharesBtn.textContent = 'Montando...';
+        try {
+          const res = await window.letopBridge.mountAllCloudShares();
+          showToast(res?.message || 'Montaje múltiple completado.', res?.ok ? 'success' : 'info');
+          await refreshNetworkOverview();
+        } finally {
+          els.mountAllCloudSharesBtn.disabled = false;
+          els.mountAllCloudSharesBtn.textContent = 'Montar todos';
+        }
+      });
+    }
+
+    if (els.fleetMsgForm) {
+      els.fleetMsgForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!window.letopBridge?.sendFleetMessage) return;
+        const body = els.fleetMsgInput ? els.fleetMsgInput.value.trim() : '';
+        if (!body) {
+          showToast('Escribe un mensaje antes de enviar.', 'info');
+          return;
+        }
+        if (els.sendFleetMsgBtn) els.sendFleetMsgBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.sendFleetMessage({
+            body,
+            priority: els.fleetMsgPrioritySelect ? els.fleetMsgPrioritySelect.value : 'normal',
+          });
+          if (res?.ok && els.fleetMsgInput) els.fleetMsgInput.value = '';
+          showToast(res?.message || 'Mensaje enviado.', res?.ok ? 'success' : 'error');
+          await refreshNetworkOverview();
+        } finally {
+          if (els.sendFleetMsgBtn) els.sendFleetMsgBtn.disabled = false;
+        }
+      });
+    }
+
+    document.querySelectorAll('.portal-link-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const url = btn.getAttribute('data-portal-url');
+        if (!url || !window.letopBridge?.openExternal) return;
+        const res = await window.letopBridge.openExternal(url);
+        if (res && res.ok === false) {
+          showToast(res.message || 'No se pudo abrir el enlace.', 'error');
+        }
+      });
+    });
+
     if (els.smbMountForm) {
       els.smbMountForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -3848,6 +3906,7 @@
       metrics,
       mounts = [],
       cloudShares = [],
+      fleetMessages = [],
       remotePackagePolling = false,
       winget,
       packages = [],
@@ -4105,6 +4164,63 @@
       els.wingetStatusPill.textContent = winget?.available ? `WinGet ${winget.version || 'listo'}` : 'WinGet no disponible';
     }
 
+    if (els.fleetMessagesCountPill) {
+      els.fleetMessagesCountPill.className = fleetMessages.length ? 'pill pill-success' : 'pill pill-neutral';
+      els.fleetMessagesCountPill.textContent = `${fleetMessages.length} mensajes`;
+    }
+
+    if (els.fleetMessagesList) {
+      if (!fleetMessages.length) {
+        els.fleetMessagesList.innerHTML = '<div class="empty-box">No hay mensajes recientes en esta sucursal.</div>';
+      } else {
+        els.fleetMessagesList.innerHTML = '';
+        for (const msg of fleetMessages) {
+          const item = document.createElement('div');
+          item.className = `fleet-msg-row${msg.priority === 'urgent' ? ' fleet-msg-urgent' : ''}`;
+
+          const head = document.createElement('div');
+          head.className = 'fleet-msg-head';
+
+          const left = document.createElement('div');
+          left.className = 'fleet-msg-badges';
+          const senderEl = document.createElement('strong');
+          senderEl.textContent = msg.sender_name || 'Visual Corp';
+          const typePill = document.createElement('span');
+          typePill.className = `pill ${msg.sender_type === 'staff' ? 'pill-success' : 'pill-neutral'}`;
+          typePill.textContent = msg.sender_type === 'staff' ? 'Web' : 'Bridge PC';
+          left.appendChild(senderEl);
+          left.appendChild(typePill);
+
+          if (msg.priority === 'urgent') {
+            const urgentPill = document.createElement('span');
+            urgentPill.className = 'pill pill-danger';
+            urgentPill.textContent = 'URGENTE';
+            left.appendChild(urgentPill);
+          }
+
+          const timeEl = document.createElement('small');
+          try {
+            timeEl.textContent = msg.created_at
+              ? new Date(msg.created_at).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })
+              : '';
+          } catch {
+            timeEl.textContent = '';
+          }
+
+          head.appendChild(left);
+          head.appendChild(timeEl);
+
+          const bodyEl = document.createElement('p');
+          bodyEl.className = 'fleet-msg-body';
+          bodyEl.textContent = msg.body || '';
+
+          item.appendChild(head);
+          item.appendChild(bodyEl);
+          els.fleetMessagesList.appendChild(item);
+        }
+      }
+    }
+
     if (els.approvedPackagesGrid) {
       if (!packages.length) {
         els.approvedPackagesGrid.innerHTML = '<div class="empty-box">No hay paquetes configurados.</div>';
@@ -4203,6 +4319,18 @@
     window.letopBridge.onTtsAnnounce((payload) => {
       if (payload?.text) speakText(payload.text);
     });
+    if (typeof window.letopBridge.onFleetMessage === 'function') {
+      window.letopBridge.onFleetMessage((msg) => {
+        if (!msg?.body) return;
+        showToast(
+          `${msg.priority === 'urgent' ? 'URGENTE · ' : ''}${msg.sender_name || 'Taller'}: ${String(msg.body).slice(0, 90)}`,
+          msg.priority === 'urgent' ? 'error' : 'info',
+        );
+        if (activeView === 'network') {
+          void refreshNetworkOverview();
+        }
+      });
+    }
 
     try {
       const initialState = await window.letopBridge.getState();

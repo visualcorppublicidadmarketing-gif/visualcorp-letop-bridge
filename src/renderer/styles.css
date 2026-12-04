@@ -2100,3 +2100,78 @@ code {
     grid-column: span 1;
   }
 }
+
+.fleet-msg-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.fleet-msg-priority {
+  flex: 0 0 120px;
+}
+
+.fleet-msg-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.fleet-msg-list {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.fleet-msg-row {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(15, 19, 32, 0.72);
+  min-width: 0;
+}
+
+.fleet-msg-row.fleet-msg-urgent {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(127, 29, 29, 0.2);
+}
+
+.fleet-msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fleet-msg-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fleet-msg-head small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.fleet-msg-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.portal-links-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}

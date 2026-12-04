@@ -1264,7 +1264,10 @@
                 <h2>Discos compartidos de la empresa (Supabase)</h2>
                 <p class="card-desc">Catálogo central multi-PC (oficina LAN + remoto Tailscale). Las credenciales SMB locales nunca salen de Windows Credential Manager.</p>
               </div>
-              <span id="cloudSharesCountPill" class="pill pill-neutral">0 en nube</span>
+              <div class="pkg-head-pills">
+                <button id="mountAllCloudSharesBtn" type="button" class="btn btn-small btn-cyan">Montar todos</button>
+                <span id="cloudSharesCountPill" class="pill pill-neutral">0 en nube</span>
+              </div>
             </div>
 
             <div id="cloudSharesList" class="item-list">
@@ -1347,6 +1350,47 @@
               <div class="empty-box">Cargando catálogo de paquetes aprobados...</div>
             </div>
             <pre id="pkgInstallOutput" class="pkg-output hidden"></pre>
+          </div>
+
+          <!-- Workshop Messaging (Web <-> Bridge) -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Mensajería del taller (Web ↔ PC)</h2>
+                <p class="card-desc">Avisos instantáneos entre el panel web de Visual Corp Suite y las PCs del taller/diseño.</p>
+              </div>
+              <span id="fleetMessagesCountPill" class="pill pill-neutral">0 mensajes</span>
+            </div>
+
+            <form id="fleetMsgForm" class="fleet-msg-form" novalidate>
+              <select id="fleetMsgPrioritySelect" class="input fleet-msg-priority" aria-label="Prioridad">
+                <option value="normal">Normal</option>
+                <option value="urgent">Urgente</option>
+              </select>
+              <input id="fleetMsgInput" type="text" class="input fleet-msg-input" maxlength="500" placeholder="Ej: Lona lista en impresión o aviso rápido para oficina..." autocomplete="off" />
+              <button id="sendFleetMsgBtn" type="submit" class="btn btn-blue">Enviar</button>
+            </form>
+
+            <div id="fleetMessagesList" class="fleet-msg-list">
+              <div class="empty-box">Conecta esta PC a Visual Corp Suite para recibir y enviar mensajes del taller.</div>
+            </div>
+          </div>
+
+          <!-- Quick Portal Links -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Accesos rápidos Visual Corp y Red</h2>
+                <p class="card-desc">Abre módulos clave en el navegador con validación segura de origen HTTPS.</p>
+              </div>
+            </div>
+            <div class="portal-links-grid">
+              <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/panel">Panel Suite</button>
+              <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/operaciones/herramientas/control-impresora">Control de Impresoras</button>
+              <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/cotizador">Cotizador</button>
+              <button type="button" class="btn portal-link-btn" data-portal-url="https://login.tailscale.com">Consola Tailscale</button>
+              <button type="button" class="btn portal-link-btn" data-portal-url="https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases">Releases Bridge</button>
+            </div>
           </div>
         </section>
 

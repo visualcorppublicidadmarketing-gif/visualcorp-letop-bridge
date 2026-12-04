@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.9.0', 'version debe ser 2.9.0');
+  assert.equal(pkg.version, '2.10.0', 'version debe ser 2.10.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.9.0', 'package.json debe marcar version 2.9.0');
+  assert.equal(pkgJson.version, '2.10.0', 'package.json debe marcar version 2.10.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1107,6 +1107,32 @@ await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0',
   assert.equal(mainSrc.includes('fetchCloudNetworkShares'), true);
 
   return 'resolveShareUncPath (LAN/Tailscale fallback), bloqueo seguro y handlers v2.9.0 validados';
+});
+
+await runTest('Telemetría de flota, mensajería taller, auto-montaje nube y portal (v2.10.0)', () => {
+  assert.equal(bridgeCore.isAllowedExternalUrl('https://login.tailscale.com'), true, 'Debe permitir consola Tailscale');
+  assert.equal(bridgeCore.isAllowedExternalUrl('https://visualcorp-suite.vercel.app/cotizador'), true);
+  assert.equal(bridgeCore.isAllowedExternalUrl('http://login.tailscale.com'), false, 'Debe exigir HTTPS');
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+
+  assert.equal(mainSrc.includes('syncFleetDeviceTelemetry'), true);
+  assert.equal(mainSrc.includes('autoMountCloudShares'), true);
+  assert.equal(mainSrc.includes('pollFleetMessages'), true);
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:mount-all-cloud-shares'"), true);
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:send-fleet-message'"), true);
+  assert.equal(preloadSrc.includes('mountAllCloudShares'), true);
+  assert.equal(preloadSrc.includes('sendFleetMessage'), true);
+  assert.equal(preloadSrc.includes('onFleetMessage'), true);
+  assert.equal(htmlSrc.includes('id="mountAllCloudSharesBtn"'), true);
+  assert.equal(htmlSrc.includes('id="fleetMsgForm"'), true);
+  assert.equal(htmlSrc.includes('data-portal-url="https://login.tailscale.com"'), true);
+  assert.equal(appSrc.includes('sendFleetMessage'), true);
+
+  return 'Telemetría en vivo, auto-montaje nube, mensajería Web<->PC y portal seguro v2.10.0 validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

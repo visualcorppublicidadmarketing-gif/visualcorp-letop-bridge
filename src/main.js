@@ -6,7 +6,7 @@ const electronModule = (() => {
     return null;
   }
 })();
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut } = electronModule || {};
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification } = electronModule || {};
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -83,6 +83,7 @@ const PRESENCE_HEARTBEAT_MS = 25000;
 const DEVICE_HEARTBEAT_INTERVAL_MS = 60000;
 const STATUS_POLL_INTERVAL_MS = 10000;
 const PACKAGE_POLL_INTERVAL_MS = 30000;
+const FLEET_MESSAGE_POLL_INTERVAL_MS = 20000;
 const WATCHDOG_INTERVAL_MS = 8000;
 const DISK_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
@@ -99,6 +100,7 @@ const PC_USAGE_ROLES = {
 const EXTERNAL_URL_WHITELIST = [
   'https://estebanico.com',
   'https://visualcorp-suite.vercel.app',
+  'https://login.tailscale.com',
   'https://github.com/visualcorppublicidadmarketing-gif/',
 ];
 const MAX_PROCESSED_COMMANDS = 250;
@@ -2167,6 +2169,10 @@ function bootstrap() {
   let statusPollTimer = null;
   let packagePollTimer = null;
   let isProcessingPackageRequest = false;
+  let fleetMessagePollTimer = null;
+  let isPollingFleetMessages = false;
+  let lastSeenFleetMessageAt = '';
+  let fleetMessagesSeeded = false;
   let watchdogTimer = null;
   let updateTimer = null;
   let lanServer = null;
@@ -4374,6 +4380,7 @@ function bootstrap() {
       }
       lastSuccessfulHeartbeatAt = Date.now();
       consecutiveHeartbeatFailures = 0;
+      void syncFleetDeviceTelemetry(epoch);
       return true;
     } catch (error) {
       consecutiveHeartbeatFailures += 1;
@@ -7870,6 +7877,11 @@ function bootstrap() {
       clearTimeout(packagePollTimer);
       packagePollTimer = null;
     }
+    if (fleetMessagePollTimer) {
+      clearTimeout(fleetMessagePollTimer);
+      fleetMessagePollTimer = null;
+    }
+    fleetMessagesSeeded = false;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -8626,6 +8638,9 @@ function bootstrap() {
             scheduleDeviceHeartbeatLoop(epoch);
             void pollFleetPackageRequests(epoch);
             schedulePackagePollLoop(epoch);
+            void autoMountCloudShares();
+            void pollFleetMessages(epoch);
+            scheduleFleetMessagePollLoop(epoch);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             supabaseState = 'error';
             supabaseMessage = err?.message
@@ -10751,12 +10766,13 @@ function bootstrap() {
 
     ipcMain.handle('bridge:get-network-overview', async () => {
       try {
-        const [network, tailscale, activeMappings, winget, cloudSharesRaw] = await Promise.all([
+        const [network, tailscale, activeMappings, winget, cloudSharesRaw, fleetMessages] = await Promise.all([
           Promise.resolve(detectLocalNetworkSummary()),
           getTailscaleStatus(),
           listActiveSmbMappings(),
           checkWingetAvailable(),
           fetchCloudNetworkShares(),
+          fetchFleetMessages(),
         ]);
         const metrics = getLiveSystemMetrics();
         const configuredMounts = sanitizeSmbMounts(config.smbMounts);
@@ -10790,6 +10806,7 @@ function bootstrap() {
           metrics,
           mounts,
           cloudShares,
+          fleetMessages,
           remotePackagePolling: Boolean(supabaseClient && isUuid(config.deviceId)),
           activeMappings,
           winget,
@@ -10805,39 +10822,57 @@ function bootstrap() {
       try {
         const src = payload && typeof payload === 'object' ? payload : {};
         const share = src.share && typeof src.share === 'object' ? src.share : src;
-        const resolved = resolveShareUncPath(share, Boolean(src.preferTailscale));
-        if (!resolved) {
-          return { ok: false, message: 'Recurso compartido inválido o sin rutas LAN/Tailscale válidas.' };
-        }
+        return await mountResolvedCloudShare(share, src);
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
 
-        const username = String(src.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
-        const password = typeof src.password === 'string' ? src.password : '';
-        const persistent = src.persistent === undefined ? resolved.autoMount : Boolean(src.persistent);
-
-        let res = await mountSmbDrive({
-          letter: resolved.letter,
-          uncPath: resolved.primaryUnc,
-          username,
-          password,
-          persistent,
-        });
-
-        if (!res.ok && resolved.fallbackUnc) {
-          appendLog(
-            'info',
-            `Montaje primario ${resolved.primaryUnc} falló; intentando ruta alterna ${resolved.fallbackUnc}...`,
-          );
-          res = await mountSmbDrive({
-            letter: resolved.letter,
-            uncPath: resolved.fallbackUnc,
-            username,
-            password,
-            persistent,
-          });
-        }
-
-        appendLog(res.ok ? 'info' : 'warn', `Disco nube ${resolved.letter} (${resolved.label}): ${res.message}`);
+    ipcMain.handle('bridge:mount-all-cloud-shares', async () => {
+      try {
+        const res = await autoMountCloudShares({ includeManual: true });
         return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:send-fleet-message', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.deviceId) || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Conecta primero esta PC a Visual Corp Suite para enviar mensajes.' };
+        }
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const cleanBody = String(src.body || '').trim().slice(0, 500);
+        if (!cleanBody) {
+          return { ok: false, message: 'Escribe un mensaje antes de enviar.' };
+        }
+        const priority = src.priority === 'urgent' ? 'urgent' : 'normal';
+        const targetDeviceId = isUuid(src.targetDeviceId) ? src.targetDeviceId : null;
+        const senderName = String(config.deviceName || os.hostname() || 'PC Taller').trim().slice(0, 80);
+
+        const { data, error } = await supabaseClient
+          .from('fleet_messages')
+          .insert({
+            organization_id: config.organizationId,
+            branch_id: config.branchId,
+            sender_type: 'device',
+            sender_name: senderName,
+            sender_device_id: config.deviceId,
+            target_device_id: targetDeviceId,
+            priority,
+            body: cleanBody,
+          })
+          .select('*')
+          .maybeSingle();
+        if (error) {
+          return { ok: false, message: error.message };
+        }
+        if (data?.created_at && data.created_at > lastSeenFleetMessageAt) {
+          lastSeenFleetMessageAt = data.created_at;
+        }
+        appendLog('info', `Mensaje enviado al taller (${priority}): ${cleanBody.slice(0, 80)}`);
+        return { ok: true, message: 'Mensaje enviado al taller.', item: data };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -10985,6 +11020,220 @@ function bootstrap() {
     } catch {
       return [];
     }
+  }
+
+  async function mountResolvedCloudShare(share, options = {}) {
+    const resolved = resolveShareUncPath(share, Boolean(options.preferTailscale));
+    if (!resolved) {
+      return { ok: false, message: 'Recurso compartido inválido o sin rutas LAN/Tailscale válidas.' };
+    }
+
+    const username = String(options.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
+    const password = typeof options.password === 'string' ? options.password : '';
+    const persistent = options.persistent === undefined ? resolved.autoMount : Boolean(options.persistent);
+
+    let res = await mountSmbDrive({
+      letter: resolved.letter,
+      uncPath: resolved.primaryUnc,
+      username,
+      password,
+      persistent,
+    });
+
+    if (!res.ok && resolved.fallbackUnc) {
+      appendLog(
+        'info',
+        `Montaje primario ${resolved.primaryUnc} falló; intentando ruta alterna ${resolved.fallbackUnc}...`,
+      );
+      res = await mountSmbDrive({
+        letter: resolved.letter,
+        uncPath: resolved.fallbackUnc,
+        username,
+        password,
+        persistent,
+      });
+    }
+
+    appendLog(res.ok ? 'info' : 'warn', `Disco nube ${resolved.letter} (${resolved.label}): ${res.message}`);
+    return res;
+  }
+
+  async function autoMountCloudShares({ includeManual = false } = {}) {
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+      return { ok: false, mounted: 0, message: 'Sin conexión activa a Visual Corp Suite.' };
+    }
+    const [shares, activeMappings, tailscale, network] = await Promise.all([
+      fetchCloudNetworkShares(),
+      listActiveSmbMappings(),
+      getTailscaleStatus(),
+      Promise.resolve(detectLocalNetworkSummary()),
+    ]);
+    const mountedLetters = new Set(activeMappings.map((m) => m.letter));
+    const candidates = shares.filter((share) => includeManual || share.auto_mount);
+    const hasLan = Array.isArray(network?.lanIps) && network.lanIps.length > 0;
+    const preferTailscale = !hasLan && Boolean(tailscale?.online);
+
+    let mounted = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const share of candidates) {
+      if (isQuitting) break;
+      const resolved = resolveShareUncPath(share, preferTailscale);
+      if (!resolved) continue;
+      if (!includeManual && mountedLetters.has(resolved.letter)) {
+        skipped += 1;
+        continue;
+      }
+      const res = await mountResolvedCloudShare(share, { preferTailscale });
+      if (res.ok) mounted += 1;
+      else failed += 1;
+    }
+
+    const summary = `Discos nube: ${mounted} montados, ${skipped} ya conectados, ${failed} con error.`;
+    if (candidates.length > 0) appendLog(failed > 0 && mounted === 0 ? 'warn' : 'info', summary);
+    return { ok: failed === 0 || mounted > 0, mounted, skipped, failed, message: summary };
+  }
+
+  async function syncFleetDeviceTelemetry(epoch = connectionEpoch) {
+    if (
+      isQuitting ||
+      epoch !== connectionEpoch ||
+      !supabaseClient ||
+      !isUuid(config.deviceId) ||
+      !isUuid(config.organizationId) ||
+      !isUuid(config.branchId)
+    ) {
+      return false;
+    }
+    try {
+      const [network, tailscale, activeMappings] = await Promise.all([
+        Promise.resolve(detectLocalNetworkSummary()),
+        getTailscaleStatus(),
+        listActiveSmbMappings(),
+      ]);
+      const metrics = getLiveSystemMetrics();
+      const firstLan = Array.isArray(network?.lanIps) && network.lanIps[0] ? network.lanIps[0].address : null;
+      const clampPct = (val) => Math.min(100, Math.max(0, Math.round(Number(val || 0))));
+      const payload = {
+        device_id: config.deviceId,
+        organization_id: config.organizationId,
+        branch_id: config.branchId,
+        hostname: String(network?.hostname || os.hostname() || '').slice(0, 120),
+        lan_ip: firstLan ? String(firstLan).slice(0, 64) : null,
+        tailscale_ip: tailscale?.ip || network?.tailscaleIp || null,
+        tailscale_online: Boolean(tailscale?.online),
+        tailnet_name: tailscale?.tailnetName || null,
+        cpu_percent: clampPct(metrics?.cpuPercent),
+        ram_percent: clampPct(metrics?.ramPercent),
+        ram_used_mb: Math.max(0, Math.round(Number(metrics?.ramUsedMb || 0))),
+        ram_total_mb: Math.max(0, Math.round(Number(metrics?.ramTotalMb || 0))),
+        uptime_seconds: Math.max(0, Math.round(Number(metrics?.uptimeSeconds || 0))),
+        bridge_version: app ? app.getVersion() : '2.10.0',
+        mounted_drives: activeMappings.slice(0, 12).map((m) => ({
+          letter: m.letter,
+          uncPath: m.uncPath,
+          status: m.status,
+        })),
+      };
+      const { error } = await supabaseClient
+        .from('fleet_device_telemetry')
+        .upsert(payload, { onConflict: 'device_id' });
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+
+  async function fetchFleetMessages() {
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+      return [];
+    }
+    try {
+      const { data, error } = await supabaseClient
+        .from('fleet_messages')
+        .select('id,organization_id,branch_id,sender_type,sender_name,sender_device_id,target_device_id,priority,body,created_at')
+        .eq('organization_id', config.organizationId)
+        .eq('branch_id', config.branchId)
+        .order('created_at', { ascending: false })
+        .limit(25);
+      if (error || !Array.isArray(data)) return [];
+      return data;
+    } catch {
+      return [];
+    }
+  }
+
+  async function pollFleetMessages(epoch = connectionEpoch) {
+    if (
+      isQuitting ||
+      isPollingFleetMessages ||
+      epoch !== connectionEpoch ||
+      !supabaseClient ||
+      !isUuid(config.deviceId) ||
+      !isUuid(config.organizationId) ||
+      !isUuid(config.branchId)
+    ) {
+      return;
+    }
+    isPollingFleetMessages = true;
+    try {
+      const rows = await fetchFleetMessages();
+      if (!fleetMessagesSeeded) {
+        fleetMessagesSeeded = true;
+        lastSeenFleetMessageAt = rows[0]?.created_at || '';
+        return;
+      }
+      if (!rows.length) return;
+
+      const freshRows = rows
+        .filter((r) => r.created_at && (!lastSeenFleetMessageAt || r.created_at > lastSeenFleetMessageAt))
+        .reverse();
+
+      if (!freshRows.length) return;
+      lastSeenFleetMessageAt = rows[0].created_at;
+
+      for (const msg of freshRows) {
+        if (msg.sender_device_id && msg.sender_device_id === config.deviceId) {
+          continue;
+        }
+        const urgentPrefix = msg.priority === 'urgent' ? '[URGENTE] ' : '';
+        appendLog('info', `${urgentPrefix}Mensaje de ${msg.sender_name}: ${msg.body}`);
+        if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          try {
+            new Notification({
+              title: `${urgentPrefix}Visual Corp · ${msg.sender_name}`,
+              body: String(msg.body || '').slice(0, 200),
+            }).show();
+          } catch {
+            // Ignore notification errors in headless/tray contexts
+          }
+        }
+        if (msg.priority === 'urgent') {
+          notifyRendererTts(`Aviso urgente de ${msg.sender_name}: ${msg.body}`);
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bridge:fleet-message', msg);
+        }
+      }
+    } catch {
+      // Ignore silent polling error
+    } finally {
+      isPollingFleetMessages = false;
+    }
+  }
+
+  function scheduleFleetMessagePollLoop(epoch = connectionEpoch) {
+    if (fleetMessagePollTimer) {
+      clearTimeout(fleetMessagePollTimer);
+      fleetMessagePollTimer = null;
+    }
+    if (isQuitting || epoch !== connectionEpoch) return;
+    fleetMessagePollTimer = setTimeout(async () => {
+      fleetMessagePollTimer = null;
+      if (isQuitting || epoch !== connectionEpoch) return;
+      await pollFleetMessages(epoch);
+      scheduleFleetMessagePollLoop(epoch);
+    }, FLEET_MESSAGE_POLL_INTERVAL_MS);
   }
 
   async function pollFleetPackageRequests(epoch = connectionEpoch) {
@@ -11197,6 +11446,11 @@ function bootstrap() {
       clearTimeout(packagePollTimer);
       packagePollTimer = null;
     }
+    if (fleetMessagePollTimer) {
+      clearTimeout(fleetMessagePollTimer);
+      fleetMessagePollTimer = null;
+    }
+    fleetMessagesSeeded = false;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -11205,9 +11459,9 @@ function bootstrap() {
       clearTimeout(statusPollTimer);
       statusPollTimer = null;
     }
-    if (packagePollTimer) {
-      clearTimeout(packagePollTimer);
-      packagePollTimer = null;
+    if (fleetMessagePollTimer) {
+      clearTimeout(fleetMessagePollTimer);
+      fleetMessagePollTimer = null;
     }
     if (watchdogTimer) {
       clearTimeout(watchdogTimer);

@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('letopBridge', {
   deleteSmbMount: (letter) => ipcRenderer.invoke('bridge:delete-smb-mount', letter),
   mountSmbDrive: (letter) => ipcRenderer.invoke('bridge:mount-smb-drive', letter),
   mountCloudShare: (payload) => ipcRenderer.invoke('bridge:mount-cloud-share', payload),
+  mountAllCloudShares: () => ipcRenderer.invoke('bridge:mount-all-cloud-shares'),
+  sendFleetMessage: (payload) => ipcRenderer.invoke('bridge:send-fleet-message', payload),
   unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
   openDriveFolder: (letter) => ipcRenderer.invoke('bridge:open-drive-folder', letter),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
@@ -104,6 +106,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onLog: (callback) => subscribe('bridge:log-entry', callback),
   onUpdateStatus: (callback) => subscribe('update-status', callback),
   onTtsAnnounce: (callback) => subscribe('bridge:tts-announce', callback),
+  onFleetMessage: (callback) => subscribe('bridge:fleet-message', callback),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -123,6 +126,8 @@ contextBridge.exposeInMainWorld('vcBridge', {
   deleteSmbMount: (letter) => ipcRenderer.invoke('bridge:delete-smb-mount', letter),
   mountSmbDrive: (letter) => ipcRenderer.invoke('bridge:mount-smb-drive', letter),
   mountCloudShare: (payload) => ipcRenderer.invoke('bridge:mount-cloud-share', payload),
+  mountAllCloudShares: () => ipcRenderer.invoke('bridge:mount-all-cloud-shares'),
+  sendFleetMessage: (payload) => ipcRenderer.invoke('bridge:send-fleet-message', payload),
   unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
   openDriveFolder: (letter) => ipcRenderer.invoke('bridge:open-drive-folder', letter),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
