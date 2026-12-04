@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.8.0', 'version debe ser 2.8.0');
+  assert.equal(pkg.version, '2.9.0', 'version debe ser 2.9.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1059,6 +1059,54 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
   assert.equal(bridgeCore.resolveApprovedPackage('powershell -Command calc'), null, 'Debe rechazar comandos arbitrarios');
   assert.equal(bridgeCore.resolveApprovedPackage('unknown.pkg'), null, 'Debe rechazar paquetes fuera de catálogo');
   return `${catalog.length} paquetes aprobados validados y comandos arbitrarios bloqueados`;
+});
+
+await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkgJson.version, '2.9.0', 'package.json debe marcar version 2.9.0');
+  assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
+  assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
+
+  const sampleShare = {
+    id: 'share-1',
+    name: 'Artes Taller',
+    share_name: 'Diseno',
+    default_letter: 'Z:',
+    lan_host: '192.168.1.50',
+    tailscale_host: '100.80.10.5',
+    access_mode: 'ro',
+    auto_mount: true,
+  };
+
+  const lanFirst = bridgeCore.resolveShareUncPath(sampleShare, false);
+  assert.ok(lanFirst);
+  assert.equal(lanFirst.letter, 'Z:');
+  assert.equal(lanFirst.primaryUnc, '\\\\192.168.1.50\\Diseno');
+  assert.equal(lanFirst.fallbackUnc, '\\\\100.80.10.5\\Diseno');
+  assert.equal(lanFirst.accessMode, 'ro');
+
+  const tsFirst = bridgeCore.resolveShareUncPath(sampleShare, true);
+  assert.ok(tsFirst);
+  assert.equal(tsFirst.primaryUnc, '\\\\100.80.10.5\\Diseno');
+  assert.equal(tsFirst.fallbackUnc, '\\\\192.168.1.50\\Diseno');
+
+  assert.equal(
+    bridgeCore.resolveShareUncPath({ default_letter: 'C:', lan_host: '192.168.1.50', share_name: 'c$' }),
+    null,
+    'Debe bloquear letras reservadas y $',
+  );
+  assert.equal(
+    bridgeCore.resolveShareUncPath({ default_letter: 'Y:', lan_host: '192.168.1.50; calc', share_name: 'Diseno' }),
+    null,
+    'Debe bloquear inyección en host',
+  );
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:mount-cloud-share'"), true);
+  assert.equal(mainSrc.includes('pollFleetPackageRequests'), true);
+  assert.equal(mainSrc.includes('fetchCloudNetworkShares'), true);
+
+  return 'resolveShareUncPath (LAN/Tailscale fallback), bloqueo seguro y handlers v2.9.0 validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

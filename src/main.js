@@ -27,6 +27,7 @@ const {
   validateDriveLetter,
   validateUncPath,
   extractUncHost,
+  resolveShareUncPath,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   getTailscaleStatus,
@@ -81,6 +82,7 @@ const PRESENCE_INTERVAL_MS = 10000;
 const PRESENCE_HEARTBEAT_MS = 25000;
 const DEVICE_HEARTBEAT_INTERVAL_MS = 60000;
 const STATUS_POLL_INTERVAL_MS = 10000;
+const PACKAGE_POLL_INTERVAL_MS = 30000;
 const WATCHDOG_INTERVAL_MS = 8000;
 const DISK_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
@@ -2134,6 +2136,7 @@ module.exports = {
   validateDriveLetter,
   validateUncPath,
   extractUncHost,
+  resolveShareUncPath,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   APPROVED_PACKAGES,
@@ -2162,6 +2165,8 @@ function bootstrap() {
   let deviceHeartbeatTimer = null;
   let reconnectTimer = null;
   let statusPollTimer = null;
+  let packagePollTimer = null;
+  let isProcessingPackageRequest = false;
   let watchdogTimer = null;
   let updateTimer = null;
   let lanServer = null;
@@ -7861,6 +7866,10 @@ function bootstrap() {
       clearTimeout(deviceHeartbeatTimer);
       deviceHeartbeatTimer = null;
     }
+    if (packagePollTimer) {
+      clearTimeout(packagePollTimer);
+      packagePollTimer = null;
+    }
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -8615,6 +8624,8 @@ function bootstrap() {
             }
             await sendDeviceHeartbeat(epoch);
             scheduleDeviceHeartbeatLoop(epoch);
+            void pollFleetPackageRequests(epoch);
+            schedulePackagePollLoop(epoch);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             supabaseState = 'error';
             supabaseMessage = err?.message
@@ -10740,11 +10751,12 @@ function bootstrap() {
 
     ipcMain.handle('bridge:get-network-overview', async () => {
       try {
-        const [network, tailscale, activeMappings, winget] = await Promise.all([
+        const [network, tailscale, activeMappings, winget, cloudSharesRaw] = await Promise.all([
           Promise.resolve(detectLocalNetworkSummary()),
           getTailscaleStatus(),
           listActiveSmbMappings(),
           checkWingetAvailable(),
+          fetchCloudNetworkShares(),
         ]);
         const metrics = getLiveSystemMetrics();
         const configuredMounts = sanitizeSmbMounts(config.smbMounts);
@@ -10758,18 +10770,75 @@ function bootstrap() {
             activeStatus: active ? active.status : null,
           };
         });
+        const cloudShares = (Array.isArray(cloudSharesRaw) ? cloudSharesRaw : []).map((share) => {
+          const resolved = resolveShareUncPath(share, false);
+          const active = resolved ? mappingByLetter.get(resolved.letter) : null;
+          return {
+            ...share,
+            resolvedLetter: resolved ? resolved.letter : share.default_letter,
+            lanUnc: resolved ? resolved.lanUnc : null,
+            tailscaleUnc: resolved ? resolved.tailscaleUnc : null,
+            mounted: Boolean(active),
+            activeRemotePath: active ? active.uncPath : null,
+            activeStatus: active ? active.status : null,
+          };
+        });
         return {
           ok: true,
           network,
           tailscale,
           metrics,
           mounts,
+          cloudShares,
+          remotePackagePolling: Boolean(supabaseClient && isUuid(config.deviceId)),
           activeMappings,
           winget,
           packages: listApprovedPackages(),
         };
       } catch (error) {
         appendLog('warn', `Error consultando Red y Paquetes: ${error.message}`);
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:mount-cloud-share', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const share = src.share && typeof src.share === 'object' ? src.share : src;
+        const resolved = resolveShareUncPath(share, Boolean(src.preferTailscale));
+        if (!resolved) {
+          return { ok: false, message: 'Recurso compartido inválido o sin rutas LAN/Tailscale válidas.' };
+        }
+
+        const username = String(src.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
+        const password = typeof src.password === 'string' ? src.password : '';
+        const persistent = src.persistent === undefined ? resolved.autoMount : Boolean(src.persistent);
+
+        let res = await mountSmbDrive({
+          letter: resolved.letter,
+          uncPath: resolved.primaryUnc,
+          username,
+          password,
+          persistent,
+        });
+
+        if (!res.ok && resolved.fallbackUnc) {
+          appendLog(
+            'info',
+            `Montaje primario ${resolved.primaryUnc} falló; intentando ruta alterna ${resolved.fallbackUnc}...`,
+          );
+          res = await mountSmbDrive({
+            letter: resolved.letter,
+            uncPath: resolved.fallbackUnc,
+            username,
+            password,
+            persistent,
+          });
+        }
+
+        appendLog(res.ok ? 'info' : 'warn', `Disco nube ${resolved.letter} (${resolved.label}): ${res.message}`);
+        return res;
+      } catch (error) {
         return { ok: false, message: error.message };
       }
     });
@@ -10899,6 +10968,134 @@ function bootstrap() {
     });
   }
 
+  async function fetchCloudNetworkShares() {
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+      return [];
+    }
+    try {
+      const { data, error } = await supabaseClient
+        .from('fleet_network_shares')
+        .select('id,host_device_id,name,share_name,default_letter,lan_host,tailscale_host,access_mode,auto_mount,active,notes')
+        .eq('organization_id', config.organizationId)
+        .eq('branch_id', config.branchId)
+        .eq('active', true)
+        .order('default_letter', { ascending: true });
+      if (error || !Array.isArray(data)) return [];
+      return data;
+    } catch {
+      return [];
+    }
+  }
+
+  async function pollFleetPackageRequests(epoch = connectionEpoch) {
+    if (
+      isQuitting ||
+      isProcessingPackageRequest ||
+      epoch !== connectionEpoch ||
+      !supabaseClient ||
+      !isUuid(config.deviceId) ||
+      !isUuid(config.organizationId) ||
+      !isUuid(config.branchId)
+    ) {
+      return;
+    }
+
+    isProcessingPackageRequest = true;
+    try {
+      const { data: queuedReq, error: queryErr } = await supabaseClient
+        .from('fleet_package_requests')
+        .select('id, package_id')
+        .eq('target_device_id', config.deviceId)
+        .eq('status', 'queued')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      if (queryErr || !queuedReq || epoch !== connectionEpoch || !supabaseClient) {
+        return;
+      }
+
+      const { data: claimed, error: claimErr } = await supabaseClient
+        .from('fleet_package_requests')
+        .update({
+          status: 'running',
+          started_at: new Date().toISOString(),
+        })
+        .eq('id', queuedReq.id)
+        .eq('status', 'queued')
+        .select('id, package_id')
+        .maybeSingle();
+
+      if (claimErr || !claimed) {
+        return;
+      }
+
+      const pkg = resolveApprovedPackage(claimed.package_id);
+      if (!pkg) {
+        const rejectMsg = 'Paquete rechazado: fuera del catálogo aprobado del Bridge.';
+        await supabaseClient
+          .from('fleet_package_requests')
+          .update({
+            status: 'failed',
+            result_message: rejectMsg,
+            completed_at: new Date().toISOString(),
+          })
+          .eq('id', claimed.id);
+        recordAuditEntry({
+          action: 'install_package',
+          source: 'supabase-queue',
+          ok: false,
+          message: `${claimed.package_id}: ${rejectMsg}`,
+        });
+        appendLog('warn', rejectMsg);
+        emitState();
+        return;
+      }
+
+      appendLog('info', `Cola remota Supabase: instalando paquete aprobado ${pkg.name} (${pkg.wingetId})...`);
+      const res = await installApprovedPackage(pkg.id);
+      const resultMsg = String(res.message || '').slice(0, 400);
+
+      if (supabaseClient) {
+        await supabaseClient
+          .from('fleet_package_requests')
+          .update({
+            status: res.ok ? 'succeeded' : 'failed',
+            result_message: resultMsg,
+            completed_at: new Date().toISOString(),
+          })
+          .eq('id', claimed.id);
+      }
+
+      recordAuditEntry({
+        action: 'install_package',
+        source: 'supabase-queue',
+        ok: Boolean(res.ok),
+        message: `${pkg.name}: ${resultMsg}`,
+      });
+      appendLog(res.ok ? 'success' : 'warn', `Paquete remoto ${pkg.name}: ${resultMsg}`);
+      emitState();
+    } catch (error) {
+      appendLog('warn', `Error en cola de paquetes Supabase: ${error.message}`);
+    } finally {
+      isProcessingPackageRequest = false;
+    }
+  }
+
+  function schedulePackagePollLoop(epoch = connectionEpoch) {
+    if (packagePollTimer) {
+      clearTimeout(packagePollTimer);
+      packagePollTimer = null;
+    }
+    if (isQuitting || epoch !== connectionEpoch) return;
+    packagePollTimer = setTimeout(async () => {
+      packagePollTimer = null;
+      if (isQuitting || epoch !== connectionEpoch) return;
+      await pollFleetPackageRequests(epoch);
+      schedulePackagePollLoop(epoch);
+    }, PACKAGE_POLL_INTERVAL_MS);
+  }
+
   function scheduleStatusPollLoop() {
     if (statusPollTimer) {
       clearTimeout(statusPollTimer);
@@ -10996,6 +11193,10 @@ function bootstrap() {
       clearTimeout(deviceHeartbeatTimer);
       deviceHeartbeatTimer = null;
     }
+    if (packagePollTimer) {
+      clearTimeout(packagePollTimer);
+      packagePollTimer = null;
+    }
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -11003,6 +11204,10 @@ function bootstrap() {
     if (statusPollTimer) {
       clearTimeout(statusPollTimer);
       statusPollTimer = null;
+    }
+    if (packagePollTimer) {
+      clearTimeout(packagePollTimer);
+      packagePollTimer = null;
     }
     if (watchdogTimer) {
       clearTimeout(watchdogTimer);

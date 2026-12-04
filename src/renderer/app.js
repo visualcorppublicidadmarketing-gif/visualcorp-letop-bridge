@@ -298,6 +298,9 @@
     smbAutoMountCheckbox: document.getElementById('smbAutoMountCheckbox'),
     saveSmbMountBtn: document.getElementById('saveSmbMountBtn'),
     smbMountsList: document.getElementById('smbMountsList'),
+    cloudSharesCountPill: document.getElementById('cloudSharesCountPill'),
+    cloudSharesList: document.getElementById('cloudSharesList'),
+    remotePkgQueuePill: document.getElementById('remotePkgQueuePill'),
     wingetStatusPill: document.getElementById('wingetStatusPill'),
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
     pkgInstallOutput: document.getElementById('pkgInstallOutput'),
@@ -3839,7 +3842,16 @@
 
   function renderNetworkOverview(overview) {
     if (!overview || !overview.ok) return;
-    const { network, tailscale, metrics, mounts = [], winget, packages = [] } = overview;
+    const {
+      network,
+      tailscale,
+      metrics,
+      mounts = [],
+      cloudShares = [],
+      remotePackagePolling = false,
+      winget,
+      packages = [],
+    } = overview;
 
     if (els.netTailscalePill) {
       if (tailscale?.online) {
@@ -3886,6 +3898,112 @@
       const mountedCount = mounts.filter((m) => m.mounted).length;
       els.smbCountPill.className = mountedCount > 0 ? 'pill pill-green' : 'pill pill-neutral';
       els.smbCountPill.textContent = `${mountedCount}/${mounts.length} montadas`;
+    }
+
+    if (els.cloudSharesCountPill) {
+      const mountedCloud = cloudShares.filter((s) => s.mounted).length;
+      els.cloudSharesCountPill.className = cloudShares.length > 0 ? 'pill pill-success' : 'pill pill-neutral';
+      els.cloudSharesCountPill.textContent = cloudShares.length
+        ? `${mountedCloud}/${cloudShares.length} en nube`
+        : '0 en nube';
+    }
+
+    if (els.cloudSharesList) {
+      if (!cloudShares.length) {
+        els.cloudSharesList.innerHTML =
+          '<div class="empty-box">No hay recursos compartidos sincronizados desde Supabase para esta sucursal.</div>';
+      } else {
+        els.cloudSharesList.innerHTML = '';
+        const hasLan = Array.isArray(network?.lanIps) && network.lanIps.length > 0;
+        const preferTailscale = !hasLan && Boolean(tailscale?.online);
+        for (const share of cloudShares) {
+          const row = document.createElement('div');
+          row.className = 'smb-mount-row';
+
+          const info = document.createElement('div');
+          info.className = 'smb-mount-info';
+          const title = document.createElement('strong');
+          const letter = share.resolvedLetter || share.default_letter || 'Z:';
+          title.textContent = `${letter} · ${share.name || 'Recurso compartido'}`;
+          const pathLine = document.createElement('small');
+          const parts = [];
+          if (share.lanUnc) parts.push(`LAN: ${share.lanUnc}`);
+          if (share.tailscaleUnc) parts.push(`Tailscale: ${share.tailscaleUnc}`);
+          parts.push(share.access_mode === 'rw' ? 'Lectura/Escritura (RW)' : 'Solo lectura (RO)');
+          pathLine.textContent = parts.join(' · ');
+          info.appendChild(title);
+          info.appendChild(pathLine);
+
+          const actions = document.createElement('div');
+          actions.className = 'smb-mount-actions';
+
+          const modePill = document.createElement('span');
+          modePill.className = share.access_mode === 'rw' ? 'pill pill-amber' : 'pill pill-neutral';
+          modePill.textContent = share.access_mode === 'rw' ? 'RW' : 'RO';
+          actions.appendChild(modePill);
+
+          const statusPill = document.createElement('span');
+          statusPill.className = `pill ${share.mounted ? 'pill-success' : 'pill-neutral'}`;
+          statusPill.textContent = share.mounted ? (share.activeStatus || 'Montada') : 'Sin montar';
+          actions.appendChild(statusPill);
+
+          const mountBtn = document.createElement('button');
+          mountBtn.type = 'button';
+          mountBtn.className = 'btn btn-small btn-cyan';
+          mountBtn.textContent = share.mounted ? 'Remontar (Auto)' : 'Montar (Auto LAN/Tailscale)';
+          mountBtn.addEventListener('click', async () => {
+            mountBtn.disabled = true;
+            try {
+              const res = await window.letopBridge.mountCloudShare({
+                share,
+                preferTailscale,
+              });
+              showToast(res?.message || 'Operación completada.', res?.ok ? 'success' : 'error');
+              await refreshNetworkOverview();
+            } finally {
+              mountBtn.disabled = false;
+            }
+          });
+          actions.appendChild(mountBtn);
+
+          if (share.mounted) {
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'btn btn-small';
+            openBtn.textContent = 'Abrir';
+            openBtn.addEventListener('click', async () => {
+              const res = await window.letopBridge.openDriveFolder(letter);
+              if (!res?.ok) showToast(res?.message || 'No se pudo abrir la unidad.', 'error');
+            });
+            actions.appendChild(openBtn);
+
+            const unmountBtn = document.createElement('button');
+            unmountBtn.type = 'button';
+            unmountBtn.className = 'btn btn-small';
+            unmountBtn.textContent = 'Desmontar';
+            unmountBtn.addEventListener('click', async () => {
+              unmountBtn.disabled = true;
+              try {
+                const res = await window.letopBridge.unmountSmbDrive(letter);
+                showToast(res?.message || 'Unidad desmontada.', res?.ok ? 'info' : 'error');
+                await refreshNetworkOverview();
+              } finally {
+                unmountBtn.disabled = false;
+              }
+            });
+            actions.appendChild(unmountBtn);
+          }
+
+          row.appendChild(info);
+          row.appendChild(actions);
+          els.cloudSharesList.appendChild(row);
+        }
+      }
+    }
+
+    if (els.remotePkgQueuePill) {
+      els.remotePkgQueuePill.className = remotePackagePolling ? 'pill pill-success' : 'pill pill-neutral';
+      els.remotePkgQueuePill.textContent = remotePackagePolling ? 'Cola remota: Activa' : 'Cola remota: Sin vincular';
     }
 
     if (els.smbMountsList) {

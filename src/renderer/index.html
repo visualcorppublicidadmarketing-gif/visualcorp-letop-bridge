@@ -1257,6 +1257,21 @@
             </div>
           </div>
 
+          <!-- Company Cloud SMB Shares (Supabase) -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Discos compartidos de la empresa (Supabase)</h2>
+                <p class="card-desc">Catálogo central multi-PC (oficina LAN + remoto Tailscale). Las credenciales SMB locales nunca salen de Windows Credential Manager.</p>
+              </div>
+              <span id="cloudSharesCountPill" class="pill pill-neutral">0 en nube</span>
+            </div>
+
+            <div id="cloudSharesList" class="item-list">
+              <div class="empty-box">Conecta esta PC a Visual Corp Suite para sincronizar los recursos compartidos de la sucursal.</div>
+            </div>
+          </div>
+
           <!-- SMB Shared Drives -->
           <div class="glass-card">
             <div class="card-head">
@@ -1322,7 +1337,10 @@
                 <h2>Paquetes aprobados (WinGet)</h2>
                 <p class="card-desc">Instalación silenciosa únicamente desde el catálogo verificado. No ejecuta comandos arbitrarios por red.</p>
               </div>
-              <span id="wingetStatusPill" class="pill pill-neutral">WinGet: --</span>
+              <div class="pkg-head-pills">
+                <span id="remotePkgQueuePill" class="pill pill-neutral">Cola remota: --</span>
+                <span id="wingetStatusPill" class="pill pill-neutral">WinGet: --</span>
+              </div>
             </div>
 
             <div id="approvedPackagesGrid" class="pkg-grid">

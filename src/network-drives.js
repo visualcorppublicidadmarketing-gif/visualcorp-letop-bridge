@@ -68,6 +68,37 @@ function extractUncHost(uncPath) {
   return parts[0] || null;
 }
 
+function resolveShareUncPath(share, preferTailscale = false) {
+  if (!share || typeof share !== 'object') return null;
+  const letter = validateDriveLetter(share.default_letter ?? share.letter);
+  const rawShare = String(share.share_name ?? share.shareName ?? '').trim().replace(/^\\+/, '');
+  if (!letter || !rawShare) return null;
+
+  const cleanLanHost = String(share.lan_host ?? share.lanHost ?? '').trim();
+  const cleanTsHost = String(share.tailscale_host ?? share.tailscaleHost ?? '').trim();
+
+  const lanUnc = cleanLanHost ? validateUncPath(`\\\\${cleanLanHost}\\${rawShare}`) : null;
+  const tailscaleUnc = cleanTsHost ? validateUncPath(`\\\\${cleanTsHost}\\${rawShare}`) : null;
+
+  const ordered = preferTailscale
+    ? [tailscaleUnc, lanUnc].filter(Boolean)
+    : [lanUnc, tailscaleUnc].filter(Boolean);
+
+  if (!ordered.length) return null;
+
+  return {
+    id: share.id ? String(share.id) : null,
+    label: String(share.name || share.label || '').trim().slice(0, 80) || `Recurso ${letter}`,
+    letter,
+    primaryUnc: ordered[0],
+    fallbackUnc: ordered[1] || null,
+    lanUnc,
+    tailscaleUnc,
+    accessMode: share.access_mode === 'rw' || share.accessMode === 'rw' ? 'rw' : 'ro',
+    autoMount: share.auto_mount === undefined ? Boolean(share.autoMount) : Boolean(share.auto_mount),
+  };
+}
+
 function sanitizeSmbMounts(list) {
   if (!Array.isArray(list)) return [];
   const seenLetters = new Set();
@@ -309,6 +340,7 @@ module.exports = {
   validateDriveLetter,
   validateUncPath,
   extractUncHost,
+  resolveShareUncPath,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   getTailscaleStatus,

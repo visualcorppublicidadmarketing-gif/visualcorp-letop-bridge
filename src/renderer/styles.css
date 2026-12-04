@@ -2021,6 +2021,13 @@ code {
   min-width: 0;
 }
 
+.pkg-head-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .pkg-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
