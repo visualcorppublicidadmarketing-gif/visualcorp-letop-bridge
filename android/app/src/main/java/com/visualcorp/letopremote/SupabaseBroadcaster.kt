@@ -578,7 +578,7 @@ object SupabaseBroadcaster {
             .build()
 
         var lastStatus = 0
-        repeat(BROADCAST_ATTEMPTS) { attempt ->
+        for (attempt in 0 until BROADCAST_ATTEMPTS) {
             try {
                 okHttpClient.newCall(request).execute().use { response ->
                     lastStatus = response.code
