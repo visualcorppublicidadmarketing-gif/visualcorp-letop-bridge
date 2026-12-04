@@ -1428,6 +1428,50 @@
               <div class="empty-box">No hay Hot Folders configuradas en esta PC.</div>
             </div>
           </div>
+
+          <!-- Stale RIP Cleaner & Incremental Design Backup -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Mantenimiento RIP (.prt/.tif) y Respaldo Rápido</h2>
+                <p class="card-desc">Analiza y elimina archivos .prt/.tif antiguos (>15 días) para liberar disco o sincroniza archivos nuevos hacia una carpeta/unidad de respaldo.</p>
+              </div>
+              <span id="ripCleanStatusPill" class="pill pill-neutral">Listo</span>
+            </div>
+
+            <div class="smb-form-grid">
+              <div>
+                <label for="ripDirInput" class="field-label">Carpeta RIP a analizar</label>
+                <input id="ripDirInput" type="text" class="input" placeholder="Ej: D:\RIP\Trabajos" autocomplete="off" />
+              </div>
+              <div>
+                <label for="ripMaxDaysInput" class="field-label">Antigüedad mínima (días)</label>
+                <input id="ripMaxDaysInput" type="number" class="input" min="1" max="365" value="15" />
+              </div>
+              <div class="smb-form-actions">
+                <button id="pickRipDirBtn" type="button" class="btn btn-small">Elegir carpeta RIP</button>
+                <button id="scanStaleRipsBtn" type="button" class="btn btn-small btn-cyan">Analizar RIPs</button>
+                <button id="cleanStaleRipsBtn" type="button" class="btn btn-small btn-danger">Limpiar antiguos</button>
+              </div>
+            </div>
+
+            <div class="smb-form-grid">
+              <div>
+                <label for="backupSrcInput" class="field-label">Carpeta origen (Diseños)</label>
+                <input id="backupSrcInput" type="text" class="input" placeholder="Ej: D:\Disenos" autocomplete="off" />
+              </div>
+              <div>
+                <label for="backupDstInput" class="field-label">Carpeta destino (Respaldo / Z:\)</label>
+                <input id="backupDstInput" type="text" class="input" placeholder="Ej: Z:\Respaldo_Diseno" autocomplete="off" />
+              </div>
+              <div class="smb-form-actions">
+                <button id="pickBackupSrcBtn" type="button" class="btn btn-small">Elegir origen</button>
+                <button id="pickBackupDstBtn" type="button" class="btn btn-small">Elegir destino</button>
+                <button id="runDesignBackupBtn" type="button" class="btn btn-small btn-blue">Respaldar ahora</button>
+              </div>
+            </div>
+            <pre id="ripBackupResultOutput" class="pkg-output hidden"></pre>
+          </div>
         </section>
 
         <!-- VIEW 6: AJUSTES -->

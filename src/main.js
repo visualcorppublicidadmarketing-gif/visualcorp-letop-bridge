@@ -50,6 +50,10 @@ const {
   isPrintDesignFile,
   sanitizeHotFolders,
   HotFolderWatcher,
+  extractOrderCodeFromFilename,
+  scanStaleRipFiles,
+  cleanStaleRipFiles,
+  syncBackupFolderIncremental,
 } = require('./hotfolders');
 
 const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : WebSocket;
@@ -92,6 +96,7 @@ const DEVICE_HEARTBEAT_INTERVAL_MS = 60000;
 const STATUS_POLL_INTERVAL_MS = 10000;
 const PACKAGE_POLL_INTERVAL_MS = 30000;
 const FLEET_MESSAGE_POLL_INTERVAL_MS = 20000;
+const PRINT_TICKET_POLL_INTERVAL_MS = 15000;
 const WATCHDOG_INTERVAL_MS = 8000;
 const DISK_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
@@ -2157,6 +2162,10 @@ module.exports = {
   verifyFileSha256,
   isPrintDesignFile,
   sanitizeHotFolders,
+  extractOrderCodeFromFilename,
+  scanStaleRipFiles,
+  cleanStaleRipFiles,
+  syncBackupFolderIncremental,
 };
 
 function bootstrap() {
@@ -2185,6 +2194,8 @@ function bootstrap() {
   let isPollingFleetMessages = false;
   let lastSeenFleetMessageAt = '';
   let fleetMessagesSeeded = false;
+  let printTicketPollTimer = null;
+  let isProcessingPrintTicket = false;
   let watchdogTimer = null;
   let updateTimer = null;
   let lanServer = null;
@@ -7894,6 +7905,10 @@ function bootstrap() {
       clearTimeout(fleetMessagePollTimer);
       fleetMessagePollTimer = null;
     }
+    if (printTicketPollTimer) {
+      clearTimeout(printTicketPollTimer);
+      printTicketPollTimer = null;
+    }
     fleetMessagesSeeded = false;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -8654,6 +8669,8 @@ function bootstrap() {
             void autoMountCloudShares();
             void pollFleetMessages(epoch);
             scheduleFleetMessagePollLoop(epoch);
+            void pollFleetPrintTickets(epoch);
+            schedulePrintTicketPollLoop(epoch);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             supabaseState = 'error';
             supabaseMessage = err?.message
@@ -10920,6 +10937,51 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:scan-stale-rips', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        return scanStaleRipFiles(src.dirPath, src.maxAgeDays || 15);
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:clean-stale-rips', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const res = cleanStaleRipFiles(src.dirPath, src.maxAgeDays || 15);
+        appendLog(res.ok ? 'info' : 'warn', res.message);
+        recordAuditEntry({
+          action: 'clean_stale_rips',
+          source: 'local-ui',
+          ok: Boolean(res.ok),
+          message: res.message,
+        });
+        emitState();
+        return { ...res, state: getSnapshot() };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:backup-design-folder', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const res = syncBackupFolderIncremental(src.sourceDir, src.destDir);
+        appendLog(res.ok ? 'info' : 'warn', res.message);
+        recordAuditEntry({
+          action: 'backup_design_folder',
+          source: 'local-ui',
+          ok: Boolean(res.ok),
+          message: res.message,
+        });
+        emitState();
+        return { ...res, state: getSnapshot() };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:mount-cloud-share', async (_event, payload = {}) => {
       try {
         const src = payload && typeof payload === 'object' ? payload : {};
@@ -11365,6 +11427,7 @@ function bootstrap() {
     }
     if (supabaseClient && isUuid(config.deviceId) && isUuid(config.organizationId) && isUuid(config.branchId)) {
       try {
+        const orderCode = extractOrderCodeFromFilename(evt.fileName);
         await supabaseClient.from('fleet_hotfolder_events').insert({
           organization_id: config.organizationId,
           branch_id: config.branchId,
@@ -11373,12 +11436,167 @@ function bootstrap() {
           file_name: String(evt.fileName || 'archivo').slice(0, 200),
           file_ext: String(evt.fileExt || '').slice(0, 20),
           file_size_bytes: Math.max(0, Number(evt.fileSizeBytes || 0)),
+          detected_order_code: orderCode,
           status: 'detected',
         });
       } catch {
         // Ignore transient supabase insert error
       }
     }
+  }
+
+  function escapeHtmlForPrint(raw) {
+    return String(raw || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  async function printTicketSilently(ticket) {
+    if (!BrowserWindow) {
+      return { ok: false, message: 'BrowserWindow no disponible.' };
+    }
+    const targetUrl = String(ticket.qr_url || 'https://visualcorp-suite.vercel.app/seguimiento').trim();
+    const qrSvg = await QRCode.toString(targetUrl, {
+      type: 'svg',
+      margin: 1,
+      width: 140,
+      color: { dark: '#000000', light: '#ffffff' },
+    });
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      body { font-family: Arial, sans-serif; margin: 10px; color: #000; width: 72mm; }
+      .box { border: 1px dashed #222; padding: 10px; text-align: center; }
+      .brand { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; margin-bottom: 4px; }
+      .code { font-size: 16px; font-weight: 800; margin: 4px 0; }
+      .title { font-size: 13px; font-weight: 700; margin: 4px 0; }
+      .sub { font-size: 11px; color: #333; margin: 4px 0 8px; }
+      .qr { display: inline-block; margin: 4px auto; }
+      .qr svg { width: 120px; height: 120px; }
+      .foot { font-size: 9px; color: #555; margin-top: 6px; }
+    </style></head><body><div class="box">
+      <div class="brand">VISUAL CORP</div>
+      ${ticket.order_code ? `<div class="code">${escapeHtmlForPrint(ticket.order_code)}</div>` : ''}
+      <div class="title">${escapeHtmlForPrint(ticket.title)}</div>
+      ${ticket.subtitle ? `<div class="sub">${escapeHtmlForPrint(ticket.subtitle)}</div>` : ''}
+      <div class="qr">${qrSvg}</div>
+      <div class="foot">${escapeHtmlForPrint(new Date().toLocaleString('es-EC'))}</div>
+    </div></body></html>`;
+
+    const printWin = new BrowserWindow({
+      show: false,
+      width: 360,
+      height: 520,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    try {
+      await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const copies = Math.min(10, Math.max(1, Number(ticket.copies || 1)));
+      const options = {
+        silent: true,
+        printBackground: true,
+        copies,
+      };
+      if (ticket.printer_name && String(ticket.printer_name).trim()) {
+        options.deviceName = String(ticket.printer_name).trim();
+      }
+      const result = await new Promise((resolve) => {
+        printWin.webContents.print(options, (success, failureReason) => {
+          resolve({
+            ok: Boolean(success),
+            message: success
+              ? `Impreso (${copies} ${copies === 1 ? 'copia' : 'copias'})`
+              : String(failureReason || 'No se pudo imprimir en el equipo.'),
+          });
+        });
+      });
+      return result;
+    } finally {
+      if (!printWin.isDestroyed()) printWin.close();
+    }
+  }
+
+  async function pollFleetPrintTickets(epoch = connectionEpoch) {
+    if (
+      isQuitting ||
+      isProcessingPrintTicket ||
+      epoch !== connectionEpoch ||
+      !supabaseClient ||
+      !isUuid(config.deviceId) ||
+      !isUuid(config.organizationId) ||
+      !isUuid(config.branchId)
+    ) {
+      return;
+    }
+
+    isProcessingPrintTicket = true;
+    try {
+      const { data: queuedTicket, error: qErr } = await supabaseClient
+        .from('fleet_print_tickets')
+        .select('*')
+        .eq('target_device_id', config.deviceId)
+        .eq('status', 'queued')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      if (qErr || !queuedTicket || epoch !== connectionEpoch || !supabaseClient) {
+        return;
+      }
+
+      const { data: claimed, error: cErr } = await supabaseClient
+        .from('fleet_print_tickets')
+        .update({ status: 'printing' })
+        .eq('id', queuedTicket.id)
+        .eq('status', 'queued')
+        .select('*')
+        .maybeSingle();
+
+      if (cErr || !claimed) return;
+
+      const res = await printTicketSilently(claimed).catch((err) => ({
+        ok: false,
+        message: err?.message || 'Error imprimiendo etiqueta.',
+      }));
+      const msg = String(res.message || '').slice(0, 300);
+
+      if (supabaseClient) {
+        await supabaseClient
+          .from('fleet_print_tickets')
+          .update({
+            status: res.ok ? 'printed' : 'failed',
+            result_message: msg,
+            completed_at: new Date().toISOString(),
+          })
+          .eq('id', claimed.id);
+      }
+
+      appendLog(res.ok ? 'info' : 'warn', `Etiqueta/Ticket "${claimed.title}": ${msg}`);
+    } catch (error) {
+      appendLog('warn', `Error en cola de impresión QR/POS: ${error.message}`);
+    } finally {
+      isProcessingPrintTicket = false;
+    }
+  }
+
+  function schedulePrintTicketPollLoop(epoch = connectionEpoch) {
+    if (printTicketPollTimer) {
+      clearTimeout(printTicketPollTimer);
+      printTicketPollTimer = null;
+    }
+    if (isQuitting || epoch !== connectionEpoch) return;
+    printTicketPollTimer = setTimeout(async () => {
+      printTicketPollTimer = null;
+      if (isQuitting || epoch !== connectionEpoch) return;
+      await pollFleetPrintTickets(epoch);
+      schedulePrintTicketPollLoop(epoch);
+    }, PRINT_TICKET_POLL_INTERVAL_MS);
   }
 
   async function pollFleetPackageRequests(epoch = connectionEpoch) {
@@ -11632,6 +11850,10 @@ function bootstrap() {
       clearTimeout(fleetMessagePollTimer);
       fleetMessagePollTimer = null;
     }
+    if (printTicketPollTimer) {
+      clearTimeout(printTicketPollTimer);
+      printTicketPollTimer = null;
+    }
     fleetMessagesSeeded = false;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -11644,6 +11866,10 @@ function bootstrap() {
     if (fleetMessagePollTimer) {
       clearTimeout(fleetMessagePollTimer);
       fleetMessagePollTimer = null;
+    }
+    if (printTicketPollTimer) {
+      clearTimeout(printTicketPollTimer);
+      printTicketPollTimer = null;
     }
     if (watchdogTimer) {
       clearTimeout(watchdogTimer);

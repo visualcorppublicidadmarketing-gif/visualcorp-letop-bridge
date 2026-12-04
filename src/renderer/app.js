@@ -312,6 +312,18 @@
     quickItHelpBtn: document.getElementById('quickItHelpBtn'),
     addHotFolderBtn: document.getElementById('addHotFolderBtn'),
     hotFoldersList: document.getElementById('hotFoldersList'),
+    ripCleanStatusPill: document.getElementById('ripCleanStatusPill'),
+    ripDirInput: document.getElementById('ripDirInput'),
+    ripMaxDaysInput: document.getElementById('ripMaxDaysInput'),
+    pickRipDirBtn: document.getElementById('pickRipDirBtn'),
+    scanStaleRipsBtn: document.getElementById('scanStaleRipsBtn'),
+    cleanStaleRipsBtn: document.getElementById('cleanStaleRipsBtn'),
+    backupSrcInput: document.getElementById('backupSrcInput'),
+    backupDstInput: document.getElementById('backupDstInput'),
+    pickBackupSrcBtn: document.getElementById('pickBackupSrcBtn'),
+    pickBackupDstBtn: document.getElementById('pickBackupDstBtn'),
+    runDesignBackupBtn: document.getElementById('runDesignBackupBtn'),
+    ripBackupResultOutput: document.getElementById('ripBackupResultOutput'),
     remotePkgQueuePill: document.getElementById('remotePkgQueuePill'),
     wingetStatusPill: document.getElementById('wingetStatusPill'),
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
@@ -3913,6 +3925,78 @@
         const res = await window.letopBridge.saveHotFolders(nextList);
         showToast(res?.message || 'Carpeta vigilada agregada.', res?.ok ? 'success' : 'error');
         await refreshNetworkOverview();
+      });
+    }
+
+    if (els.pickRipDirBtn) {
+      els.pickRipDirBtn.addEventListener('click', async () => {
+        const picked = await window.letopBridge.pickFolder();
+        if (picked?.ok && picked.folderPath && els.ripDirInput) els.ripDirInput.value = picked.folderPath;
+      });
+    }
+    if (els.pickBackupSrcBtn) {
+      els.pickBackupSrcBtn.addEventListener('click', async () => {
+        const picked = await window.letopBridge.pickFolder();
+        if (picked?.ok && picked.folderPath && els.backupSrcInput) els.backupSrcInput.value = picked.folderPath;
+      });
+    }
+    if (els.pickBackupDstBtn) {
+      els.pickBackupDstBtn.addEventListener('click', async () => {
+        const picked = await window.letopBridge.pickFolder();
+        if (picked?.ok && picked.folderPath && els.backupDstInput) els.backupDstInput.value = picked.folderPath;
+      });
+    }
+    if (els.scanStaleRipsBtn) {
+      els.scanStaleRipsBtn.addEventListener('click', async () => {
+        const dirPath = els.ripDirInput ? els.ripDirInput.value.trim() : '';
+        const maxAgeDays = els.ripMaxDaysInput ? Number(els.ripMaxDaysInput.value || 15) : 15;
+        const res = await window.letopBridge.scanStaleRips({ dirPath, maxAgeDays });
+        if (els.ripCleanStatusPill) {
+          els.ripCleanStatusPill.className = res?.ok ? 'pill pill-amber' : 'pill pill-danger';
+          els.ripCleanStatusPill.textContent = res?.ok ? `${res.count} archivos (${res.totalMb} MB)` : 'Error';
+        }
+        if (els.ripBackupResultOutput) {
+          els.ripBackupResultOutput.textContent = res?.ok
+            ? `${res.count} archivos RIP antiguos (${res.totalMb} MB):\n${(res.files || []).slice(0, 10).map((f) => `- ${f.name} (${f.ageDays}d)`).join('\n')}`
+            : res?.message || 'Error analizando carpeta.';
+          els.ripBackupResultOutput.classList.remove('hidden');
+        }
+      });
+    }
+    if (els.cleanStaleRipsBtn) {
+      els.cleanStaleRipsBtn.addEventListener('click', async () => {
+        const dirPath = els.ripDirInput ? els.ripDirInput.value.trim() : '';
+        const maxAgeDays = els.ripMaxDaysInput ? Number(els.ripMaxDaysInput.value || 15) : 15;
+        els.cleanStaleRipsBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.cleanStaleRips({ dirPath, maxAgeDays });
+          if (res?.state) renderState(res.state);
+          if (els.ripBackupResultOutput) {
+            els.ripBackupResultOutput.textContent = res?.message || '';
+            els.ripBackupResultOutput.classList.toggle('hidden', !els.ripBackupResultOutput.textContent);
+          }
+          showToast(res?.message || 'Limpieza finalizada.', res?.ok ? 'success' : 'error');
+        } finally {
+          els.cleanStaleRipsBtn.disabled = false;
+        }
+      });
+    }
+    if (els.runDesignBackupBtn) {
+      els.runDesignBackupBtn.addEventListener('click', async () => {
+        const sourceDir = els.backupSrcInput ? els.backupSrcInput.value.trim() : '';
+        const destDir = els.backupDstInput ? els.backupDstInput.value.trim() : '';
+        els.runDesignBackupBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.backupDesignFolder({ sourceDir, destDir });
+          if (res?.state) renderState(res.state);
+          if (els.ripBackupResultOutput) {
+            els.ripBackupResultOutput.textContent = res?.message || '';
+            els.ripBackupResultOutput.classList.toggle('hidden', !els.ripBackupResultOutput.textContent);
+          }
+          showToast(res?.message || 'Respaldo completado.', res?.ok ? 'success' : 'error');
+        } finally {
+          els.runDesignBackupBtn.disabled = false;
+        }
       });
     }
 

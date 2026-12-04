@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.11.0', 'version debe ser 2.11.0');
+  assert.equal(pkg.version, '2.12.0', 'version debe ser 2.12.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.11.0', 'package.json debe marcar version 2.11.0');
+  assert.equal(pkgJson.version, '2.12.0', 'package.json debe marcar version 2.12.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1174,6 +1174,59 @@ await runTest('Hot Folders (Diseño -> RIP), Disco C:, Lanzador y SHA-256 apps p
   assert.equal(preloadSrc.includes('quickItHelp'), true);
 
   return 'Hot Folders, verificación SHA-256 (match + mismatch), Disco C:, lanzador 1-clic y ayuda TI v2.11.0 validados';
+});
+
+await runTest('Detección de orden en Hot Folders, limpieza RIP >N días, respaldo incremental e impresión QR (v2.12.0)', () => {
+  assert.equal(bridgeCore.extractOrderCodeFromFilename('ORD-1042_Lona_3x2m.prt'), 'ORD-1042');
+  assert.equal(bridgeCore.extractOrderCodeFromFilename('vis_2026_0012_banner.tif'), 'VIS-2026-0012');
+  assert.equal(bridgeCore.extractOrderCodeFromFilename('Arte_sin_codigo.prt'), null);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-rip-maint-'));
+  try {
+    const ripDir = path.join(tmpRoot, 'rips');
+    const srcDir = path.join(tmpRoot, 'src');
+    const dstDir = path.join(tmpRoot, 'dst');
+    fs.mkdirSync(ripDir);
+    fs.mkdirSync(srcDir);
+
+    const oldPrt = path.join(ripDir, 'antiguo.prt');
+    const freshPrt = path.join(ripDir, 'hoy.prt');
+    fs.writeFileSync(oldPrt, 'old-data');
+    fs.writeFileSync(freshPrt, 'new-data');
+    const oldDate = new Date(Date.now() - 25 * 86400_000);
+    fs.utimesSync(oldPrt, oldDate, oldDate);
+
+    const scan = bridgeCore.scanStaleRipFiles(ripDir, 15);
+    assert.equal(scan.ok, true);
+    assert.equal(scan.count, 1);
+    assert.equal(scan.files[0].name, 'antiguo.prt');
+
+    const cleaned = bridgeCore.cleanStaleRipFiles(ripDir, 15);
+    assert.equal(cleaned.ok, true);
+    assert.equal(cleaned.deletedCount, 1);
+    assert.equal(fs.existsSync(oldPrt), false);
+    assert.equal(fs.existsSync(freshPrt), true);
+
+    fs.writeFileSync(path.join(srcDir, 'Diseno1.pdf'), 'pdf-bytes');
+    fs.writeFileSync(path.join(srcDir, '~$temp.cdr'), 'skip-me');
+    const b1 = bridgeCore.syncBackupFolderIncremental(srcDir, dstDir);
+    assert.equal(b1.ok, true);
+    assert.equal(b1.copiedCount, 1);
+    assert.equal(fs.existsSync(path.join(dstDir, 'Diseno1.pdf')), true);
+    assert.equal(fs.existsSync(path.join(dstDir, '~$temp.cdr')), false);
+    const b2 = bridgeCore.syncBackupFolderIncremental(srcDir, dstDir);
+    assert.equal(b2.copiedCount, 0);
+    assert.equal(b2.skippedCount, 1);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.equal(mainSrc.includes('pollFleetPrintTickets'), true);
+  assert.equal(mainSrc.includes('detected_order_code'), true);
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:clean-stale-rips'"), true);
+
+  return 'extractOrderCodeFromFilename, limpieza RIP >15d, respaldo incremental y cola QR v2.12.0 validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

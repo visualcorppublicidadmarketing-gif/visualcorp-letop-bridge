@@ -136,9 +136,169 @@ class HotFolderWatcher {
   }
 }
 
+const STALE_RIP_EXTENSIONS = new Set(['.prt', '.tif', '.tiff']);
+
+function extractOrderCodeFromFilename(filename) {
+  const clean = String(filename || '').trim();
+  if (!clean) return null;
+  const match = clean.match(/(?:^|[^A-Za-z0-9])((?:ORD|VTA|VIS|GIGA|PED|COT|OT)[-_\s]?\d{2,6}(?:[-_]\d{1,6})?)(?=[^A-Za-z0-9]|$)/i);
+  if (!match) return null;
+  return match[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);
+}
+
+function isSafeMaintenanceDir(dirPath) {
+  const raw = String(dirPath || '').trim();
+  if (!raw || raw.length > 260) return false;
+  const resolved = path.resolve(raw).replace(/[\\/]+$/, '').toLowerCase();
+  if (!resolved || /^[a-z]:$/.test(resolved)) return false;
+  if (
+    resolved.includes(':\\windows') ||
+    resolved.includes(':\\program files') ||
+    resolved.includes(':\\programdata') ||
+    resolved.includes(':\\system volume information')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function scanStaleRipFiles(dirPath, maxAgeDays = 15) {
+  if (!isSafeMaintenanceDir(dirPath) || !fs.existsSync(dirPath)) {
+    return { ok: false, dirPath, count: 0, totalBytes: 0, totalMb: 0, files: [], message: 'Carpeta inválida o inaccesible.' };
+  }
+  const days = Math.max(1, Math.min(365, Number(maxAgeDays) || 15));
+  const cutoffMs = Date.now() - days * 86400_000;
+  const files = [];
+  let totalBytes = 0;
+
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!STALE_RIP_EXTENSIONS.has(ext)) continue;
+      const fullPath = path.join(dirPath, entry.name);
+      try {
+        const stat = fs.statSync(fullPath);
+        if (stat.mtimeMs <= cutoffMs) {
+          files.push({
+            name: entry.name,
+            fullPath,
+            sizeBytes: Number(stat.size || 0),
+            ageDays: Math.floor((Date.now() - stat.mtimeMs) / 86400_000),
+          });
+          totalBytes += Number(stat.size || 0);
+        }
+      } catch {
+        // Ignore unreadable file
+      }
+      if (files.length >= 400) break;
+    }
+  } catch (err) {
+    return { ok: false, dirPath, count: 0, totalBytes: 0, totalMb: 0, files: [], message: err.message };
+  }
+
+  return {
+    ok: true,
+    dirPath,
+    count: files.length,
+    totalBytes,
+    totalMb: Math.round((totalBytes / (1024 * 1024)) * 10) / 10,
+    files,
+  };
+}
+
+function cleanStaleRipFiles(dirPath, maxAgeDays = 15) {
+  const scan = scanStaleRipFiles(dirPath, maxAgeDays);
+  if (!scan.ok) {
+    return { ok: false, deletedCount: 0, freedMb: 0, message: scan.message };
+  }
+  if (!scan.files.length) {
+    return { ok: true, deletedCount: 0, freedMb: 0, message: `Sin archivos .prt/.tif con más de ${maxAgeDays} días.` };
+  }
+  let deletedCount = 0;
+  let freedBytes = 0;
+  for (const file of scan.files) {
+    try {
+      fs.unlinkSync(file.fullPath);
+      deletedCount += 1;
+      freedBytes += file.sizeBytes;
+    } catch {
+      // Ignore locked file in use by RIP
+    }
+  }
+  const freedMb = Math.round((freedBytes / (1024 * 1024)) * 10) / 10;
+  return {
+    ok: true,
+    deletedCount,
+    freedMb,
+    message: `Eliminados ${deletedCount} archivos RIP antiguos (${freedMb} MB recuperados).`,
+  };
+}
+
+function syncBackupFolderIncremental(sourceDir, destDir) {
+  if (!isSafeMaintenanceDir(sourceDir) || !isSafeMaintenanceDir(destDir)) {
+    return { ok: false, copiedCount: 0, skippedCount: 0, copiedMb: 0, message: 'Ruta de origen o destino no permitida.' };
+  }
+  const srcResolved = path.resolve(sourceDir);
+  const dstResolved = path.resolve(destDir);
+  if (srcResolved.toLowerCase() === dstResolved.toLowerCase()) {
+    return { ok: false, copiedCount: 0, skippedCount: 0, copiedMb: 0, message: 'Origen y destino no pueden ser iguales.' };
+  }
+  if (!fs.existsSync(srcResolved)) {
+    return { ok: false, copiedCount: 0, skippedCount: 0, copiedMb: 0, message: 'La carpeta de origen no existe.' };
+  }
+  fs.mkdirSync(dstResolved, { recursive: true });
+
+  let copiedCount = 0;
+  let skippedCount = 0;
+  let copiedBytes = 0;
+  const entries = fs.readdirSync(srcResolved, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (entry.name.startsWith('.') || entry.name.startsWith('~$')) continue;
+    const srcFile = path.join(srcResolved, entry.name);
+    const dstFile = path.join(dstResolved, entry.name);
+    try {
+      const srcStat = fs.statSync(srcFile);
+      let needsCopy = true;
+      if (fs.existsSync(dstFile)) {
+        const dstStat = fs.statSync(dstFile);
+        if (dstStat.size === srcStat.size && Math.abs(dstStat.mtimeMs - srcStat.mtimeMs) < 2000) {
+          needsCopy = false;
+        }
+      }
+      if (needsCopy) {
+        fs.copyFileSync(srcFile, dstFile);
+        copiedCount += 1;
+        copiedBytes += Number(srcStat.size || 0);
+      } else {
+        skippedCount += 1;
+      }
+    } catch {
+      // Skip locked or unreadable file
+    }
+    if (copiedCount + skippedCount >= 500) break;
+  }
+
+  const copiedMb = Math.round((copiedBytes / (1024 * 1024)) * 10) / 10;
+  return {
+    ok: true,
+    copiedCount,
+    skippedCount,
+    copiedMb,
+    message: `Respaldo incremental completado: ${copiedCount} copiados (${copiedMb} MB), ${skippedCount} sin cambios.`,
+  };
+}
+
 module.exports = {
   PRINT_DESIGN_EXTENSIONS,
   isPrintDesignFile,
   sanitizeHotFolders,
   HotFolderWatcher,
+  extractOrderCodeFromFilename,
+  isSafeMaintenanceDir,
+  scanStaleRipFiles,
+  cleanStaleRipFiles,
+  syncBackupFolderIncremental,
 };
