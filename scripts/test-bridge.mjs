@@ -44,7 +44,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.6.4', 'version debe ser 2.6.4');
+  assert.equal(pkg.version, '2.7.0', 'version debe ser 2.7.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -226,6 +226,7 @@ await runTest('Parsing de regex de telemetría y firma de presence throttling', 
     'Status: Printing · JOB 67%',
     'INK: C 85% M 70% Y 90% K 45%',
     'AREA: 12.5 m2 printed',
+    'Print Speed: High · Print Direct: Bidirect · X Margin: 12.5 mm',
   ];
   const parsed = bridgeCore.parseTelemetryWithRules(sampleLines, {
     inkRegex: 'INK:\\s*C\\s*\\d+%',
@@ -235,6 +236,10 @@ await runTest('Parsing de regex de telemetría y firma de presence throttling', 
   assert.equal(parsed.progressPercent, 67);
   assert.equal(parsed.inkReadings.length, 1);
   assert.equal(parsed.metersReadings.length, 1);
+  assert.equal(parsed.jobFile, 'Banner_Promo_3x2m.tif');
+  assert.equal(parsed.printSpeed, 'High');
+  assert.equal(parsed.printDirection, 'Bidirect');
+  assert.equal(parsed.xMarginMm, 12.5);
 
   const p1 = {
     status: 'ready',

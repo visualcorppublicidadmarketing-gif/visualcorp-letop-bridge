@@ -366,6 +366,10 @@ function parseTelemetryWithRules(lines, rawRules = {}) {
   const inkReadings = [];
   const metersReadings = [];
   let progressPercent = null;
+  let jobFile = null;
+  let printSpeed = null;
+  let printDirection = null;
+  let xMarginMm = null;
 
   for (const rawLine of Array.isArray(lines) ? lines : []) {
     const line = String(rawLine || '').trim();
@@ -382,8 +386,38 @@ function parseTelemetryWithRules(lines, rawRules = {}) {
         }
       }
     }
+    if (jobFile === null) {
+      const fileSegment = line.split(/\s+-\s+|\s*\|\s*|:\s+/).pop() || line;
+      const fileMatch = fileSegment.match(/(?:^|[\\/])([A-Za-z0-9._()-]+(?:\s+[A-Za-z0-9._()-]+)*\.(?:prt|prn|tiff?|pdf))\b/i);
+      if (fileMatch && fileMatch[1]) {
+        jobFile = fileMatch[1].trim();
+      }
+    }
+    if (printSpeed === null) {
+      const speedMatch = line.match(/\b(?:print\s*speed|speed)\s*[:=]?\s*(low|middle|medium|high)\b/i);
+      if (speedMatch && speedMatch[1]) {
+        const raw = speedMatch[1].toLowerCase();
+        printSpeed = raw === 'low' ? 'Low' : raw === 'high' ? 'High' : 'Middle';
+      }
+    }
+    if (printDirection === null) {
+      const dirMatch = line.match(/\b(?:print\s*direct(?:ion)?|direction)\s*[:=]?\s*(left|right|bidirect(?:ional)?)\b/i);
+      if (dirMatch && dirMatch[1]) {
+        const raw = dirMatch[1].toLowerCase();
+        printDirection = raw === 'left' ? 'Left' : raw === 'right' ? 'Right' : 'Bidirect';
+      }
+    }
+    if (xMarginMm === null) {
+      const marginMatch = line.match(/\b(?:x\s*margin|margin\s*x)\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)\s*(?:mm)?\b/i);
+      if (marginMatch && marginMatch[1]) {
+        const val = Number(marginMatch[1].replace(',', '.'));
+        if (Number.isFinite(val)) {
+          xMarginMm = val;
+        }
+      }
+    }
   }
-  return { inkReadings, metersReadings, progressPercent };
+  return { inkReadings, metersReadings, progressPercent, jobFile, printSpeed, printDirection, xMarginMm };
 }
 
 function computePresenceSignature(payload) {
