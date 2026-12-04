@@ -85,6 +85,16 @@
             <span>Diagnóstico PC</span>
           </button>
 
+          <button type="button" class="nav-item" data-view="network" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
+              <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
+              <line x1="6" y1="6" x2="6.01" y2="6" />
+              <line x1="6" y1="18" x2="6.01" y2="18" />
+            </svg>
+            <span>Red y Paquetes</span>
+          </button>
+
           <button type="button" class="nav-item" data-view="settings" role="tab" aria-selected="false">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="3" />
@@ -1198,6 +1208,127 @@
             <div id="hwRecommendationsList" class="item-list">
               <div class="empty-box">Aún no se ha ejecutado el diagnóstico de hardware.</div>
             </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5.5: RED, DISCOS SMB Y PAQUETES APROBADOS -->
+        <section id="view-network" class="view-pane" role="tabpanel">
+          <header class="view-header">
+            <div>
+              <h1>Red, Discos y Paquetes</h1>
+              <p class="view-subtitle">Tailscale, métricas en vivo, discos SMB persistentes e instaladores aprobados vía WinGet</p>
+            </div>
+            <div class="header-actions">
+              <button id="refreshNetworkBtn" type="button" class="btn btn-cyan">Actualizar estado</button>
+            </div>
+          </header>
+
+          <!-- Live Network, Tailscale & System Metrics -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Red, Tailscale y métricas en vivo</h2>
+                <p class="card-desc">Estado local de red, túnel Tailscale (100.64.0.0/10) y consumo en tiempo real de esta estación.</p>
+              </div>
+              <span id="netTailscalePill" class="pill pill-neutral">Verificando...</span>
+            </div>
+
+            <div class="net-metrics-grid">
+              <div class="net-metric-box">
+                <span class="net-metric-label">IP Tailscale</span>
+                <strong id="netTailscaleIp">--</strong>
+                <small id="netTailscaleMeta">Esperando consulta</small>
+              </div>
+              <div class="net-metric-box">
+                <span class="net-metric-label">Red LAN local</span>
+                <strong id="netLanIp">--</strong>
+                <small id="netHostnameLabel">--</small>
+              </div>
+              <div class="net-metric-box">
+                <span class="net-metric-label">CPU en uso</span>
+                <strong id="netCpuValue">--%</strong>
+                <small id="netCpuMeta">-- núcleos</small>
+              </div>
+              <div class="net-metric-box">
+                <span class="net-metric-label">Memoria RAM</span>
+                <strong id="netRamValue">--%</strong>
+                <small id="netRamMeta">-- / -- MB · Uptime --</small>
+              </div>
+            </div>
+          </div>
+
+          <!-- SMB Shared Drives -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Discos de red (SMB / Tailscale)</h2>
+                <p class="card-desc">Conecta carpetas compartidas de Windows con letra persistente (E:–Z:). Las contraseñas opcionales se guardan solo en Windows Credential Manager, nunca en texto plano.</p>
+              </div>
+              <span id="smbCountPill" class="pill pill-neutral">0 unidades</span>
+            </div>
+
+            <form id="smbMountForm" class="smb-form-grid" novalidate>
+              <div>
+                <label for="smbLetterSelect" class="field-label">Letra</label>
+                <select id="smbLetterSelect" class="input">
+                  <option value="Z:">Z:</option>
+                  <option value="Y:">Y:</option>
+                  <option value="X:">X:</option>
+                  <option value="W:">W:</option>
+                  <option value="V:">V:</option>
+                  <option value="U:">U:</option>
+                  <option value="T:">T:</option>
+                  <option value="S:">S:</option>
+                  <option value="R:">R:</option>
+                  <option value="N:">N:</option>
+                  <option value="M:">M:</option>
+                  <option value="E:">E:</option>
+                </select>
+              </div>
+              <div class="smb-span-2">
+                <label for="smbUncInput" class="field-label">Ruta compartida UNC</label>
+                <input id="smbUncInput" type="text" class="input" placeholder="\\100.x.x.x\Diseños" autocomplete="off" />
+              </div>
+              <div>
+                <label for="smbLabelInput" class="field-label">Etiqueta</label>
+                <input id="smbLabelInput" type="text" class="input" maxlength="80" placeholder="Ej: Servidor Diseños" autocomplete="off" />
+              </div>
+              <div>
+                <label for="smbUserInput" class="field-label">Usuario SMB (opcional)</label>
+                <input id="smbUserInput" type="text" class="input" maxlength="96" placeholder="Ej: VisualCorp" autocomplete="off" />
+              </div>
+              <div>
+                <label for="smbPassInput" class="field-label">Contraseña (solo Credential Manager)</label>
+                <input id="smbPassInput" type="password" class="input" placeholder="No se guarda en config.json" autocomplete="off" />
+              </div>
+              <div class="smb-form-actions">
+                <label class="checkbox-inline">
+                  <input id="smbAutoMountCheckbox" type="checkbox" checked />
+                  <span>Auto-montar al iniciar</span>
+                </label>
+                <button id="saveSmbMountBtn" type="submit" class="btn btn-blue">Guardar y montar</button>
+              </div>
+            </form>
+
+            <div id="smbMountsList" class="item-list">
+              <div class="empty-box">No hay discos SMB configurados todavía.</div>
+            </div>
+          </div>
+
+          <!-- Approved Packages Catalog -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Paquetes aprobados (WinGet)</h2>
+                <p class="card-desc">Instalación silenciosa únicamente desde el catálogo verificado. No ejecuta comandos arbitrarios por red.</p>
+              </div>
+              <span id="wingetStatusPill" class="pill pill-neutral">WinGet: --</span>
+            </div>
+
+            <div id="approvedPackagesGrid" class="pkg-grid">
+              <div class="empty-box">Cargando catálogo de paquetes aprobados...</div>
+            </div>
+            <pre id="pkgInstallOutput" class="pkg-output hidden"></pre>
           </div>
         </section>
 

@@ -21,6 +21,27 @@ const { createClient } = require('@supabase/supabase-js');
 const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
+const {
+  isTailscaleIp,
+  detectLocalNetworkSummary,
+  validateDriveLetter,
+  validateUncPath,
+  extractUncHost,
+  sanitizeSmbMounts,
+  getLiveSystemMetrics,
+  getTailscaleStatus,
+  listActiveSmbMappings,
+  mountSmbDrive,
+  unmountSmbDrive,
+} = require('./network-drives');
+const {
+  APPROVED_PACKAGES,
+  listApprovedPackages,
+  resolveApprovedPackage,
+  buildWingetInstallArgs,
+  checkWingetAvailable,
+  installApprovedPackage,
+} = require('./approved-packages');
 
 const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : WebSocket;
 
@@ -622,6 +643,7 @@ const DEFAULT_CONFIG = {
   lanPort: 47821,
   lanToken: '',
   pendingLanSyncLogs: [],
+  smbMounts: [],
 };
 
 if (electronModule && app) {
@@ -2107,6 +2129,17 @@ module.exports = {
   buildWakeOnLanPacket,
   sendWakeOnLan,
   getLanIpv4Addresses,
+  isTailscaleIp,
+  detectLocalNetworkSummary,
+  validateDriveLetter,
+  validateUncPath,
+  extractUncHost,
+  sanitizeSmbMounts,
+  getLiveSystemMetrics,
+  APPROVED_PACKAGES,
+  listApprovedPackages,
+  resolveApprovedPackage,
+  buildWingetInstallArgs,
 };
 
 function bootstrap() {
@@ -2811,6 +2844,7 @@ function bootstrap() {
       pendingLanSyncLogs: Array.isArray(src.pendingLanSyncLogs)
         ? src.pendingLanSyncLogs.filter((entry) => entry && typeof entry === 'object').slice(0, 100)
         : [],
+      smbMounts: sanitizeSmbMounts(src.smbMounts),
     };
   }
 
@@ -10703,6 +10737,166 @@ function bootstrap() {
         return { ok: false, message: error.message, state: getSnapshot() };
       }
     });
+
+    ipcMain.handle('bridge:get-network-overview', async () => {
+      try {
+        const [network, tailscale, activeMappings, winget] = await Promise.all([
+          Promise.resolve(detectLocalNetworkSummary()),
+          getTailscaleStatus(),
+          listActiveSmbMappings(),
+          checkWingetAvailable(),
+        ]);
+        const metrics = getLiveSystemMetrics();
+        const configuredMounts = sanitizeSmbMounts(config.smbMounts);
+        const mappingByLetter = new Map(activeMappings.map((m) => [m.letter, m]));
+        const mounts = configuredMounts.map((mount) => {
+          const active = mappingByLetter.get(mount.letter);
+          return {
+            ...mount,
+            mounted: Boolean(active),
+            activeRemotePath: active ? active.uncPath : null,
+            activeStatus: active ? active.status : null,
+          };
+        });
+        return {
+          ok: true,
+          network,
+          tailscale,
+          metrics,
+          mounts,
+          activeMappings,
+          winget,
+          packages: listApprovedPackages(),
+        };
+      } catch (error) {
+        appendLog('warn', `Error consultando Red y Paquetes: ${error.message}`);
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:save-smb-mount', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const letter = validateDriveLetter(src.letter);
+        const uncPath = validateUncPath(src.uncPath);
+        if (!letter) {
+          return { ok: false, message: 'Letra inválida. Elige una letra entre E: y Z:.' };
+        }
+        if (!uncPath) {
+          return { ok: false, message: 'Ruta UNC inválida. Usa \\\\servidor-o-ip\\carpeta.' };
+        }
+        const existing = sanitizeSmbMounts(config.smbMounts).filter((item) => item.letter !== letter);
+        const nextMount = {
+          id: `smb-${letter[0].toLowerCase()}`,
+          label: String(src.label || '').trim().slice(0, 80) || `Unidad ${letter}`,
+          letter,
+          uncPath,
+          username: String(src.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96),
+          autoMount: src.autoMount === undefined ? true : Boolean(src.autoMount),
+          readOnlyHint: src.readOnlyHint === undefined ? true : Boolean(src.readOnlyHint),
+        };
+        const updatedMounts = sanitizeSmbMounts([...existing, nextMount]);
+        const nextConfig = { ...config, smbMounts: updatedMounts };
+        config = nextConfig;
+        persistConfig(config);
+
+        let mountRes = { ok: true, message: `Disco ${letter} guardado.` };
+        if (src.mountNow !== false) {
+          mountRes = await mountSmbDrive({
+            letter,
+            uncPath,
+            username: nextMount.username,
+            password: typeof src.password === 'string' ? src.password : '',
+            persistent: nextMount.autoMount,
+          });
+        }
+        appendLog(mountRes.ok ? 'info' : 'warn', `Disco SMB ${letter} (${uncPath}): ${mountRes.message}`);
+        emitState();
+        return { ok: mountRes.ok, message: mountRes.message, state: getSnapshot() };
+      } catch (error) {
+        appendLog('warn', error.message);
+        return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:delete-smb-mount', async (_event, rawLetter) => {
+      try {
+        const letter = validateDriveLetter(rawLetter);
+        if (!letter) return { ok: false, message: 'Letra de unidad inválida.' };
+        const nextMounts = sanitizeSmbMounts(config.smbMounts).filter((item) => item.letter !== letter);
+        config = { ...config, smbMounts: nextMounts };
+        persistConfig(config);
+        appendLog('info', `Configuración de disco SMB ${letter} eliminada.`);
+        emitState();
+        return { ok: true, message: `Disco ${letter} eliminado de la lista.`, state: getSnapshot() };
+      } catch (error) {
+        return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:mount-smb-drive', async (_event, rawLetter) => {
+      try {
+        const letter = validateDriveLetter(rawLetter);
+        if (!letter) return { ok: false, message: 'Letra de unidad inválida.' };
+        const entry = sanitizeSmbMounts(config.smbMounts).find((item) => item.letter === letter);
+        if (!entry) return { ok: false, message: `No existe configuración guardada para ${letter}.` };
+        const res = await mountSmbDrive({
+          letter: entry.letter,
+          uncPath: entry.uncPath,
+          username: entry.username,
+          persistent: entry.autoMount,
+        });
+        appendLog(res.ok ? 'info' : 'warn', `Montar ${letter}: ${res.message}`);
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:unmount-smb-drive', async (_event, rawLetter) => {
+      try {
+        const res = await unmountSmbDrive(rawLetter);
+        appendLog(res.ok ? 'info' : 'warn', `Desmontar ${rawLetter}: ${res.message}`);
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:open-drive-folder', async (_event, rawLetter) => {
+      const letter = validateDriveLetter(rawLetter);
+      if (!letter) return { ok: false, message: 'Letra de unidad inválida.' };
+      const targetPath = `${letter}\\`;
+      if (!fs.existsSync(targetPath)) {
+        return { ok: false, message: `La unidad ${letter} no está montada o accesible todavía.` };
+      }
+      const errMsg = await shell.openPath(targetPath);
+      if (errMsg) return { ok: false, message: errMsg };
+      return { ok: true, message: `Abriendo ${targetPath}` };
+    });
+
+    ipcMain.handle('bridge:install-approved-package', async (_event, packageId) => {
+      try {
+        const pkg = resolveApprovedPackage(packageId);
+        if (!pkg) {
+          return { ok: false, message: 'Paquete no autorizado en el catálogo.' };
+        }
+        appendLog('info', `Iniciando instalación aprobada vía WinGet: ${pkg.name} (${pkg.wingetId})...`);
+        const res = await installApprovedPackage(pkg.id);
+        recordAuditEntry({
+          action: 'install_package',
+          source: 'local-ui',
+          ok: Boolean(res.ok),
+          message: `${pkg.name}: ${res.message}`,
+        });
+        appendLog(res.ok ? 'info' : 'warn', res.message);
+        emitState();
+        return { ...res, state: getSnapshot() };
+      } catch (error) {
+        appendLog('warn', error.message);
+        return { ok: false, message: error.message };
+      }
+    });
   }
 
   function scheduleStatusPollLoop() {
@@ -10908,5 +11102,20 @@ function bootstrap() {
         }
       }, 3500);
     }
+
+    setTimeout(async () => {
+      if (isQuitting) return;
+      const autoMounts = sanitizeSmbMounts(config.smbMounts).filter((item) => item.autoMount);
+      for (const item of autoMounts) {
+        if (isQuitting) break;
+        const res = await mountSmbDrive({
+          letter: item.letter,
+          uncPath: item.uncPath,
+          username: item.username,
+          persistent: true,
+        }).catch((err) => ({ ok: false, message: err?.message || 'error' }));
+        appendLog(res.ok ? 'info' : 'warn', `Auto-montaje ${item.letter}: ${res.message}`);
+      }
+    }, 4500);
   });
 }

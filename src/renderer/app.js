@@ -277,6 +277,31 @@
     hwRecsCountPill: document.getElementById('hwRecsCountPill'),
     hwRecommendationsList: document.getElementById('hwRecommendationsList'),
 
+    // View 5.5: Network, SMB Drives & Approved Packages
+    refreshNetworkBtn: document.getElementById('refreshNetworkBtn'),
+    netTailscalePill: document.getElementById('netTailscalePill'),
+    netTailscaleIp: document.getElementById('netTailscaleIp'),
+    netTailscaleMeta: document.getElementById('netTailscaleMeta'),
+    netLanIp: document.getElementById('netLanIp'),
+    netHostnameLabel: document.getElementById('netHostnameLabel'),
+    netCpuValue: document.getElementById('netCpuValue'),
+    netCpuMeta: document.getElementById('netCpuMeta'),
+    netRamValue: document.getElementById('netRamValue'),
+    netRamMeta: document.getElementById('netRamMeta'),
+    smbCountPill: document.getElementById('smbCountPill'),
+    smbMountForm: document.getElementById('smbMountForm'),
+    smbLetterSelect: document.getElementById('smbLetterSelect'),
+    smbUncInput: document.getElementById('smbUncInput'),
+    smbLabelInput: document.getElementById('smbLabelInput'),
+    smbUserInput: document.getElementById('smbUserInput'),
+    smbPassInput: document.getElementById('smbPassInput'),
+    smbAutoMountCheckbox: document.getElementById('smbAutoMountCheckbox'),
+    saveSmbMountBtn: document.getElementById('saveSmbMountBtn'),
+    smbMountsList: document.getElementById('smbMountsList'),
+    wingetStatusPill: document.getElementById('wingetStatusPill'),
+    approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
+    pkgInstallOutput: document.getElementById('pkgInstallOutput'),
+
     // View 6: Settings
     settingsVersionLabel: document.getElementById('settingsVersionLabel'),
     aboutVersionLabel: document.getElementById('aboutVersionLabel'),
@@ -1625,6 +1650,8 @@
       renderLogs(state.logs);
     } else if (activeView === 'hardware') {
       renderHardwareAudit(state.lastHardwareAudit);
+    } else if (activeView === 'network') {
+      void refreshNetworkOverview();
     } else if (activeView === 'settings') {
       renderTargetSummary(state);
       renderProgramProfiles(state.config);
@@ -3754,6 +3781,283 @@
           }
         }
       });
+    }
+
+    // View 5.5: Network, SMB Drives & Approved Packages
+    if (els.refreshNetworkBtn) {
+      els.refreshNetworkBtn.addEventListener('click', async () => {
+        els.refreshNetworkBtn.disabled = true;
+        els.refreshNetworkBtn.textContent = 'Actualizando...';
+        try {
+          await refreshNetworkOverview();
+          showToast('Estado de red, discos y paquetes actualizado.', 'info');
+        } finally {
+          els.refreshNetworkBtn.disabled = false;
+          els.refreshNetworkBtn.textContent = 'Actualizar estado';
+        }
+      });
+    }
+
+    if (els.smbMountForm) {
+      els.smbMountForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (els.saveSmbMountBtn) els.saveSmbMountBtn.disabled = true;
+        try {
+          const payload = {
+            letter: els.smbLetterSelect ? els.smbLetterSelect.value : 'Z:',
+            uncPath: els.smbUncInput ? els.smbUncInput.value.trim() : '',
+            label: els.smbLabelInput ? els.smbLabelInput.value.trim() : '',
+            username: els.smbUserInput ? els.smbUserInput.value.trim() : '',
+            password: els.smbPassInput ? els.smbPassInput.value : '',
+            autoMount: els.smbAutoMountCheckbox ? els.smbAutoMountCheckbox.checked : true,
+            mountNow: true,
+          };
+          const res = await window.letopBridge.saveSmbMount(payload);
+          if (res?.state) renderState(res.state);
+          if (els.smbPassInput) els.smbPassInput.value = '';
+          if (res?.ok) {
+            if (els.smbUncInput) els.smbUncInput.value = '';
+            if (els.smbLabelInput) els.smbLabelInput.value = '';
+          }
+          showToast(res?.message || 'Configuración SMB aplicada.', res?.ok ? 'success' : 'error');
+          await refreshNetworkOverview();
+        } finally {
+          if (els.saveSmbMountBtn) els.saveSmbMountBtn.disabled = false;
+        }
+      });
+    }
+  }
+
+  let networkOverviewBusy = false;
+
+  function formatUptimeShort(totalSeconds) {
+    const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
+    const hours = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+  }
+
+  function renderNetworkOverview(overview) {
+    if (!overview || !overview.ok) return;
+    const { network, tailscale, metrics, mounts = [], winget, packages = [] } = overview;
+
+    if (els.netTailscalePill) {
+      if (tailscale?.online) {
+        els.netTailscalePill.className = 'pill pill-green';
+        els.netTailscalePill.textContent = 'Tailscale conectado';
+      } else if (tailscale?.installed) {
+        els.netTailscalePill.className = 'pill pill-amber';
+        els.netTailscalePill.textContent = 'Tailscale desconectado';
+      } else {
+        els.netTailscalePill.className = 'pill pill-neutral';
+        els.netTailscalePill.textContent = 'Tailscale no detectado';
+      }
+    }
+
+    if (els.netTailscaleIp) {
+      els.netTailscaleIp.textContent = tailscale?.ip || network?.tailscaleIp || 'Sin IP Tailscale';
+    }
+    if (els.netTailscaleMeta) {
+      els.netTailscaleMeta.textContent = tailscale?.tailnetName
+        ? `${tailscale.tailnetName} · ${tailscale.peerCount || 0} equipos`
+        : tailscale?.backendState || 'Red local sin túnel';
+    }
+    if (els.netLanIp) {
+      const firstLan = Array.isArray(network?.lanIps) && network.lanIps[0] ? network.lanIps[0].address : 'Sin red LAN';
+      els.netLanIp.textContent = firstLan;
+    }
+    if (els.netHostnameLabel) {
+      els.netHostnameLabel.textContent = network?.hostname || '--';
+    }
+    if (els.netCpuValue) {
+      els.netCpuValue.textContent = `${metrics?.cpuPercent ?? '--'}%`;
+    }
+    if (els.netCpuMeta) {
+      els.netCpuMeta.textContent = `${metrics?.cpuCores ?? '--'} núcleos · ${metrics?.arch || ''}`;
+    }
+    if (els.netRamValue) {
+      els.netRamValue.textContent = `${metrics?.ramPercent ?? '--'}%`;
+    }
+    if (els.netRamMeta) {
+      els.netRamMeta.textContent = `${metrics?.ramUsedMb ?? '--'} / ${metrics?.ramTotalMb ?? '--'} MB · Uptime ${formatUptimeShort(metrics?.uptimeSeconds)}`;
+    }
+
+    if (els.smbCountPill) {
+      const mountedCount = mounts.filter((m) => m.mounted).length;
+      els.smbCountPill.className = mountedCount > 0 ? 'pill pill-green' : 'pill pill-neutral';
+      els.smbCountPill.textContent = `${mountedCount}/${mounts.length} montadas`;
+    }
+
+    if (els.smbMountsList) {
+      if (!mounts.length) {
+        els.smbMountsList.innerHTML = '<div class="empty-box">No hay discos SMB configurados todavía.</div>';
+      } else {
+        els.smbMountsList.innerHTML = '';
+        for (const mount of mounts) {
+          const row = document.createElement('div');
+          row.className = 'smb-mount-row';
+
+          const info = document.createElement('div');
+          info.className = 'smb-mount-info';
+          const title = document.createElement('strong');
+          title.textContent = `${mount.letter} · ${mount.label || 'Unidad compartida'}`;
+          const pathLine = document.createElement('small');
+          pathLine.textContent = `${mount.uncPath}${mount.username ? ` · usuario ${mount.username}` : ''}${mount.autoMount ? ' · Auto-montar' : ''}`;
+          info.appendChild(title);
+          info.appendChild(pathLine);
+
+          const actions = document.createElement('div');
+          actions.className = 'smb-mount-actions';
+
+          const statusPill = document.createElement('span');
+          statusPill.className = `pill ${mount.mounted ? 'pill-green' : 'pill-neutral'}`;
+          statusPill.textContent = mount.mounted ? (mount.activeStatus || 'Montada') : 'Desconectada';
+          actions.appendChild(statusPill);
+
+          const mountBtn = document.createElement('button');
+          mountBtn.type = 'button';
+          mountBtn.className = 'btn btn-small btn-cyan';
+          mountBtn.textContent = mount.mounted ? 'Remontar' : 'Montar';
+          mountBtn.addEventListener('click', async () => {
+            mountBtn.disabled = true;
+            try {
+              const res = await window.letopBridge.mountSmbDrive(mount.letter);
+              showToast(res?.message || 'Operación completada.', res?.ok ? 'success' : 'error');
+              await refreshNetworkOverview();
+            } finally {
+              mountBtn.disabled = false;
+            }
+          });
+          actions.appendChild(mountBtn);
+
+          if (mount.mounted) {
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'btn btn-small';
+            openBtn.textContent = 'Abrir';
+            openBtn.addEventListener('click', async () => {
+              const res = await window.letopBridge.openDriveFolder(mount.letter);
+              if (!res?.ok) showToast(res?.message || 'No se pudo abrir la unidad.', 'error');
+            });
+            actions.appendChild(openBtn);
+
+            const unmountBtn = document.createElement('button');
+            unmountBtn.type = 'button';
+            unmountBtn.className = 'btn btn-small';
+            unmountBtn.textContent = 'Desmontar';
+            unmountBtn.addEventListener('click', async () => {
+              unmountBtn.disabled = true;
+              try {
+                const res = await window.letopBridge.unmountSmbDrive(mount.letter);
+                showToast(res?.message || 'Unidad desmontada.', res?.ok ? 'info' : 'error');
+                await refreshNetworkOverview();
+              } finally {
+                unmountBtn.disabled = false;
+              }
+            });
+            actions.appendChild(unmountBtn);
+          }
+
+          const deleteBtn = document.createElement('button');
+          deleteBtn.type = 'button';
+          deleteBtn.className = 'btn btn-small btn-danger';
+          deleteBtn.textContent = 'Quitar';
+          deleteBtn.addEventListener('click', async () => {
+            deleteBtn.disabled = true;
+            try {
+              const res = await window.letopBridge.deleteSmbMount(mount.letter);
+              if (res?.state) renderState(res.state);
+              showToast(res?.message || 'Disco quitado.', res?.ok ? 'info' : 'error');
+              await refreshNetworkOverview();
+            } finally {
+              deleteBtn.disabled = false;
+            }
+          });
+          actions.appendChild(deleteBtn);
+
+          row.appendChild(info);
+          row.appendChild(actions);
+          els.smbMountsList.appendChild(row);
+        }
+      }
+    }
+
+    if (els.wingetStatusPill) {
+      els.wingetStatusPill.className = winget?.available ? 'pill pill-green' : 'pill pill-amber';
+      els.wingetStatusPill.textContent = winget?.available ? `WinGet ${winget.version || 'listo'}` : 'WinGet no disponible';
+    }
+
+    if (els.approvedPackagesGrid) {
+      if (!packages.length) {
+        els.approvedPackagesGrid.innerHTML = '<div class="empty-box">No hay paquetes configurados.</div>';
+      } else {
+        els.approvedPackagesGrid.innerHTML = '';
+        for (const pkg of packages) {
+          const card = document.createElement('div');
+          card.className = 'pkg-card';
+
+          const head = document.createElement('div');
+          head.className = 'pkg-card-head';
+          const title = document.createElement('strong');
+          title.textContent = pkg.name;
+          const cat = document.createElement('span');
+          cat.className = 'pill pill-neutral';
+          cat.textContent = pkg.category;
+          head.appendChild(title);
+          head.appendChild(cat);
+
+          const desc = document.createElement('p');
+          desc.className = 'pkg-card-desc';
+          desc.textContent = pkg.description;
+
+          const foot = document.createElement('div');
+          foot.className = 'pkg-card-foot';
+          const codeEl = document.createElement('code');
+          codeEl.textContent = pkg.wingetId;
+          const installBtn = document.createElement('button');
+          installBtn.type = 'button';
+          installBtn.className = 'btn btn-small btn-blue';
+          installBtn.textContent = 'Instalar';
+          installBtn.disabled = !winget?.available;
+          installBtn.addEventListener('click', async () => {
+            installBtn.disabled = true;
+            installBtn.textContent = 'Instalando...';
+            try {
+              const res = await window.letopBridge.installApprovedPackage(pkg.id);
+              if (res?.state) renderState(res.state);
+              if (els.pkgInstallOutput) {
+                els.pkgInstallOutput.textContent = res?.outputTail || res?.message || '';
+                els.pkgInstallOutput.classList.toggle('hidden', !els.pkgInstallOutput.textContent);
+              }
+              showToast(res?.message || 'Instalación finalizada.', res?.ok ? 'success' : 'error');
+              await refreshNetworkOverview();
+            } finally {
+              installBtn.disabled = !winget?.available;
+              installBtn.textContent = 'Instalar';
+            }
+          });
+          foot.appendChild(codeEl);
+          foot.appendChild(installBtn);
+
+          card.appendChild(head);
+          card.appendChild(desc);
+          card.appendChild(foot);
+          els.approvedPackagesGrid.appendChild(card);
+        }
+      }
+    }
+  }
+
+  async function refreshNetworkOverview() {
+    if (networkOverviewBusy || !window.letopBridge?.getNetworkOverview) return;
+    networkOverviewBusy = true;
+    try {
+      const overview = await window.letopBridge.getNetworkOverview();
+      renderNetworkOverview(overview);
+    } catch {
+      // Ignore silent background refresh errors
+    } finally {
+      networkOverviewBusy = false;
     }
   }
 

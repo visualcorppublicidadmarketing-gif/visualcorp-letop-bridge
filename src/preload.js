@@ -87,6 +87,15 @@ contextBridge.exposeInMainWorld('letopBridge', {
   toggleTts: () => ipcRenderer.invoke('bridge:toggle-tts'),
   addRoutineTemplate: (templateKey) => ipcRenderer.invoke('bridge:add-routine-template', templateKey),
 
+  // v2.8.0 Network, Tailscale, SMB Drives, Metrics & Approved Packages
+  getNetworkOverview: () => ipcRenderer.invoke('bridge:get-network-overview'),
+  saveSmbMount: (payload) => ipcRenderer.invoke('bridge:save-smb-mount', payload),
+  deleteSmbMount: (letter) => ipcRenderer.invoke('bridge:delete-smb-mount', letter),
+  mountSmbDrive: (letter) => ipcRenderer.invoke('bridge:mount-smb-drive', letter),
+  unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
+  openDriveFolder: (letter) => ipcRenderer.invoke('bridge:open-drive-folder', letter),
+  installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
+
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -108,4 +117,11 @@ contextBridge.exposeInMainWorld('vcBridge', {
   pickFolder: () => ipcRenderer.invoke('bridge:pick-folder'),
   toggleTts: () => ipcRenderer.invoke('bridge:toggle-tts'),
   addRoutineTemplate: (templateKey) => ipcRenderer.invoke('bridge:add-routine-template', templateKey),
+  getNetworkOverview: () => ipcRenderer.invoke('bridge:get-network-overview'),
+  saveSmbMount: (payload) => ipcRenderer.invoke('bridge:save-smb-mount', payload),
+  deleteSmbMount: (letter) => ipcRenderer.invoke('bridge:delete-smb-mount', letter),
+  mountSmbDrive: (letter) => ipcRenderer.invoke('bridge:mount-smb-drive', letter),
+  unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
+  openDriveFolder: (letter) => ipcRenderer.invoke('bridge:open-drive-folder', letter),
+  installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
 });

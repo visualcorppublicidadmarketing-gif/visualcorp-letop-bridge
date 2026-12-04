@@ -35,6 +35,8 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
     path.join(ROOT, 'src', 'main.js'),
     path.join(ROOT, 'src', 'preload.js'),
     path.join(ROOT, 'src', 'renderer', 'app.js'),
+    path.join(ROOT, 'src', 'network-drives.js'),
+    path.join(ROOT, 'src', 'approved-packages.js'),
   ];
   for (const f of files) {
     execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
@@ -44,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.7.0', 'version debe ser 2.7.0');
+  assert.equal(pkg.version, '2.8.0', 'version debe ser 2.8.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1013,6 +1015,50 @@ await runTest('Selector de sucursal Google, migracion/eliminacion de vinculo y d
   assert.equal(appSrc.includes('unlinkLocalBtn'), true, 'app.js debe enlazar unlinkLocalBtn');
 
   return 'Google account chooser (prompt=select_account), retry-google, branch picker, /confirm, /delete-link y desvincular local validados';
+});
+
+await runTest('Red/Tailscale, validación SMB sin secretos y métricas en vivo (v2.8.0)', () => {
+  assert.equal(bridgeCore.isTailscaleIp('100.64.0.1'), true);
+  assert.equal(bridgeCore.isTailscaleIp('100.127.255.254'), true);
+  assert.equal(bridgeCore.isTailscaleIp('192.168.1.50'), false);
+  assert.equal(bridgeCore.isTailscaleIp('100.128.0.1'), false);
+
+  assert.equal(bridgeCore.validateDriveLetter('z'), 'Z:');
+  assert.equal(bridgeCore.validateDriveLetter('E:'), 'E:');
+  assert.equal(bridgeCore.validateDriveLetter('C:'), null, 'Debe bloquear unidad de sistema C:');
+  assert.equal(bridgeCore.validateDriveLetter('Z; calc'), null);
+
+  assert.equal(bridgeCore.validateUncPath('\\\\100.80.10.5\\Disenos\\Clientes'), '\\\\100.80.10.5\\Disenos\\Clientes');
+  assert.equal(bridgeCore.validateUncPath('\\\\server\\share; whoami'), null, 'Debe bloquear inyección en UNC');
+  assert.equal(bridgeCore.validateUncPath('\\\\server\\..\\c$'), null, 'Debe bloquear salto .. y $');
+
+  const sanitized = bridgeCore.sanitizeSmbMounts([
+    { letter: 'z', uncPath: '\\\\100.80.10.5\\Disenos', label: 'Diseños', username: 'user1', password: 'SECRET_PASSWORD', autoMount: true },
+    { letter: 'C:', uncPath: '\\\\100.80.10.5\\Invalid' },
+  ]);
+  assert.equal(sanitized.length, 1);
+  assert.equal(sanitized[0].letter, 'Z:');
+  assert.equal('password' in sanitized[0], false, 'Nunca debe persistir contraseñas SMB en config');
+
+  const metrics = bridgeCore.getLiveSystemMetrics();
+  assert.equal(typeof metrics.cpuPercent, 'number');
+  assert.equal(typeof metrics.ramTotalMb, 'number');
+  assert.ok(metrics.ramTotalMb > 0);
+  return `Tailscale CGNAT, SMB safe sanitize (0 secretos), CPU=${metrics.cpuPercent}% RAM=${metrics.ramPercent}%`;
+});
+
+await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbitrarios (v2.8.0)', () => {
+  const catalog = bridgeCore.listApprovedPackages();
+  assert.ok(Array.isArray(catalog) && catalog.length >= 9);
+  for (const requiredId of ['powershell7', 'tailscale', 'anydesk', 'parsec', 'raycast']) {
+    const pkg = bridgeCore.resolveApprovedPackage(requiredId);
+    assert.ok(pkg && pkg.wingetId, `Debe resolver paquete aprobado: ${requiredId}`);
+    const args = bridgeCore.buildWingetInstallArgs(pkg);
+    assert.deepEqual(args.slice(0, 4), ['install', '--id', pkg.wingetId, '--exact']);
+  }
+  assert.equal(bridgeCore.resolveApprovedPackage('powershell -Command calc'), null, 'Debe rechazar comandos arbitrarios');
+  assert.equal(bridgeCore.resolveApprovedPackage('unknown.pkg'), null, 'Debe rechazar paquetes fuera de catálogo');
+  return `${catalog.length} paquetes aprobados validados y comandos arbitrarios bloqueados`;
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);
