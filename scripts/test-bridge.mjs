@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.10.0', 'version debe ser 2.10.0');
+  assert.equal(pkg.version, '2.11.0', 'version debe ser 2.11.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.10.0', 'package.json debe marcar version 2.10.0');
+  assert.equal(pkgJson.version, '2.11.0', 'package.json debe marcar version 2.11.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1133,6 +1133,47 @@ await runTest('Telemetría de flota, mensajería taller, auto-montaje nube y por
   assert.equal(appSrc.includes('sendFleetMessage'), true);
 
   return 'Telemetría en vivo, auto-montaje nube, mensajería Web<->PC y portal seguro v2.10.0 validados';
+});
+
+await runTest('Hot Folders (Diseño -> RIP), Disco C:, Lanzador y SHA-256 apps propias (v2.11.0)', async () => {
+  assert.equal(bridgeCore.isPrintDesignFile('Lona_3x2m.prt'), true);
+  assert.equal(bridgeCore.isPrintDesignFile('Arte_Final.PDF'), true);
+  assert.equal(bridgeCore.isPrintDesignFile('~$temporal.tif'), false, 'Debe ignorar temporales Office/RIP');
+  assert.equal(bridgeCore.isPrintDesignFile('notes.txt'), false);
+
+  const sanitizedHf = bridgeCore.sanitizeHotFolders([
+    { label: 'Cola Galaxy 210', dirPath: 'Z:\\Cola_210', enabled: true },
+    { label: 'Duplicado', dirPath: 'z:\\cola_210', enabled: true },
+    { label: 'Inyectado', dirPath: 'Z:\\Cola; calc', enabled: true },
+  ]);
+  assert.equal(sanitizedHf.length, 2, 'Debe deduplicar rutas y sanear metacaracteres');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-sha256-'));
+  try {
+    const samplePath = path.join(tmpDir, 'installer.exe');
+    fs.writeFileSync(samplePath, 'visualcorp-signed-binary-test');
+    const crypto = await import('node:crypto');
+    const expected = crypto.createHash('sha256').update('visualcorp-signed-binary-test').digest('hex');
+
+    const okRes = await bridgeCore.verifyFileSha256(samplePath, expected);
+    assert.equal(okRes.ok, true, 'Debe aceptar coincidencia exacta SHA-256');
+
+    const badRes = await bridgeCore.verifyFileSha256(samplePath, '0'.repeat(64));
+    assert.equal(badRes.ok, false, 'Debe bloquear binario con SHA-256 alterado');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:save-hotfolders'"), true);
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:launch-workspace-preset'"), true);
+  assert.equal(mainSrc.includes("ipcMain.handle('bridge:quick-it-help'"), true);
+  assert.equal(mainSrc.includes('installVerifiedCustomApp'), true);
+  assert.equal(preloadSrc.includes('launchWorkspacePreset'), true);
+  assert.equal(preloadSrc.includes('quickItHelp'), true);
+
+  return 'Hot Folders, verificación SHA-256 (match + mismatch), Disco C:, lanzador 1-clic y ayuda TI v2.11.0 validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

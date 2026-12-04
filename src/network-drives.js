@@ -68,6 +68,32 @@ function extractUncHost(uncPath) {
   return parts[0] || null;
 }
 
+async function getSystemDriveSpace() {
+  if (process.platform !== 'win32') return null;
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "$d = Get-PSDrive -Name C -ErrorAction Stop; $tot = [math]::Round(($d.Used + $d.Free)/1GB,1); $fre = [math]::Round($d.Free/1GB,1); $pct = if (($d.Used + $d.Free) -gt 0) { [math]::Round(($d.Free * 100) / ($d.Used + $d.Free)) } else { 0 }; [PSCustomObject]@{ freeGb=$fre; totalGb=$tot; freePercent=$pct } | ConvertTo-Json -Compress",
+      ],
+      { timeout: 5000, windowsHide: true },
+    );
+    const parsed = JSON.parse(String(stdout || '').trim() || '{}');
+    if (typeof parsed.freeGb !== 'number') return null;
+    return {
+      drive: 'C:',
+      freeGb: parsed.freeGb,
+      totalGb: parsed.totalGb,
+      freePercent: Math.min(100, Math.max(0, Math.round(Number(parsed.freePercent || 0)))),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function resolveShareUncPath(share, preferTailscale = false) {
   if (!share || typeof share !== 'object') return null;
   const letter = validateDriveLetter(share.default_letter ?? share.letter);
@@ -343,6 +369,7 @@ module.exports = {
   resolveShareUncPath,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
+  getSystemDriveSpace,
   getTailscaleStatus,
   listActiveSmbMappings,
   saveSmbCredentialLocal,

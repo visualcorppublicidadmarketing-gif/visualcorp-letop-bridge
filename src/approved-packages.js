@@ -1,3 +1,7 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
@@ -162,6 +166,87 @@ async function installApprovedPackage(packageId) {
   }
 }
 
+async function verifyFileSha256(filePath, expectedSha256) {
+  const cleanExpected = String(expectedSha256 || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(cleanExpected)) {
+    return { ok: false, actual: '', expected: cleanExpected, message: 'Hash SHA-256 esperado inválido.' };
+  }
+  const actual = await new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+    stream.on('error', reject);
+  });
+  const ok = actual.length === cleanExpected.length &&
+    crypto.timingSafeEqual(Buffer.from(actual, 'utf8'), Buffer.from(cleanExpected, 'utf8'));
+  return {
+    ok,
+    actual,
+    expected: cleanExpected,
+    message: ok ? 'Firma SHA-256 verificada.' : `SHA-256 no coincide (esperado ${cleanExpected.slice(0, 12)}..., obtenido ${actual.slice(0, 12)}...).`,
+  };
+}
+
+async function installVerifiedCustomApp({ name, downloadUrl, sha256, silentArgs = '/S' }) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Instaladores personalizados solo disponibles en Windows.' };
+  }
+  const cleanUrl = String(downloadUrl || '').trim();
+  const cleanSha = String(sha256 || '').trim().toLowerCase();
+  if (!cleanUrl.startsWith('https://')) {
+    return { ok: false, message: 'Solo se permiten descargas HTTPS para instaladores propios.' };
+  }
+  if (!/^[a-f0-9]{64}$/.test(cleanSha)) {
+    return { ok: false, message: 'Hash SHA-256 obligatorio inválido.' };
+  }
+
+  const parsedUrl = new URL(cleanUrl);
+  const ext = path.extname(parsedUrl.pathname).toLowerCase() === '.msi' ? '.msi' : '.exe';
+  const tempFile = path.join(os.tmpdir(), `vc-custom-${Date.now()}${ext}`);
+  try {
+    const response = await fetch(cleanUrl);
+    if (!response.ok) {
+      throw new Error(`Descarga fallida (HTTP ${response.status}).`);
+    }
+    const buf = Buffer.from(await response.arrayBuffer());
+    fs.writeFileSync(tempFile, buf);
+
+    const check = await verifyFileSha256(tempFile, cleanSha);
+    if (!check.ok) {
+      return { ok: false, message: `Bloqueado por seguridad: ${check.message}` };
+    }
+
+    const argsList = String(silentArgs || '/S')
+      .trim()
+      .split(/\s+/)
+      .filter((token) => token && !/[;|&`$"'<>\r\n]/.test(token))
+      .slice(0, 12);
+
+    if (ext === '.msi') {
+      await execFileAsync('msiexec.exe', ['/i', tempFile, '/qn', ...argsList], {
+        timeout: 300000,
+        windowsHide: true,
+      });
+    } else {
+      await execFileAsync(tempFile, argsList.length ? argsList : ['/S'], {
+        timeout: 300000,
+        windowsHide: true,
+      });
+    }
+
+    return { ok: true, message: `${name || 'App'} verificada por SHA-256 e instalada correctamente.` };
+  } catch (err) {
+    return { ok: false, message: String(err?.message || 'Error instalando aplicación propia.').slice(0, 300) };
+  } finally {
+    try {
+      if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+    } catch {
+      // Ignore temp cleanup errors
+    }
+  }
+}
+
 module.exports = {
   APPROVED_PACKAGES,
   listApprovedPackages,
@@ -169,4 +254,6 @@ module.exports = {
   buildWingetInstallArgs,
   checkWingetAvailable,
   installApprovedPackage,
+  verifyFileSha256,
+  installVerifiedCustomApp,
 };

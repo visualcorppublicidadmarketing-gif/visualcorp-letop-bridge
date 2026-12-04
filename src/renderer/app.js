@@ -288,6 +288,8 @@
     netCpuMeta: document.getElementById('netCpuMeta'),
     netRamValue: document.getElementById('netRamValue'),
     netRamMeta: document.getElementById('netRamMeta'),
+    netDiskValue: document.getElementById('netDiskValue'),
+    netDiskMeta: document.getElementById('netDiskMeta'),
     smbCountPill: document.getElementById('smbCountPill'),
     smbMountForm: document.getElementById('smbMountForm'),
     smbLetterSelect: document.getElementById('smbLetterSelect'),
@@ -307,6 +309,9 @@
     fleetMsgInput: document.getElementById('fleetMsgInput'),
     sendFleetMsgBtn: document.getElementById('sendFleetMsgBtn'),
     fleetMessagesList: document.getElementById('fleetMessagesList'),
+    quickItHelpBtn: document.getElementById('quickItHelpBtn'),
+    addHotFolderBtn: document.getElementById('addHotFolderBtn'),
+    hotFoldersList: document.getElementById('hotFoldersList'),
     remotePkgQueuePill: document.getElementById('remotePkgQueuePill'),
     wingetStatusPill: document.getElementById('wingetStatusPill'),
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
@@ -3859,6 +3864,58 @@
       });
     });
 
+    document.querySelectorAll('.preset-launch-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const preset = btn.getAttribute('data-preset');
+        if (!preset || !window.letopBridge?.launchWorkspacePreset) return;
+        btn.disabled = true;
+        try {
+          const res = await window.letopBridge.launchWorkspacePreset(preset);
+          showToast(res?.message || 'Entorno iniciado.', res?.ok ? 'success' : 'error');
+          await refreshNetworkOverview();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    if (els.quickItHelpBtn) {
+      els.quickItHelpBtn.addEventListener('click', async () => {
+        if (!window.letopBridge?.quickItHelp) return;
+        els.quickItHelpBtn.disabled = true;
+        els.quickItHelpBtn.textContent = 'Enviando...';
+        try {
+          const res = await window.letopBridge.quickItHelp('');
+          if (res?.state) renderState(res.state);
+          showToast(res?.message || 'Ticket TI enviado.', res?.ok ? 'success' : 'error');
+        } finally {
+          els.quickItHelpBtn.disabled = false;
+          els.quickItHelpBtn.textContent = 'Pedir ayuda TI';
+        }
+      });
+    }
+
+    if (els.addHotFolderBtn) {
+      els.addHotFolderBtn.addEventListener('click', async () => {
+        if (!window.letopBridge?.pickFolder || !window.letopBridge?.saveHotFolders) return;
+        const picked = await window.letopBridge.pickFolder();
+        if (!picked?.ok || !picked.folderPath) return;
+        const current = Array.isArray(latestNetworkOverview?.hotFolders) ? latestNetworkOverview.hotFolders : [];
+        const parts = String(picked.folderPath).split(/[\\/]/).filter(Boolean);
+        const nextList = [
+          ...current,
+          {
+            label: parts[parts.length - 1] || 'Hot Folder',
+            dirPath: picked.folderPath,
+            enabled: true,
+          },
+        ];
+        const res = await window.letopBridge.saveHotFolders(nextList);
+        showToast(res?.message || 'Carpeta vigilada agregada.', res?.ok ? 'success' : 'error');
+        await refreshNetworkOverview();
+      });
+    }
+
     if (els.smbMountForm) {
       els.smbMountForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -3890,6 +3947,7 @@
   }
 
   let networkOverviewBusy = false;
+  let latestNetworkOverview = null;
 
   function formatUptimeShort(totalSeconds) {
     const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
@@ -3900,13 +3958,16 @@
 
   function renderNetworkOverview(overview) {
     if (!overview || !overview.ok) return;
+    latestNetworkOverview = overview;
     const {
       network,
       tailscale,
       metrics,
+      systemDrive,
       mounts = [],
       cloudShares = [],
       fleetMessages = [],
+      hotFolders = [],
       remotePackagePolling = false,
       winget,
       packages = [],
@@ -3951,6 +4012,58 @@
     }
     if (els.netRamMeta) {
       els.netRamMeta.textContent = `${metrics?.ramUsedMb ?? '--'} / ${metrics?.ramTotalMb ?? '--'} MB · Uptime ${formatUptimeShort(metrics?.uptimeSeconds)}`;
+    }
+    if (els.netDiskValue) {
+      els.netDiskValue.textContent = systemDrive ? `${systemDrive.freeGb} GB libres` : '-- GB libres';
+    }
+    if (els.netDiskMeta) {
+      els.netDiskMeta.textContent = systemDrive
+        ? `${systemDrive.freePercent}% libre de ${systemDrive.totalGb} GB${systemDrive.freePercent < 15 ? ' · Espacio bajo' : ''}`
+        : 'Solo Windows';
+    }
+
+    if (els.hotFoldersList) {
+      if (!hotFolders.length) {
+        els.hotFoldersList.innerHTML = '<div class="empty-box">No hay Hot Folders configuradas en esta PC.</div>';
+      } else {
+        els.hotFoldersList.innerHTML = '';
+        for (const hf of hotFolders) {
+          const row = document.createElement('div');
+          row.className = 'smb-mount-row';
+
+          const info = document.createElement('div');
+          info.className = 'smb-mount-info';
+          const title = document.createElement('strong');
+          title.textContent = hf.label || 'Hot Folder';
+          const pathLine = document.createElement('small');
+          pathLine.textContent = hf.dirPath;
+          info.appendChild(title);
+          info.appendChild(pathLine);
+
+          const actions = document.createElement('div');
+          actions.className = 'smb-mount-actions';
+          const statusPill = document.createElement('span');
+          statusPill.className = `pill ${hf.enabled ? 'pill-success' : 'pill-neutral'}`;
+          statusPill.textContent = hf.enabled ? 'Vigilando' : 'Pausada';
+          actions.appendChild(statusPill);
+
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'btn btn-small btn-danger';
+          removeBtn.textContent = 'Quitar';
+          removeBtn.addEventListener('click', async () => {
+            const nextList = hotFolders.filter((item) => item.id !== hf.id);
+            const res = await window.letopBridge.saveHotFolders(nextList);
+            showToast(res?.message || 'Hot Folder quitada.', res?.ok ? 'info' : 'error');
+            await refreshNetworkOverview();
+          });
+          actions.appendChild(removeBtn);
+
+          row.appendChild(info);
+          row.appendChild(actions);
+          els.hotFoldersList.appendChild(row);
+        }
+      }
     }
 
     if (els.smbCountPill) {
@@ -4329,6 +4442,12 @@
         if (activeView === 'network') {
           void refreshNetworkOverview();
         }
+      });
+    }
+    if (typeof window.letopBridge.onHotFolderEvent === 'function') {
+      window.letopBridge.onHotFolderEvent((evt) => {
+        if (!evt?.fileName) return;
+        showToast(`Hot Folder "${evt.folderLabel}": llegó ${evt.fileName}`, 'info');
       });
     }
 

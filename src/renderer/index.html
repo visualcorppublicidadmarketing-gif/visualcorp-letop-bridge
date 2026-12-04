@@ -1254,6 +1254,11 @@
                 <strong id="netRamValue">--%</strong>
                 <small id="netRamMeta">-- / -- MB · Uptime --</small>
               </div>
+              <div class="net-metric-box">
+                <span class="net-metric-label">Disco sistema (C:)</span>
+                <strong id="netDiskValue">-- GB libres</strong>
+                <small id="netDiskMeta">--% disponible</small>
+              </div>
             </div>
           </div>
 
@@ -1385,11 +1390,42 @@
               </div>
             </div>
             <div class="portal-links-grid">
+              <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/operaciones/taller-tv">Pantalla TV Taller</button>
               <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/panel">Panel Suite</button>
               <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/operaciones/herramientas/control-impresora">Control de Impresoras</button>
               <button type="button" class="btn portal-link-btn" data-portal-url="https://visualcorp-suite.vercel.app/cotizador">Cotizador</button>
               <button type="button" class="btn portal-link-btn" data-portal-url="https://login.tailscale.com">Consola Tailscale</button>
               <button type="button" class="btn portal-link-btn" data-portal-url="https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases">Releases Bridge</button>
+            </div>
+          </div>
+
+          <!-- 1-Click Workspace Launcher + Quick IT Help -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Lanzador de puesto (1 clic) y Ayuda TI</h2>
+                <p class="card-desc">Monta tus discos SMB de la empresa y abre tus pantallas del turno, o envía diagnóstico rápido a Soporte TI.</p>
+              </div>
+              <button id="quickItHelpBtn" type="button" class="btn btn-small btn-danger">Pedir ayuda TI</button>
+            </div>
+            <div class="portal-links-grid">
+              <button type="button" class="btn btn-cyan preset-launch-btn" data-preset="diseno">Modo Diseño</button>
+              <button type="button" class="btn btn-blue preset-launch-btn" data-preset="impresion">Modo Impresión (TV + Control)</button>
+              <button type="button" class="btn preset-launch-btn" data-preset="ventas">Modo Ventas (Cotizador + POS)</button>
+            </div>
+          </div>
+
+          <!-- Hot Folders Watcher -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Hot Folders (Diseño → RIP)</h2>
+                <p class="card-desc">Vigila carpetas locales o SMB (Z:\Cola_Galaxy) y notifica en pantalla, voz y Pantalla TV cuando llega un arte nuevo.</p>
+              </div>
+              <button id="addHotFolderBtn" type="button" class="btn btn-small btn-cyan">Agregar carpeta</button>
+            </div>
+            <div id="hotFoldersList" class="item-list">
+              <div class="empty-box">No hay Hot Folders configuradas en esta PC.</div>
             </div>
           </div>
         </section>

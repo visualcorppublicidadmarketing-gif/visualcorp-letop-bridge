@@ -30,6 +30,7 @@ const {
   resolveShareUncPath,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
+  getSystemDriveSpace,
   getTailscaleStatus,
   listActiveSmbMappings,
   mountSmbDrive,
@@ -42,7 +43,14 @@ const {
   buildWingetInstallArgs,
   checkWingetAvailable,
   installApprovedPackage,
+  verifyFileSha256,
+  installVerifiedCustomApp,
 } = require('./approved-packages');
+const {
+  isPrintDesignFile,
+  sanitizeHotFolders,
+  HotFolderWatcher,
+} = require('./hotfolders');
 
 const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : WebSocket;
 
@@ -648,6 +656,7 @@ const DEFAULT_CONFIG = {
   lanToken: '',
   pendingLanSyncLogs: [],
   smbMounts: [],
+  hotFolders: [],
 };
 
 if (electronModule && app) {
@@ -2145,6 +2154,9 @@ module.exports = {
   listApprovedPackages,
   resolveApprovedPackage,
   buildWingetInstallArgs,
+  verifyFileSha256,
+  isPrintDesignFile,
+  sanitizeHotFolders,
 };
 
 function bootstrap() {
@@ -2856,6 +2868,7 @@ function bootstrap() {
         ? src.pendingLanSyncLogs.filter((entry) => entry && typeof entry === 'object').slice(0, 100)
         : [],
       smbMounts: sanitizeSmbMounts(src.smbMounts),
+      hotFolders: sanitizeHotFolders(src.hotFolders),
     };
   }
 
@@ -10766,11 +10779,12 @@ function bootstrap() {
 
     ipcMain.handle('bridge:get-network-overview', async () => {
       try {
-        const [network, tailscale, activeMappings, winget, cloudSharesRaw, fleetMessages] = await Promise.all([
+        const [network, tailscale, activeMappings, winget, systemDrive, cloudSharesRaw, fleetMessages] = await Promise.all([
           Promise.resolve(detectLocalNetworkSummary()),
           getTailscaleStatus(),
           listActiveSmbMappings(),
           checkWingetAvailable(),
+          getSystemDriveSpace(),
           fetchCloudNetworkShares(),
           fetchFleetMessages(),
         ]);
@@ -10804,9 +10818,11 @@ function bootstrap() {
           network,
           tailscale,
           metrics,
+          systemDrive,
           mounts,
           cloudShares,
           fleetMessages,
+          hotFolders: sanitizeHotFolders(config.hotFolders),
           remotePackagePolling: Boolean(supabaseClient && isUuid(config.deviceId)),
           activeMappings,
           winget,
@@ -10814,6 +10830,92 @@ function bootstrap() {
         };
       } catch (error) {
         appendLog('warn', `Error consultando Red y Paquetes: ${error.message}`);
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:save-hotfolders', async (_event, foldersList = []) => {
+      try {
+        const safe = sanitizeHotFolders(foldersList);
+        config = { ...config, hotFolders: safe };
+        persistConfig(config);
+        hotFolderWatcher.configure(safe);
+        appendLog('info', `Hot Folders actualizados: ${safe.filter((f) => f.enabled).length} carpetas vigiladas.`);
+        emitState();
+        return { ok: true, hotFolders: safe, message: 'Hot Folders actualizados.' };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:launch-workspace-preset', async (_event, presetKey = 'diseno') => {
+      try {
+        const key = String(presetKey || '').trim().toLowerCase();
+        const presetUrls = {
+          diseno: [
+            'https://visualcorp-suite.vercel.app/operaciones/trabajos',
+            'https://visualcorp-suite.vercel.app/operaciones/herramientas/control-impresora',
+          ],
+          impresion: [
+            'https://visualcorp-suite.vercel.app/operaciones/taller-tv',
+            'https://visualcorp-suite.vercel.app/operaciones/herramientas/control-impresora',
+          ],
+          ventas: [
+            'https://visualcorp-suite.vercel.app/cotizador',
+            'https://visualcorp-suite.vercel.app/operaciones/pos',
+          ],
+        };
+        const urls = presetUrls[key];
+        if (!urls) return { ok: false, message: 'Modo de puesto desconocido.' };
+
+        const mountRes = await autoMountCloudShares({ includeManual: false }).catch(() => ({ mounted: 0 }));
+        for (const u of urls) {
+          if (isAllowedExternalUrl(u)) {
+            await shell.openExternal(u);
+          }
+        }
+        const labelMap = { diseno: 'Modo Diseño', impresion: 'Modo Impresión', ventas: 'Modo Ventas' };
+        appendLog('info', `Lanzador 1-clic ejecutado: ${labelMap[key]}.`);
+        return {
+          ok: true,
+          message: `${labelMap[key]} iniciado (${mountRes.mounted || 0} discos montados, ${urls.length} vistas abiertas).`,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:quick-it-help', async (_event, rawNote = '') => {
+      try {
+        const [network, tailscale, systemDrive] = await Promise.all([
+          Promise.resolve(detectLocalNetworkSummary()),
+          getTailscaleStatus(),
+          getSystemDriveSpace(),
+        ]);
+        const metrics = getLiveSystemMetrics();
+        const firstLan = Array.isArray(network?.lanIps) && network.lanIps[0] ? network.lanIps[0].address : 'N/A';
+        const recentLogs = (Array.isArray(telemetryData?.logLines) ? telemetryData.logLines : []).slice(0, 8).join('\n');
+        const note = String(rawNote || '').trim();
+        const description = [
+          note ? `Detalle del operador: ${note}` : 'Solicitud rápida de asistencia TI desde Bridge Desktop.',
+          `PC: ${config.deviceName || os.hostname()} · Bridge v${app ? app.getVersion() : '2.11.0'}`,
+          `LAN: ${firstLan} · Tailscale: ${tailscale?.ip || 'No detectado'}`,
+          `CPU: ${metrics.cpuPercent}% · RAM: ${metrics.ramPercent}% (${metrics.ramUsedMb}/${metrics.ramTotalMb} MB)`,
+          systemDrive ? `Disco C:: ${systemDrive.freeGb} GB libres de ${systemDrive.totalGb} GB (${systemDrive.freePercent}%)` : '',
+          recentLogs ? `Últimos eventos:\n${recentLogs}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const res = await submitSupportTicket({
+          category: 'general',
+          severity: systemDrive && systemDrive.freePercent < 15 ? 'alta' : 'media',
+          title: `Ayuda TI rápida · ${config.deviceName || os.hostname()}`,
+          description,
+          includeScreenshot: false,
+        });
+        return { ...res, state: getSnapshot() };
+      } catch (error) {
         return { ok: false, message: error.message };
       }
     });
@@ -11106,10 +11208,11 @@ function bootstrap() {
       return false;
     }
     try {
-      const [network, tailscale, activeMappings] = await Promise.all([
+      const [network, tailscale, activeMappings, systemDrive] = await Promise.all([
         Promise.resolve(detectLocalNetworkSummary()),
         getTailscaleStatus(),
         listActiveSmbMappings(),
+        getSystemDriveSpace(),
       ]);
       const metrics = getLiveSystemMetrics();
       const firstLan = Array.isArray(network?.lanIps) && network.lanIps[0] ? network.lanIps[0].address : null;
@@ -11127,8 +11230,11 @@ function bootstrap() {
         ram_percent: clampPct(metrics?.ramPercent),
         ram_used_mb: Math.max(0, Math.round(Number(metrics?.ramUsedMb || 0))),
         ram_total_mb: Math.max(0, Math.round(Number(metrics?.ramTotalMb || 0))),
+        disk_free_gb: systemDrive ? systemDrive.freeGb : null,
+        disk_total_gb: systemDrive ? systemDrive.totalGb : null,
+        disk_free_percent: systemDrive ? systemDrive.freePercent : null,
         uptime_seconds: Math.max(0, Math.round(Number(metrics?.uptimeSeconds || 0))),
-        bridge_version: app ? app.getVersion() : '2.10.0',
+        bridge_version: app ? app.getVersion() : '2.11.0',
         mounted_drives: activeMappings.slice(0, 12).map((m) => ({
           letter: m.letter,
           uncPath: m.uncPath,
@@ -11236,6 +11342,45 @@ function bootstrap() {
     }, FLEET_MESSAGE_POLL_INTERVAL_MS);
   }
 
+  const hotFolderWatcher = new HotFolderWatcher((evt) => {
+    void handleHotFolderDetection(evt);
+  });
+
+  async function handleHotFolderDetection(evt) {
+    if (!evt || isQuitting) return;
+    appendLog('info', `Hot Folder "${evt.folderLabel}": nuevo archivo ${evt.fileName}`);
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      try {
+        new Notification({
+          title: `Nuevo diseño en ${evt.folderLabel}`,
+          body: evt.fileName,
+        }).show();
+      } catch {
+        // Ignore notification errors
+      }
+    }
+    notifyRendererTts(`Nuevo archivo en ${evt.folderLabel}: ${evt.fileName}`);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('bridge:hotfolder-event', evt);
+    }
+    if (supabaseClient && isUuid(config.deviceId) && isUuid(config.organizationId) && isUuid(config.branchId)) {
+      try {
+        await supabaseClient.from('fleet_hotfolder_events').insert({
+          organization_id: config.organizationId,
+          branch_id: config.branchId,
+          device_id: config.deviceId,
+          folder_label: String(evt.folderLabel || 'Hot Folder').slice(0, 80),
+          file_name: String(evt.fileName || 'archivo').slice(0, 200),
+          file_ext: String(evt.fileExt || '').slice(0, 20),
+          file_size_bytes: Math.max(0, Number(evt.fileSizeBytes || 0)),
+          status: 'detected',
+        });
+      } catch {
+        // Ignore transient supabase insert error
+      }
+    }
+  }
+
   async function pollFleetPackageRequests(epoch = connectionEpoch) {
     if (
       isQuitting ||
@@ -11253,7 +11398,7 @@ function bootstrap() {
     try {
       const { data: queuedReq, error: queryErr } = await supabaseClient
         .from('fleet_package_requests')
-        .select('id, package_id')
+        .select('id, package_id, custom_app_id')
         .eq('target_device_id', config.deviceId)
         .eq('status', 'queued')
         .order('created_at', { ascending: true })
@@ -11272,10 +11417,47 @@ function bootstrap() {
         })
         .eq('id', queuedReq.id)
         .eq('status', 'queued')
-        .select('id, package_id')
+        .select('id, package_id, custom_app_id')
         .maybeSingle();
 
       if (claimErr || !claimed) {
+        return;
+      }
+
+      if (claimed.package_id === 'custom_app' && claimed.custom_app_id) {
+        const { data: customApp, error: appErr } = await supabaseClient
+          .from('fleet_custom_apps')
+          .select('id, name, version, download_url, sha256, silent_args, active')
+          .eq('id', claimed.custom_app_id)
+          .maybeSingle();
+
+        if (appErr || !customApp || !customApp.active) {
+          const rejectMsg = 'App propia no encontrada o desactivada en el catálogo.';
+          await supabaseClient
+            .from('fleet_package_requests')
+            .update({ status: 'failed', result_message: rejectMsg, completed_at: new Date().toISOString() })
+            .eq('id', claimed.id);
+          appendLog('warn', rejectMsg);
+          return;
+        }
+
+        appendLog('info', `Cola remota Supabase: descargando y verificando SHA-256 de ${customApp.name} v${customApp.version}...`);
+        const res = await installVerifiedCustomApp({
+          name: `${customApp.name} v${customApp.version}`,
+          downloadUrl: customApp.download_url,
+          sha256: customApp.sha256,
+          silentArgs: customApp.silent_args,
+        });
+        const resultMsg = String(res.message || '').slice(0, 400);
+        if (supabaseClient) {
+          await supabaseClient
+            .from('fleet_package_requests')
+            .update({ status: res.ok ? 'succeeded' : 'failed', result_message: resultMsg, completed_at: new Date().toISOString() })
+            .eq('id', claimed.id);
+        }
+        recordAuditEntry({ action: 'install_package', source: 'supabase-custom-sha256', ok: Boolean(res.ok), message: `${customApp.name}: ${resultMsg}` });
+        appendLog(res.ok ? 'success' : 'warn', resultMsg);
+        emitState();
         return;
       }
 
@@ -11477,6 +11659,7 @@ function bootstrap() {
       // Ignore final metrics persist
     }
     stopWin32Worker({ immediate: true });
+    hotFolderWatcher.stop();
     await stopLanServer();
     await teardownSupabase();
   });
@@ -11506,6 +11689,7 @@ function bootstrap() {
     loadConfig();
     applyAutoLaunch(config.autoLaunch);
     applyHandsFreeShortcuts();
+    hotFolderWatcher.configure(config.hotFolders);
 
     setupTray();
     registerIpcHandlers();

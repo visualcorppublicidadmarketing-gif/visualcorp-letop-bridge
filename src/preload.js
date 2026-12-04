@@ -95,6 +95,9 @@ contextBridge.exposeInMainWorld('letopBridge', {
   mountCloudShare: (payload) => ipcRenderer.invoke('bridge:mount-cloud-share', payload),
   mountAllCloudShares: () => ipcRenderer.invoke('bridge:mount-all-cloud-shares'),
   sendFleetMessage: (payload) => ipcRenderer.invoke('bridge:send-fleet-message', payload),
+  saveHotFolders: (foldersList) => ipcRenderer.invoke('bridge:save-hotfolders', foldersList),
+  launchWorkspacePreset: (presetKey) => ipcRenderer.invoke('bridge:launch-workspace-preset', presetKey),
+  quickItHelp: (note) => ipcRenderer.invoke('bridge:quick-it-help', note),
   unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
   openDriveFolder: (letter) => ipcRenderer.invoke('bridge:open-drive-folder', letter),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
@@ -107,6 +110,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onUpdateStatus: (callback) => subscribe('update-status', callback),
   onTtsAnnounce: (callback) => subscribe('bridge:tts-announce', callback),
   onFleetMessage: (callback) => subscribe('bridge:fleet-message', callback),
+  onHotFolderEvent: (callback) => subscribe('bridge:hotfolder-event', callback),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -128,6 +132,9 @@ contextBridge.exposeInMainWorld('vcBridge', {
   mountCloudShare: (payload) => ipcRenderer.invoke('bridge:mount-cloud-share', payload),
   mountAllCloudShares: () => ipcRenderer.invoke('bridge:mount-all-cloud-shares'),
   sendFleetMessage: (payload) => ipcRenderer.invoke('bridge:send-fleet-message', payload),
+  saveHotFolders: (foldersList) => ipcRenderer.invoke('bridge:save-hotfolders', foldersList),
+  launchWorkspacePreset: (presetKey) => ipcRenderer.invoke('bridge:launch-workspace-preset', presetKey),
+  quickItHelp: (note) => ipcRenderer.invoke('bridge:quick-it-help', note),
   unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
   openDriveFolder: (letter) => ipcRenderer.invoke('bridge:open-drive-folder', letter),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
