@@ -13,6 +13,7 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('letopBridge', {
   getState: () => ipcRenderer.invoke('bridge:get-state'),
+  getDailyPrintLog: () => ipcRenderer.invoke('bridge:get-daily-print-log'),
   applySetupString: (raw) => ipcRenderer.invoke('bridge:apply-setup', raw),
   saveConfig: (partial) => ipcRenderer.invoke('bridge:save-config', partial),
   selectPrinterTarget: (targetId) => ipcRenderer.invoke('bridge:select-printer-target', targetId),

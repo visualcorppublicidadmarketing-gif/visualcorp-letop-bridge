@@ -47,6 +47,11 @@
             <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
           </button>
 
+          <button type="button" class="nav-item" data-view="daily-print" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /></svg>
+            <span>Cola de impresión diaria</span>
+          </button>
+
           <button type="button" class="nav-item" data-view="macros" role="tab" aria-selected="false">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
@@ -143,6 +148,34 @@
       <!-- Main Content Stage -->
       <main class="content-stage">
         <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+        <section id="view-daily-print" class="view-pane" role="tabpanel" aria-label="Cola de impresión diaria">
+          <header class="view-header">
+            <div><h1>Cola de impresión diaria</h1><p class="view-subtitle">Observaciones locales para la impresora y perfil seleccionados</p></div>
+            <button id="dailyPrintRefresh" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+          </header>
+          <div class="alert-banner alert-info"><div class="alert-copy"><strong>Cola del RIP no disponible</strong><p>Esta vista no muestra los trabajos pendientes del RIP. Las lecturas son observaciones y no confirman que un trabajo se haya completado.</p></div></div>
+          <div class="glass-card">
+            <div class="card-head"><div><h2>Lectura actual</h2><p class="card-desc">Son lecturas parciales. Los detalles de PrintExp pueden corresponder al elemento seleccionado y no confirman el trabajo en impresión.</p></div></div>
+            <dl class="daily-print-details">
+              <div><dt>Archivo observado</dt><dd id="dailyPrintCurrentFile">No disponible</dd></div>
+              <div><dt>Estado detectado</dt><dd id="dailyPrintCurrentStatus">No disponible</dd></div>
+              <div><dt>Progreso observado</dt><dd id="dailyPrintCurrentProgress">No disponible</dd></div>
+              <div><dt>Lectura tomada</dt><dd id="dailyPrintCurrentTime">No disponible</dd></div>
+              <div><dt>Medidas del detalle visible</dt><dd id="dailyPrintSize">No disponible</dd></div>
+              <div><dt>Tiempo del detalle visible</dt><dd id="dailyPrintDuration">No disponible</dd></div>
+              <div><dt>Longitud indicada</dt><dd id="dailyPrintLength">No disponible</dd></div>
+              <div><dt>Velocidad configurada visible</dt><dd id="dailyPrintSpeed">No disponible</dd></div>
+              <div><dt>Dirección configurada visible</dt><dd id="dailyPrintDirection">No disponible</dd></div>
+              <div><dt>Margen X visible</dt><dd id="dailyPrintMargin">No disponible</dd></div>
+            </dl>
+          </div>
+          <div class="glass-card">
+            <div class="card-head"><div><h2>Historial local de hoy</h2><p class="card-desc">Registros observados, sin confirmación de impresión completada.</p></div></div>
+            <p id="dailyPrintMessage" class="card-desc" role="status" aria-live="polite">Cargando historial…</p>
+            <div class="table-wrap"><table class="audit-table daily-print-table"><thead><tr><th scope="col">Última observación</th><th scope="col">Impresora</th><th scope="col">Archivo observado</th><th scope="col">Progreso</th><th scope="col">Confirmación</th></tr></thead><tbody id="dailyPrintRows"></tbody></table></div>
+          </div>
+        </section>
 
         <!-- VIEW 1: CONTROL -->
         <section id="view-control" class="view-pane active" role="tabpanel">

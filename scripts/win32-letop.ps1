@@ -612,11 +612,19 @@ public static class Win32PrinterEngine {
   }
 
   public static WindowRecord FindTargetWindow(string processName, string className, string windowMatch, bool includeMinimized, int excludePid) {
+    return FindTargetWindow(processName, className, windowMatch, includeMinimized, excludePid, false);
+  }
+
+  public static WindowRecord FindTargetWindow(string processName, string className, string windowMatch, bool includeMinimized, int excludePid, bool requireRipProcess) {
     InitDpiAwareness();
     bool bridgeElevated = IsCurrentProcessElevated();
     string targetProc = NormalizeProcName(processName);
     string targetClass = string.IsNullOrWhiteSpace(className) ? string.Empty : className.Trim();
     string targetMatch = string.IsNullOrWhiteSpace(windowMatch) ? string.Empty : windowMatch.Trim();
+
+    if (requireRipProcess && (string.IsNullOrEmpty(targetProc) || DistractorProcesses.Contains(targetProc))) {
+      return null;
+    }
 
     if (string.IsNullOrEmpty(targetProc) && string.IsNullOrEmpty(targetClass) && string.IsNullOrEmpty(targetMatch)) {
       return null;
@@ -672,6 +680,10 @@ public static class Win32PrinterEngine {
       bool procMatches = !string.IsNullOrEmpty(targetProc) && normProc.Equals(targetProc, StringComparison.OrdinalIgnoreCase);
       bool classMatches = !string.IsNullOrEmpty(targetClass) && winClass.Equals(targetClass, StringComparison.OrdinalIgnoreCase);
       bool titleMatches = !string.IsNullOrEmpty(targetMatch) && title.IndexOf(targetMatch, StringComparison.OrdinalIgnoreCase) >= 0;
+
+      if (requireRipProcess && !procMatches) {
+        return true;
+      }
 
       if (!procMatches && !classMatches && !titleMatches) {
         return true;
@@ -1584,13 +1596,14 @@ function Extract-TelemetryMetrics {
     inkReadings = @($inkReadings.ToArray())
     metersReadings = @($metersReadings.ToArray())
     metrics = @($metrics.ToArray())
+    visibleControlTexts = @($controls | Where-Object { $_.Visible -and -not [string]::IsNullOrWhiteSpace($_.Text) } | ForEach-Object { $_.Text.Trim() })
     regexWarnings = @($regexWarnings.ToArray())
     capturedAt = [DateTime]::UtcNow.ToString("o")
   }
 }
 
 function Capture-WindowScreenshot {
-  param($Win, [int]$MaxWidth = 720, [int]$JpegQuality = 58)
+  param($Win, [int]$MaxWidth = 720, [int]$JpegQuality = 58, [switch]$WindowOnly)
 
   $srcBmp = $null
   $resizedBmp = $null
@@ -1650,10 +1663,16 @@ function Capture-WindowScreenshot {
       }
 
       if (-not $usedPrintWindow) {
+        if ($WindowOnly) {
+          return @{ ok = $false; message = "Windows no pudo obtener una captura aislada de la ventana RIP." }
+        }
         $gSrc.CopyFromScreen($capLeft, $capTop, 0, 0, (New-Object System.Drawing.Size($capWidth, $capHeight)), [System.Drawing.CopyPixelOperation]::SourceCopy)
         $sourceLabel = "window_screen"
       }
     } else {
+      if ($WindowOnly) {
+        return @{ ok = $false; code = "rip_unavailable"; message = "La ventana del RIP configurado no está abierta o está minimizada." }
+      }
       $srcBmp = New-Object System.Drawing.Bitmap($capWidth, $capHeight, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
       $gSrc = [System.Drawing.Graphics]::FromImage($srcBmp)
       $gSrc.CopyFromScreen(0, 0, 0, 0, (New-Object System.Drawing.Size($capWidth, $capHeight)), [System.Drawing.CopyPixelOperation]::SourceCopy)
@@ -1925,8 +1944,8 @@ function Invoke-EngineAction {
       }
     }
 
-    "status" {
-      $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $true, $exPid)
+    { $_ -in @("status", "status_rip") } {
+      $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $true, $exPid, ($normalizedMode -eq "status_rip"))
       if ($null -eq $win) {
         return @{
           ok = $true
@@ -2130,8 +2149,8 @@ function Invoke-EngineAction {
       }
     }
 
-    "inspect_app" {
-      $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $true, $exPid)
+    { $_ -in @("inspect_app", "inspect_rip") } {
+      $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $true, $exPid, ($normalizedMode -eq "inspect_rip"))
       if ($null -eq $win) {
         return @{
           ok = $false
@@ -2219,6 +2238,11 @@ function Invoke-EngineAction {
         multiMonitorNegativeOrigin = ([bool]($vs.Left -lt 0 -or $vs.Top -lt 0))
         timestamp = [DateTime]::UtcNow.ToString("o")
       }
+    }
+
+    "screenshot_window" {
+      $win = [Win32PrinterEngine]::FindTargetWindow($procName, $clsName, $matchText, $false, $exPid, $true)
+      return (Capture-WindowScreenshot -Win $win -WindowOnly)
     }
 
     "screenshot" {

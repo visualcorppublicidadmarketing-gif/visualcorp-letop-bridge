@@ -311,7 +311,8 @@ async function mountSmbDrive({ letter, uncPath, username = '', password = '', pe
   const script = [
     '$ErrorActionPreference = "Stop"',
     '$existing = Get-SmbMapping -LocalPath $env:VC_DRIVE -ErrorAction SilentlyContinue',
-    'if ($existing) { Remove-SmbMapping -LocalPath $env:VC_DRIVE -Force -UpdateProfile -ErrorAction SilentlyContinue }',
+    'if ($existing) { if ($existing.RemotePath.TrimEnd("\\") -ieq $env:VC_UNC.TrimEnd("\\") -and $existing.Status -eq "OK") { Write-Output "ALREADY_MOUNTED"; exit 0 }; throw "La letra ya esta asignada a otro recurso o su conexion no esta activa. Elige otra letra." }',
+    'if (Test-Path -LiteralPath ($env:VC_DRIVE + "\\")) { throw "La letra ya esta ocupada. Elige otra letra." }',
     `New-SmbMapping -LocalPath $env:VC_DRIVE -RemotePath $env:VC_UNC -Persistent ${persistentFlag} | Out-Null`,
     'Write-Output "MOUNTED"',
   ].join('; ');
