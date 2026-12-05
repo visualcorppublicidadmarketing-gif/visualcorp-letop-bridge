@@ -38,6 +38,7 @@
             <option value="taller">Taller (Producción)</option>
             <option value="inventario">Inventario (Discos)</option>
             <option value="disenador">Diseñador Gráfico</option>
+            <option value="marketing">Marketing y Video (VDO.Ninja)</option>
           </select>
         </div>
 
@@ -56,6 +57,11 @@
             </svg>
             <span>Control</span>
             <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="nav-item" data-view="marketing" role="tab" aria-selected="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+            <span>Marketing y video</span>
           </button>
 
           <button type="button" class="nav-item" data-view="daily-print" role="tab" aria-selected="false">
@@ -159,6 +165,25 @@
       <!-- Main Content Stage -->
       <main class="content-stage">
         <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+        <section id="view-marketing" class="view-pane" role="tabpanel" aria-label="Marketing y video">
+          <header class="view-header"><div><h1>Marketing y video</h1><p class="view-subtitle">Salas, cámaras y pantallas con VDO.Ninja</p></div></header>
+          <div class="glass-card">
+            <div class="card-head"><div><h2>Crear o abrir una sala</h2><p class="card-desc">Elige un identificador y abre la sala de dirección en tu navegador. Allí podrás configurar invitados y contraseñas.</p></div></div>
+            <label class="field-label" for="marketingRoom">Identificador de sala</label>
+            <input class="input" id="marketingRoom" type="text" maxlength="64" autocomplete="off" placeholder="Ej. visualcorp-taller" />
+            <div class="marketing-actions"><button class="btn btn-primary" id="marketingGenerate" type="button">Generar identificador</button><button class="btn btn-ghost" id="marketingDirector" type="button">Abrir dirección de sala</button><button class="btn btn-ghost" id="marketingGuest" type="button">Abrir como participante</button></div>
+            <p class="card-desc">Comparte el identificador solo con quien corresponda. Configura la contraseña en VDO.Ninja antes de invitar.</p>
+          </div>
+          <div class="glass-card"><div class="card-head"><div><h2>Enviar y recibir video</h2><p class="card-desc">Comparte una cámara o pantalla, o abre una fuente para verla o usarla en OBS.</p></div></div>
+            <label class="field-label" for="marketingStream">Identificador de transmisión</label>
+            <input class="input" id="marketingStream" type="text" maxlength="64" autocomplete="off" placeholder="Ej. camara-taller" />
+            <div class="marketing-actions"><button class="btn btn-primary" id="marketingPush" type="button">Transmitir cámara o pantalla</button><button class="btn btn-ghost" id="marketingView" type="button">Recibir transmisión</button><button class="btn btn-ghost" id="marketingCopy" type="button">Copiar enlace para OBS</button></div>
+            <p class="card-desc">El navegador pedirá permiso para usar la cámara, el micrófono o compartir pantalla. Mantén abiertos el emisor y el receptor.</p>
+            <p id="marketingFeedback" role="status" aria-live="polite" class="card-desc"></p>
+          </div>
+          <div class="glass-card"><div class="card-head"><div><h2>Más opciones de VDO.Ninja</h2><p class="card-desc">Accede a la herramienta completa para administrar salas, invitados y fuentes.</p></div></div><button id="marketingHome" class="btn btn-ghost" type="button">Abrir VDO.Ninja</button></div>
+        </section>
 
         <section id="view-daily-print" class="view-pane" role="tabpanel" aria-label="Cola de impresión diaria">
           <header class="view-header">

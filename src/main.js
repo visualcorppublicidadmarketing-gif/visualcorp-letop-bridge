@@ -128,6 +128,7 @@ const PC_USAGE_ROLES = {
   general: 'Oficina / Uso General',
 };
 const EXTERNAL_URL_WHITELIST = [
+  'https://vdo.ninja',
   'https://estebanico.com',
   'https://visualcorp-suite.vercel.app',
   'https://login.tailscale.com',
@@ -682,7 +683,7 @@ const DEFAULT_CONFIG = {
   viewMode: 'admin',
 };
 
-const VALID_VIEW_MODES = ['admin', 'impresor', 'taller', 'inventario', 'disenador'];
+const VALID_VIEW_MODES = ['admin', 'impresor', 'taller', 'inventario', 'disenador', 'marketing'];
 
 function normalizeViewMode(value) {
   const cleaned = String(value || '').trim().toLowerCase();

@@ -504,7 +504,7 @@
     admin: {
       label: 'Admin',
       defaultView: 'control',
-      views: ['control', 'daily-print', 'macros', 'telemetry', 'maintenance', 'hardware', 'network', 'settings'],
+      views: ['control', 'daily-print', 'marketing', 'macros', 'telemetry', 'maintenance', 'hardware', 'network', 'settings'],
     },
     impresor: {
       label: 'Impresor',
@@ -524,7 +524,12 @@
     disenador: {
       label: 'Diseñador Gráfico',
       defaultView: 'network',
-      views: ['network', 'daily-print', 'macros', 'settings'],
+      views: ['network', 'marketing', 'daily-print', 'macros', 'settings'],
+    },
+    marketing: {
+      label: 'Marketing y Video',
+      defaultView: 'marketing',
+      views: ['marketing', 'network', 'daily-print', 'settings'],
     },
   };
 
@@ -2468,6 +2473,48 @@
   }
 
   function bindEvents() {
+    const marketingRoom = document.getElementById('marketingRoom');
+    const marketingStream = document.getElementById('marketingStream');
+    const marketingFeedback = document.getElementById('marketingFeedback');
+    const marketingId = (input) => {
+      const value = input.value.trim();
+      if (!/^[A-Za-z0-9_-]{3,64}$/.test(value)) {
+        marketingFeedback.textContent = 'Usa de 3 a 64 letras, números, guiones o guiones bajos, sin espacios.';
+        input.focus();
+        return null;
+      }
+      return value;
+    };
+    const openMarketing = async (key, input) => {
+      const value = marketingId(input);
+      if (!value) return;
+      const url = new URL('https://vdo.ninja/');
+      url.searchParams.set(key, value);
+      const result = await window.letopBridge.openExternal(url.href);
+      marketingFeedback.textContent = result?.ok ? 'Abierto en tu navegador.' : (result?.message || 'No se pudo abrir VDO.Ninja.');
+    };
+    document.getElementById('marketingGenerate').addEventListener('click', () => {
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      marketingRoom.value = `vc-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+      marketingFeedback.textContent = 'Identificador generado. Abre la dirección de sala para continuar.';
+    });
+    document.getElementById('marketingDirector').addEventListener('click', () => openMarketing('director', marketingRoom));
+    document.getElementById('marketingGuest').addEventListener('click', () => openMarketing('room', marketingRoom));
+    document.getElementById('marketingPush').addEventListener('click', () => openMarketing('push', marketingStream));
+    document.getElementById('marketingView').addEventListener('click', () => openMarketing('view', marketingStream));
+    document.getElementById('marketingCopy').addEventListener('click', async () => {
+      const value = marketingId(marketingStream);
+      if (!value) return;
+      const url = new URL('https://vdo.ninja/');
+      url.searchParams.set('view', value);
+      try { await navigator.clipboard.writeText(url.href); marketingFeedback.textContent = 'Enlace de visualización copiado para pegarlo como fuente de navegador en OBS.'; }
+      catch { marketingFeedback.textContent = `No se pudo copiar. Abre la transmisión y copia la dirección del navegador.`; }
+    });
+    document.getElementById('marketingHome').addEventListener('click', async () => {
+      const result = await window.letopBridge.openExternal('https://vdo.ninja/');
+      marketingFeedback.textContent = result?.ok ? 'Abierto en tu navegador.' : (result?.message || 'No se pudo abrir VDO.Ninja.');
+    });
     els.dailyPrintRefresh.addEventListener('click', async () => {
       try {
         const result = await window.letopBridge.refreshTelemetry();

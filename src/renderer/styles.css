@@ -2221,3 +2221,6 @@ code {
 .daily-print-details dt { color: var(--muted); font-size: 12px; margin-bottom: 5px; }
 .daily-print-details dd { margin: 0; overflow-wrap: anywhere; }
 .daily-print-table td { overflow-wrap: anywhere; }
+
+.marketing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; min-width: 0; max-width: 100%; }
+#view-marketing .glass-card, #view-marketing .input { box-sizing: border-box; max-width: 100%; min-width: 0; }

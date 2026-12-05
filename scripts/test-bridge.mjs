@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.13.0', 'version debe ser 2.13.0');
+  assert.equal(pkg.version, '2.13.1', 'version debe ser 2.13.1');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.13.0', 'package.json debe marcar version 2.13.0');
+  assert.equal(pkgJson.version, '2.13.1', 'package.json debe marcar version 2.13.1');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1250,8 +1250,9 @@ await runTest('Montaje SMB inteligente sin duplicados, modo sin letra y 5 modos 
   assert.equal(mounts.length, 2);
   assert.equal(mounts[1].letter, 'UNC');
 
-  assert.deepEqual(bridgeCore.VALID_VIEW_MODES, ['admin', 'impresor', 'taller', 'inventario', 'disenador']);
+  assert.deepEqual(bridgeCore.VALID_VIEW_MODES, ['admin', 'impresor', 'taller', 'inventario', 'disenador', 'marketing']);
   assert.equal(bridgeCore.normalizeViewMode('DISENADOR'), 'disenador');
+  assert.equal(bridgeCore.normalizeViewMode('marketing'), 'marketing');
   assert.equal(bridgeCore.normalizeViewMode('invalido'), 'admin');
 
   return 'deduplicación SMB, reasignación E-Z, modo UNC sin letra y 5 modos de vista validados';
