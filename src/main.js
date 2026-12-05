@@ -27,6 +27,8 @@ const {
   ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
   detectLocalNetworkSummary,
+  sanitizeCorporateEmail,
+  sanitizeTailscaleAuthKey,
   validateDriveLetter,
   normalizeUncPath,
   getShortcutFolderDir,
@@ -38,6 +40,8 @@ const {
   getLiveSystemMetrics,
   getSystemDriveSpace,
   getTailscaleStatus,
+  runTailscaleUp,
+  waitForTailscaleOnline,
   listActiveSmbMappings,
   getUsedDriveLettersFromSystem,
   mountSmbDrive,
@@ -705,6 +709,7 @@ const DEFAULT_CONFIG = {
   smbMounts: [],
   hotFolders: [],
   viewMode: 'admin',
+  corporateEmail: '',
 };
 
 const VALID_VIEW_MODES = ['admin', 'impresor', 'taller', 'inventario', 'disenador', 'marketing'];
@@ -2936,6 +2941,7 @@ function bootstrap() {
       smbMounts: sanitizeSmbMounts(src.smbMounts),
       hotFolders: sanitizeHotFolders(src.hotFolders),
       viewMode: normalizeViewMode(src.viewMode),
+      corporateEmail: sanitizeCorporateEmail(src.corporateEmail),
     };
   }
 
@@ -10991,6 +10997,99 @@ function bootstrap() {
       } catch (error) {
         appendLog('warn', error.message);
         return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:connect-remote-office', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        if (typeof src.corporateEmail === 'string') {
+          const cleanEmail = sanitizeCorporateEmail(src.corporateEmail);
+          config = { ...config, corporateEmail: cleanEmail };
+          persistConfig(config);
+          emitState();
+        }
+        const rawAuthKey = typeof src.authKey === 'string' ? src.authKey.trim() : '';
+        const cleanAuthKey = rawAuthKey ? sanitizeTailscaleAuthKey(rawAuthKey) : '';
+        if (rawAuthKey && !cleanAuthKey) {
+          return {
+            ok: false,
+            step: 'authkey',
+            message: 'Auth Key inválida. Debe iniciar con tskey-auth-... y no contener espacios.',
+            state: getSnapshot(),
+          };
+        }
+
+        let tsStatus = await getTailscaleStatus({ forceRefresh: true });
+        if (!tsStatus?.installed) {
+          appendLog('info', 'Asistente 1-Clic: instalando Tailscale automáticamente vía WinGet...');
+          const installRes = await installApprovedPackage('tailscale');
+          if (!installRes?.ok) {
+            return {
+              ok: false,
+              step: 'install',
+              message: installRes?.message || 'No se pudo instalar Tailscale automáticamente.',
+              state: getSnapshot(),
+            };
+          }
+          tsStatus = await getTailscaleStatus({ forceRefresh: true });
+        }
+
+        if (!tsStatus?.online) {
+          if (cleanAuthKey) {
+            appendLog('info', 'Asistente 1-Clic: autenticando Tailscale con Auth Key (sin abrir navegador)...');
+            const upRes = await runTailscaleUp({ authKey: cleanAuthKey });
+            if (!upRes?.ok) {
+              return {
+                ok: false,
+                step: 'authkey',
+                message: upRes?.message || 'No se pudo conectar Tailscale con la Auth Key.',
+                state: getSnapshot(),
+              };
+            }
+          } else {
+            appendLog('info', 'Asistente 1-Clic: abriendo inicio de sesión de Tailscale (Google / Visual Corp)...');
+            void runTailscaleUp({});
+            if (isAllowedExternalUrl('https://login.tailscale.com')) {
+              await shell.openExternal('https://login.tailscale.com');
+            }
+          }
+          tsStatus = await waitForTailscaleOnline({ timeoutMs: 65_000, pollIntervalMs: 2500 });
+        }
+
+        if (!tsStatus?.online) {
+          return {
+            ok: false,
+            step: 'login_pending',
+            tailscale: tsStatus,
+            message:
+              'Tailscale quedó instalado pero sigue esperando inicio de sesión. Completa el acceso con Google y vuelve a pulsar Conectar.',
+            state: getSnapshot(),
+          };
+        }
+
+        await reconcileAutoMountShares('connect-remote-office');
+        const cloudMountRes = await autoMountCloudShares({ includeManual: true }).catch(() => ({
+          ok: false,
+          mounted: 0,
+          message: 'Tailscale conectado; sin sucursal emparejada para discos nube.',
+        }));
+        await syncFleetDeviceTelemetry(connectionEpoch).catch(() => {});
+
+        const finalMsg = `Oficina remota conectada (Tailscale ${tsStatus.ip || 'Online'}). ${cloudMountRes?.message || ''}`.trim();
+        appendLog('info', finalMsg);
+        emitState();
+        return {
+          ok: true,
+          step: 'ready',
+          tailscale: tsStatus,
+          mountResult: cloudMountRes,
+          message: finalMsg,
+          state: getSnapshot(),
+        };
+      } catch (error) {
+        appendLog('warn', `Asistente 1-Clic falló: ${error.message}`);
+        return { ok: false, step: 'error', message: error.message, state: getSnapshot() };
       }
     });
 

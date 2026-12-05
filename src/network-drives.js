@@ -46,6 +46,20 @@ function detectLocalNetworkSummary() {
   };
 }
 
+function sanitizeCorporateEmail(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().slice(0, 120);
+  if (!cleaned) return '';
+  if (/[\r\n\s;|&`$"'<>]/.test(cleaned)) return '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned) ? cleaned : '';
+}
+
+function sanitizeTailscaleAuthKey(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned || cleaned.length > 200) return '';
+  if (/[\r\n\s;|&`$"'<>]/.test(cleaned)) return '';
+  return /^tskey-(?:auth|client)-[A-Za-z0-9_-]{8,180}$/.test(cleaned) ? cleaned : '';
+}
+
 function validateDriveLetter(letter, { allowUnc = false } = {}) {
   const raw = String(letter || '').trim().toUpperCase();
   if (allowUnc && raw === 'UNC') return 'UNC';
@@ -302,6 +316,47 @@ function getLiveSystemMetrics() {
 
 let tailscaleCache = { at: 0, value: null };
 let tailscaleInFlight = null;
+
+function invalidateTailscaleCache() {
+  tailscaleCache = { at: 0, value: null };
+}
+
+async function runTailscaleUp({ authKey = '' } = {}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Tailscale CLI automático solo está disponible en Windows.' };
+  }
+  const cleanKey = authKey ? sanitizeTailscaleAuthKey(authKey) : '';
+  if (authKey && !cleanKey) {
+    return { ok: false, message: 'Auth Key inválida. Debe iniciar con tskey-auth-...' };
+  }
+  const args = cleanKey
+    ? ['up', `--authkey=${cleanKey}`, '--unattended']
+    : ['up'];
+  try {
+    await execFileAsync('tailscale', args, {
+      timeout: 25_000,
+      windowsHide: true,
+    });
+    invalidateTailscaleCache();
+    return { ok: true, usedAuthKey: Boolean(cleanKey) };
+  } catch (err) {
+    invalidateTailscaleCache();
+    const rawMsg = String(err?.stderr || err?.message || 'No se pudo iniciar tailscale up.').trim();
+    return { ok: false, usedAuthKey: Boolean(cleanKey), message: rawMsg.slice(0, 220) };
+  }
+}
+
+async function waitForTailscaleOnline({ timeoutMs = 60_000, pollIntervalMs = 2500 } = {}) {
+  const deadline = Date.now() + Math.max(5_000, timeoutMs);
+  while (Date.now() < deadline) {
+    const status = await getTailscaleStatus({ forceRefresh: true });
+    if (status?.online) {
+      return status;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+  }
+  return getTailscaleStatus({ forceRefresh: true });
+}
 
 async function getTailscaleStatus({ forceRefresh = false } = {}) {
   const summary = detectLocalNetworkSummary();
@@ -693,6 +748,8 @@ module.exports = {
   ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
   detectLocalNetworkSummary,
+  sanitizeCorporateEmail,
+  sanitizeTailscaleAuthKey,
   validateDriveLetter,
   normalizeUncPath,
   getShortcutFolderDir,
@@ -706,6 +763,9 @@ module.exports = {
   getLiveSystemMetrics,
   getSystemDriveSpace,
   getTailscaleStatus,
+  invalidateTailscaleCache,
+  runTailscaleUp,
+  waitForTailscaleOnline,
   listActiveSmbMappings,
   getUsedDriveLettersFromSystem,
   saveSmbCredentialLocal,

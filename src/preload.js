@@ -90,6 +90,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
 
   // v2.8.0 Network, Tailscale, SMB Drives, Metrics & Approved Packages
   getNetworkOverview: () => ipcRenderer.invoke('bridge:get-network-overview'),
+  connectRemoteOffice: (payload) => ipcRenderer.invoke('bridge:connect-remote-office', payload),
   setViewMode: (mode) => ipcRenderer.invoke('bridge:set-view-mode', mode),
   openShortcutFolder: () => ipcRenderer.invoke('bridge:open-shortcut-folder'),
   saveSmbMount: (payload) => ipcRenderer.invoke('bridge:save-smb-mount', payload),
@@ -133,6 +134,7 @@ contextBridge.exposeInMainWorld('vcBridge', {
   toggleTts: () => ipcRenderer.invoke('bridge:toggle-tts'),
   addRoutineTemplate: (templateKey) => ipcRenderer.invoke('bridge:add-routine-template', templateKey),
   getNetworkOverview: () => ipcRenderer.invoke('bridge:get-network-overview'),
+  connectRemoteOffice: (payload) => ipcRenderer.invoke('bridge:connect-remote-office', payload),
   setViewMode: (mode) => ipcRenderer.invoke('bridge:set-view-mode', mode),
   openShortcutFolder: () => ipcRenderer.invoke('bridge:open-shortcut-folder'),
   saveSmbMount: (payload) => ipcRenderer.invoke('bridge:save-smb-mount', payload),

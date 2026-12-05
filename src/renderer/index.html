@@ -1307,6 +1307,33 @@
             </div>
           </header>
 
+          <!-- 1-Click Remote Office Setup (Tailscale + W:) -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Conectar Oficina Remota (1 Clic · Tailscale + W:)</h2>
+                <p class="card-desc">Instala Tailscale si falta, conecta con tu correo corporativo de referencia o Auth Key temporal y monta W: automáticamente (sin guardar contraseñas).</p>
+              </div>
+              <span id="remoteOfficeStatusPill" class="pill pill-neutral">Listo</span>
+            </div>
+
+            <form id="remoteOfficeForm" class="smb-form-grid" novalidate>
+              <div class="smb-span-2">
+                <label for="remoteCorpEmailInput" class="field-label">Correo Visual Corp de referencia (sin contraseña · se copia al abrir Tailscale)</label>
+                <input id="remoteCorpEmailInput" type="email" class="input" maxlength="120" placeholder="Ej: taller@visualcorp..." autocomplete="off" />
+              </div>
+              <div class="smb-span-2">
+                <label for="remoteAuthKeyInput" class="field-label">Auth Key temporal de Tailscale (opcional · 0 clics de login, no se guarda)</label>
+                <input id="remoteAuthKeyInput" type="password" class="input" maxlength="200" placeholder="Opcional: tskey-auth-..." autocomplete="off" />
+              </div>
+              <div class="smb-form-actions">
+                <button id="copyCorpEmailBtn" type="button" class="btn btn-small">Copiar correo</button>
+                <button id="connectRemoteOfficeBtn" type="submit" class="btn btn-cyan">Instalar Tailscale, Conectar y Montar W: (1 Clic)</button>
+              </div>
+            </form>
+            <p id="remoteOfficeFeedback" class="card-desc" role="status" aria-live="polite"></p>
+          </div>
+
           <!-- Live Network, Tailscale & System Metrics -->
           <div class="glass-card">
             <div class="card-head">

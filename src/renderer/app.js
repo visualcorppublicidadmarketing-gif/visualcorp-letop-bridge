@@ -349,6 +349,13 @@
     wingetStatusPill: document.getElementById('wingetStatusPill'),
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
     pkgInstallOutput: document.getElementById('pkgInstallOutput'),
+    remoteOfficeForm: document.getElementById('remoteOfficeForm'),
+    remoteOfficeStatusPill: document.getElementById('remoteOfficeStatusPill'),
+    remoteCorpEmailInput: document.getElementById('remoteCorpEmailInput'),
+    remoteAuthKeyInput: document.getElementById('remoteAuthKeyInput'),
+    copyCorpEmailBtn: document.getElementById('copyCorpEmailBtn'),
+    connectRemoteOfficeBtn: document.getElementById('connectRemoteOfficeBtn'),
+    remoteOfficeFeedback: document.getElementById('remoteOfficeFeedback'),
 
     // View 6: Settings
     settingsVersionLabel: document.getElementById('settingsVersionLabel'),
@@ -1779,6 +1786,9 @@
     }
     if (els.deviceNameInput) {
       els.deviceNameInput.value = config.deviceName || '';
+      if (els.remoteCorpEmailInput && !els.remoteCorpEmailInput.value) {
+        els.remoteCorpEmailInput.value = config.corporateEmail || '';
+      }
     }
     els.printerNameInput.value = config.printerName || '';
     els.ripPresetSelect.value = config.ripPresetId || 'custom';
@@ -4096,6 +4106,70 @@
         } finally {
           els.mountAllCloudSharesBtn.disabled = false;
           els.mountAllCloudSharesBtn.textContent = 'Montar todos (Inteligente)';
+        }
+      });
+    }
+
+    if (els.copyCorpEmailBtn) {
+      els.copyCorpEmailBtn.addEventListener('click', async () => {
+        const email = els.remoteCorpEmailInput ? els.remoteCorpEmailInput.value.trim() : '';
+        if (!email) {
+          showToast('Escribe primero el correo Visual Corp de referencia.', 'info');
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(email);
+          showToast(`Correo copiado: ${email}`, 'success');
+        } catch {
+          showToast('No se pudo copiar al portapapeles.', 'error');
+        }
+      });
+    }
+
+    if (els.remoteOfficeForm) {
+      els.remoteOfficeForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!window.letopBridge?.connectRemoteOffice) return;
+        const corporateEmail = els.remoteCorpEmailInput ? els.remoteCorpEmailInput.value.trim() : '';
+        const authKey = els.remoteAuthKeyInput ? els.remoteAuthKeyInput.value.trim() : '';
+        if (corporateEmail && !authKey) {
+          try {
+            await navigator.clipboard.writeText(corporateEmail);
+          } catch {
+            // Ignore clipboard errors
+          }
+        }
+        if (els.connectRemoteOfficeBtn) {
+          els.connectRemoteOfficeBtn.disabled = true;
+          els.connectRemoteOfficeBtn.textContent = 'Conectando oficina remota...';
+        }
+        if (els.remoteOfficeStatusPill) {
+          els.remoteOfficeStatusPill.className = 'pill pill-amber';
+          els.remoteOfficeStatusPill.textContent = 'Procesando...';
+        }
+        if (els.remoteOfficeFeedback) {
+          els.remoteOfficeFeedback.textContent = authKey
+            ? 'Instalando/conectando Tailscale con Auth Key y montando W:...'
+            : 'Verificando Tailscale, copiando correo y abriendo acceso Google...';
+        }
+        try {
+          const res = await window.letopBridge.connectRemoteOffice({ corporateEmail, authKey });
+          if (els.remoteAuthKeyInput) els.remoteAuthKeyInput.value = '';
+          if (res?.state) renderState(res.state);
+          if (els.remoteOfficeStatusPill) {
+            els.remoteOfficeStatusPill.className = `pill ${res?.ok ? 'pill-green' : 'pill-amber'}`;
+            els.remoteOfficeStatusPill.textContent = res?.ok ? 'Conectado' : 'Pendiente';
+          }
+          if (els.remoteOfficeFeedback) {
+            els.remoteOfficeFeedback.textContent = res?.message || '';
+          }
+          showToast(res?.message || 'Proceso finalizado.', res?.ok ? 'success' : 'info');
+          await refreshNetworkOverview();
+        } finally {
+          if (els.connectRemoteOfficeBtn) {
+            els.connectRemoteOfficeBtn.disabled = false;
+            els.connectRemoteOfficeBtn.textContent = 'Instalar Tailscale, Conectar y Montar W: (1 Clic)';
+          }
         }
       });
     }
