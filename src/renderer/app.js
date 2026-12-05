@@ -293,7 +293,13 @@
     hwRecommendationsList: document.getElementById('hwRecommendationsList'),
 
     // View 5.5: Network, SMB Drives & Approved Packages
+    viewModeSelect: document.getElementById('viewModeSelect'),
     refreshNetworkBtn: document.getElementById('refreshNetworkBtn'),
+    freeLettersPill: document.getElementById('freeLettersPill'),
+    openShortcutFolderBtn: document.getElementById('openShortcutFolderBtn'),
+    smbQuickMountBar: document.getElementById('smbQuickMountBar'),
+    smbLettersHint: document.getElementById('smbLettersHint'),
+    smbQuickPeersRow: document.getElementById('smbQuickPeersRow'),
     netTailscalePill: document.getElementById('netTailscalePill'),
     netTailscaleIp: document.getElementById('netTailscaleIp'),
     netTailscaleMeta: document.getElementById('netTailscaleMeta'),
@@ -494,8 +500,44 @@
     ])
   );
 
+  const VIEW_MODES = {
+    admin: {
+      label: 'Admin',
+      defaultView: 'control',
+      views: ['control', 'daily-print', 'macros', 'telemetry', 'maintenance', 'hardware', 'network', 'settings'],
+    },
+    impresor: {
+      label: 'Impresor',
+      defaultView: 'control',
+      views: ['control', 'daily-print', 'macros', 'telemetry', 'maintenance', 'settings'],
+    },
+    taller: {
+      label: 'Taller',
+      defaultView: 'daily-print',
+      views: ['daily-print', 'control', 'maintenance', 'network', 'hardware', 'settings'],
+    },
+    inventario: {
+      label: 'Inventario',
+      defaultView: 'network',
+      views: ['network', 'daily-print', 'hardware', 'settings'],
+    },
+    disenador: {
+      label: 'Diseñador Gráfico',
+      defaultView: 'network',
+      views: ['network', 'daily-print', 'macros', 'settings'],
+    },
+  };
+
   let appState = null;
   let activeView = 'control';
+  let activeViewMode = (() => {
+    try {
+      const saved = String(localStorage.getItem('vc_view_mode') || '').trim().toLowerCase();
+      return VIEW_MODES[saved] ? saved : 'admin';
+    } catch {
+      return 'admin';
+    }
+  })();
   let lastRenderedScreenshotAt = null;
   const renderMemo = {};
   let activeCalibrationTarget = null;
@@ -599,6 +641,30 @@
         autoCaptureInFlight = false;
       }
     }, 6000);
+  }
+
+  function applyViewMode(modeKey, { switchToDefault = false } = {}) {
+    const clean = VIEW_MODES[modeKey] ? modeKey : 'admin';
+    activeViewMode = clean;
+    try {
+      localStorage.setItem('vc_view_mode', clean);
+    } catch {
+      // Ignore storage failures
+    }
+    const modeCfg = VIEW_MODES[clean];
+    const allowed = new Set(modeCfg.views);
+    if (els.viewModeSelect && els.viewModeSelect.value !== clean) {
+      els.viewModeSelect.value = clean;
+    }
+    for (const btn of els.navItems) {
+      const v = btn.dataset.view;
+      const visible = allowed.has(v);
+      btn.classList.toggle('hidden', !visible);
+      btn.setAttribute('aria-hidden', String(!visible));
+    }
+    if (switchToDefault || !allowed.has(activeView)) {
+      setActiveView(modeCfg.defaultView);
+    }
   }
 
   function setActiveView(viewId) {
@@ -1964,6 +2030,12 @@
   function renderState(nextState, { forceForms = false } = {}) {
     if (!nextState) return;
     appState = nextState;
+    if (forceForms) {
+      const serverMode = nextState.config?.viewMode;
+      applyViewMode(VIEW_MODES[serverMode] ? serverMode : activeViewMode, { switchToDefault: true });
+    } else if (nextState.config?.viewMode && VIEW_MODES[nextState.config.viewMode] && nextState.config.viewMode !== activeViewMode) {
+      applyViewMode(nextState.config.viewMode, { switchToDefault: false });
+    }
     renderSidebarAndControl(nextState);
     renderPrinterTargets(nextState.config);
     renderRipPresets(nextState);
@@ -2403,9 +2475,20 @@
       } catch { /* Keep the last observed telemetry visible. */ }
       await refreshDailyPrintLog();
     });
-    // Sidebar view switching
+    // Sidebar view switching & View Mode selector
     for (const btn of els.navItems) {
       btn.addEventListener('click', () => setActiveView(btn.dataset.view));
+    }
+    if (els.viewModeSelect) {
+      els.viewModeSelect.value = activeViewMode;
+      els.viewModeSelect.addEventListener('change', async () => {
+        const nextMode = els.viewModeSelect.value;
+        applyViewMode(nextMode, { switchToDefault: true });
+        showToast(`Vista cambiada a: ${VIEW_MODES[activeViewMode]?.label || activeViewMode}`, 'info');
+        if (window.letopBridge?.setViewMode) {
+          await window.letopBridge.setViewMode(activeViewMode).catch(() => {});
+        }
+      });
     }
 
     for (const input of [
@@ -3933,7 +4016,17 @@
           await refreshNetworkOverview();
         } finally {
           els.mountAllCloudSharesBtn.disabled = false;
-          els.mountAllCloudSharesBtn.textContent = 'Montar todos';
+          els.mountAllCloudSharesBtn.textContent = 'Montar todos (Inteligente)';
+        }
+      });
+    }
+
+    if (els.openShortcutFolderBtn) {
+      els.openShortcutFolderBtn.addEventListener('click', async () => {
+        if (!window.letopBridge?.openShortcutFolder) return;
+        const res = await window.letopBridge.openShortcutFolder();
+        if (!res?.ok) {
+          showToast(res?.message || 'No se pudo abrir la carpeta de accesos.', 'error');
         }
       });
     }
@@ -4148,6 +4241,8 @@
       mounts = [],
       cloudShares = [],
       fleetMessages = [],
+      discoveredPeers = [],
+      freeDriveLetters = [],
       hotFolders = [],
       remotePackagePolling = false,
       winget,
@@ -4247,6 +4342,95 @@
       }
     }
 
+    if (els.freeLettersPill) {
+      const freeCount = Array.isArray(freeDriveLetters) ? freeDriveLetters.length : 0;
+      els.freeLettersPill.className = `pill ${freeCount > 3 ? 'pill-green' : freeCount > 0 ? 'pill-amber' : 'pill-danger'}`;
+      els.freeLettersPill.textContent = `${freeCount}/22 letras libres`;
+    }
+
+    if (els.smbLettersHint) {
+      const freeCount = Array.isArray(freeDriveLetters) ? freeDriveLetters.length : 0;
+      els.smbLettersHint.textContent =
+        freeCount === 0
+          ? 'Todas las letras E:–Z: están ocupadas: los discos nuevos se conectarán automáticamente sin letra en VisualCorp-Discos.'
+          : freeCount <= 3
+            ? `Quedan pocas letras (${freeCount} libres). Puedes usar "Sin letra (Acceso directo)" para discos ilimitados.`
+            : 'Verifica duplicados antes de montar; si una letra está ocupada reasigna otra libre o usa "Sin letra".';
+    }
+
+    if (els.smbLetterSelect && Array.isArray(freeDriveLetters)) {
+      const freeSet = new Set(freeDriveLetters);
+      const currentVal = els.smbLetterSelect.value;
+      for (const opt of els.smbLetterSelect.options) {
+        if (opt.value === 'UNC') {
+          opt.textContent = 'Sin letra (Acceso directo · Ilimitado)';
+          opt.disabled = false;
+        } else {
+          const isFree = freeSet.has(opt.value);
+          opt.textContent = isFree ? opt.value : `${opt.value} (Ocupada · auto-reasigna)`;
+        }
+      }
+      if (!currentVal || (currentVal !== 'UNC' && !freeSet.has(currentVal))) {
+        els.smbLetterSelect.value = freeDriveLetters[0] || 'UNC';
+      }
+    }
+
+    if (els.smbQuickPeersRow) {
+      els.smbQuickPeersRow.innerHTML = '';
+      const hasLan = Array.isArray(network?.lanIps) && network.lanIps.length > 0;
+      const preferTailscale = !hasLan && Boolean(tailscale?.online);
+
+      for (const share of cloudShares.filter((s) => !s.mounted)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'btn btn-small btn-cyan smb-quick-chip';
+        chip.textContent = `+ Montar ${share.resolvedLetter || share.default_letter} · ${share.name || share.share_name}`;
+        chip.addEventListener('click', async () => {
+          chip.disabled = true;
+          try {
+            const res = await window.letopBridge.mountCloudShare({ share, preferTailscale });
+            showToast(res?.message || 'Operación completada.', res?.ok ? 'success' : 'error');
+            await refreshNetworkOverview();
+          } finally {
+            chip.disabled = false;
+          }
+        });
+        els.smbQuickPeersRow.appendChild(chip);
+      }
+
+      const selfHost = String(network?.hostname || '').trim().toLowerCase();
+      for (const peer of discoveredPeers) {
+        const peerHost = String(peer.hostname || '').trim();
+        if (peerHost && peerHost.toLowerCase() === selfHost) continue;
+        const lanIp = Array.isArray(peer.lan_ips) && peer.lan_ips[0] ? String(peer.lan_ips[0]) : '';
+        const hostTarget = preferTailscale ? (peer.tailscale_ip || lanIp || peerHost) : (lanIp || peer.tailscale_ip || peerHost);
+        if (!hostTarget) continue;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'btn btn-small smb-quick-chip';
+        const peerLabel = peer.device_name || peerHost || hostTarget;
+        chip.textContent = `${peer.online ? '● ' : ''}${peerLabel} (\\\\${hostTarget}\\...)`;
+        chip.addEventListener('click', () => {
+          if (els.smbUncInput) {
+            els.smbUncInput.value = `\\\\${hostTarget}\\`;
+            els.smbUncInput.focus();
+          }
+          if (els.smbLabelInput && !els.smbLabelInput.value.trim()) {
+            els.smbLabelInput.value = peerLabel;
+          }
+          showToast(`Ruta prellenada para ${peerLabel}. Escribe el nombre de la carpeta compartida.`, 'info');
+        });
+        els.smbQuickPeersRow.appendChild(chip);
+      }
+
+      if (!els.smbQuickPeersRow.childElementCount) {
+        const emptyHint = document.createElement('span');
+        emptyHint.className = 'meta-muted';
+        emptyHint.textContent = 'Todos los discos nube ya están montados. Usa el formulario inferior para agregar más carpetas.';
+        els.smbQuickPeersRow.appendChild(emptyHint);
+      }
+    }
+
     if (els.smbCountPill) {
       const mountedCount = mounts.filter((m) => m.mounted).length;
       els.smbCountPill.className = mountedCount > 0 ? 'pill pill-green' : 'pill pill-neutral';
@@ -4276,7 +4460,7 @@
           const info = document.createElement('div');
           info.className = 'smb-mount-info';
           const title = document.createElement('strong');
-          const letter = share.resolvedLetter || share.default_letter || 'Z:';
+          const letter = share.activeLetter || share.resolvedLetter || share.default_letter || 'Z:';
           title.textContent = `${letter} · ${share.name || 'Recurso compartido'}`;
           const pathLine = document.createElement('small');
           const parts = [];
@@ -4371,7 +4555,9 @@
           const info = document.createElement('div');
           info.className = 'smb-mount-info';
           const title = document.createElement('strong');
-          title.textContent = `${mount.letter} · ${mount.label || 'Unidad compartida'}`;
+          const displayLetter = mount.activeLetter || mount.letter;
+          const badgePrefix = displayLetter === 'UNC' ? 'Sin letra' : displayLetter;
+          title.textContent = `${badgePrefix} · ${mount.label || 'Unidad compartida'}`;
           const pathLine = document.createElement('small');
           pathLine.textContent = `${mount.uncPath}${mount.username ? ` · usuario ${mount.username}` : ''}${mount.autoMount ? ' · Auto-montar' : ''}`;
           info.appendChild(title);
@@ -4385,14 +4571,17 @@
           statusPill.textContent = mount.mounted ? (mount.activeStatus || 'Montada') : 'Desconectada';
           actions.appendChild(statusPill);
 
+          const mountTarget = mount.letter === 'UNC' ? mount.uncPath : mount.letter;
+          const openTarget = mount.letter === 'UNC' ? mount.uncPath : (mount.activeLetter || mount.letter);
+
           const mountBtn = document.createElement('button');
           mountBtn.type = 'button';
           mountBtn.className = 'btn btn-small btn-cyan';
-          mountBtn.textContent = mount.mounted ? 'Remontar' : 'Montar';
+          mountBtn.textContent = mount.mounted ? 'Verificar / Remontar' : 'Montar';
           mountBtn.addEventListener('click', async () => {
             mountBtn.disabled = true;
             try {
-              const res = await window.letopBridge.mountSmbDrive(mount.letter);
+              const res = await window.letopBridge.mountSmbDrive(mountTarget);
               showToast(res?.message || 'Operación completada.', res?.ok ? 'success' : 'error');
               await refreshNetworkOverview();
             } finally {
@@ -4407,26 +4596,28 @@
             openBtn.className = 'btn btn-small';
             openBtn.textContent = 'Abrir';
             openBtn.addEventListener('click', async () => {
-              const res = await window.letopBridge.openDriveFolder(mount.letter);
+              const res = await window.letopBridge.openDriveFolder(openTarget);
               if (!res?.ok) showToast(res?.message || 'No se pudo abrir la unidad.', 'error');
             });
             actions.appendChild(openBtn);
 
-            const unmountBtn = document.createElement('button');
-            unmountBtn.type = 'button';
-            unmountBtn.className = 'btn btn-small';
-            unmountBtn.textContent = 'Desmontar';
-            unmountBtn.addEventListener('click', async () => {
-              unmountBtn.disabled = true;
-              try {
-                const res = await window.letopBridge.unmountSmbDrive(mount.letter);
-                showToast(res?.message || 'Unidad desmontada.', res?.ok ? 'info' : 'error');
-                await refreshNetworkOverview();
-              } finally {
-                unmountBtn.disabled = false;
-              }
-            });
-            actions.appendChild(unmountBtn);
+            if (openTarget !== 'UNC') {
+              const unmountBtn = document.createElement('button');
+              unmountBtn.type = 'button';
+              unmountBtn.className = 'btn btn-small';
+              unmountBtn.textContent = 'Desmontar';
+              unmountBtn.addEventListener('click', async () => {
+                unmountBtn.disabled = true;
+                try {
+                  const res = await window.letopBridge.unmountSmbDrive(openTarget);
+                  showToast(res?.message || 'Unidad desmontada.', res?.ok ? 'info' : 'error');
+                  await refreshNetworkOverview();
+                } finally {
+                  unmountBtn.disabled = false;
+                }
+              });
+              actions.appendChild(unmountBtn);
+            }
           }
 
           const deleteBtn = document.createElement('button');
@@ -4436,7 +4627,7 @@
           deleteBtn.addEventListener('click', async () => {
             deleteBtn.disabled = true;
             try {
-              const res = await window.letopBridge.deleteSmbMount(mount.letter);
+              const res = await window.letopBridge.deleteSmbMount(mountTarget);
               if (res?.state) renderState(res.state);
               showToast(res?.message || 'Disco quitado.', res?.ok ? 'info' : 'error');
               await refreshNetworkOverview();

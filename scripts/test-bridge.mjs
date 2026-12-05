@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.12.3', 'version debe ser 2.12.3');
+  assert.equal(pkg.version, '2.13.0', 'version debe ser 2.13.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.12.3', 'package.json debe marcar version 2.12.3');
+  assert.equal(pkgJson.version, '2.13.0', 'package.json debe marcar version 2.13.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1227,6 +1227,34 @@ await runTest('Detección de orden en Hot Folders, limpieza RIP >N días, respal
   assert.equal(mainSrc.includes("ipcMain.handle('bridge:clean-stale-rips'"), true);
 
   return 'extractOrderCodeFromFilename, limpieza RIP >15d, respaldo incremental y cola QR v2.12.0 validados';
+});
+
+await runTest('Montaje SMB inteligente sin duplicados, modo sin letra y 5 modos de vista (v2.13.0)', async () => {
+  const netApi = require('../src/network-drives.js');
+
+  const existing = netApi.findExistingMappingForShare({
+    targetUncs: ['\\\\192.168.1.50\\Disenos\\', '\\\\100.80.1.50\\Disenos'],
+    activeMappings: [{ letter: 'Z:', uncPath: '\\\\100.80.1.50\\disenos', status: 'OK' }],
+  });
+  assert.equal(existing?.letter, 'Z:');
+  assert.equal(existing?.healthy, true);
+
+  assert.equal(netApi.findNextAvailableDriveLetter(['C:', 'D:', 'Z:'], 'Z:'), 'Y:');
+  assert.equal(netApi.findNextAvailableDriveLetter(netApi.ALL_ASSIGNABLE_LETTERS, 'Z:'), null);
+
+  const mounts = netApi.sanitizeSmbMounts([
+    { letter: 'Z:', uncPath: '\\\\192.168.1.50\\Disenos', label: 'Disenos' },
+    { letter: 'Y:', uncPath: '\\\\192.168.1.50\\disenos\\', label: 'Duplicado' },
+    { letter: 'UNC', uncPath: '\\\\192.168.1.51\\Archivo', label: 'Archivo Sin Letra' },
+  ]);
+  assert.equal(mounts.length, 2);
+  assert.equal(mounts[1].letter, 'UNC');
+
+  assert.deepEqual(bridgeCore.VALID_VIEW_MODES, ['admin', 'impresor', 'taller', 'inventario', 'disenador']);
+  assert.equal(bridgeCore.normalizeViewMode('DISENADOR'), 'disenador');
+  assert.equal(bridgeCore.normalizeViewMode('invalido'), 'admin');
+
+  return 'deduplicación SMB, reasignación E-Z, modo UNC sin letra y 5 modos de vista validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

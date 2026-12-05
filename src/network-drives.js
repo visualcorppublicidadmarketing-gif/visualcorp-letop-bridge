@@ -1,10 +1,16 @@
 const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const execFileAsync = promisify(execFile);
 
 const RESERVED_DRIVE_LETTERS = new Set(['A', 'B', 'C', 'D']);
+const ALL_ASSIGNABLE_LETTERS = [
+  'Z:', 'Y:', 'X:', 'W:', 'V:', 'U:', 'T:', 'S:', 'R:', 'Q:', 'P:',
+  'O:', 'N:', 'M:', 'L:', 'K:', 'J:', 'I:', 'H:', 'G:', 'F:', 'E:',
+];
 
 function isTailscaleIp(ip) {
   const raw = String(ip || '').trim();
@@ -40,12 +46,77 @@ function detectLocalNetworkSummary() {
   };
 }
 
-function validateDriveLetter(letter) {
-  const cleaned = String(letter || '').trim().toUpperCase().replace(/:$/, '');
+function validateDriveLetter(letter, { allowUnc = false } = {}) {
+  const raw = String(letter || '').trim().toUpperCase();
+  if (allowUnc && raw === 'UNC') return 'UNC';
+  const cleaned = raw.replace(/:$/, '');
   if (!/^[E-Z]$/.test(cleaned) || RESERVED_DRIVE_LETTERS.has(cleaned)) {
     return null;
   }
   return `${cleaned}:`;
+}
+
+function normalizeUncPath(uncPath) {
+  const valid = validateUncPath(uncPath);
+  return valid ? valid.toLowerCase() : '';
+}
+
+function getShortcutFolderDir() {
+  return path.join(os.homedir(), 'VisualCorp-Discos');
+}
+
+function sanitizeShortcutName(label, uncPath) {
+  const fallback = String(uncPath || 'Disco-Red')
+    .replace(/^\\\\/, '')
+    .replace(/[\\/:*?"<>|]+/g, '_');
+  const raw = String(label || '').trim() || fallback;
+  const safe = raw.replace(/[\\/:*?"<>|\r\n]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 64);
+  return safe || 'Disco-Red';
+}
+
+function findExistingMappingForShare({ targetUncs = [], activeMappings = [] } = {}) {
+  const normalizedTargets = new Set(
+    (Array.isArray(targetUncs) ? targetUncs : [])
+      .map((u) => normalizeUncPath(u))
+      .filter(Boolean),
+  );
+  if (!normalizedTargets.size || !Array.isArray(activeMappings)) return null;
+
+  for (const mapping of activeMappings) {
+    if (!mapping || !mapping.uncPath) continue;
+    const normActive = normalizeUncPath(mapping.uncPath);
+    if (!normActive || !normalizedTargets.has(normActive)) continue;
+    const statusStr = String(mapping.status || '').trim();
+    return {
+      letter: String(mapping.letter || '').trim().toUpperCase() || 'UNC',
+      uncPath: mapping.uncPath,
+      status: statusStr || 'OK',
+      healthy: !statusStr || /^ok$/i.test(statusStr),
+    };
+  }
+  return null;
+}
+
+function findNextAvailableDriveLetter(usedLetters, preferredLetter = null) {
+  const usedSet = new Set();
+  if (usedLetters) {
+    for (const item of usedLetters) {
+      const cleaned = String(item || '').trim().toUpperCase().replace(/:$/, '');
+      if (/^[A-Z]$/.test(cleaned)) {
+        usedSet.add(`${cleaned}:`);
+      }
+    }
+  }
+  const preferred = validateDriveLetter(preferredLetter);
+  if (preferred && !usedSet.has(preferred)) {
+    return preferred;
+  }
+  for (const candidate of ALL_ASSIGNABLE_LETTERS) {
+    if (!usedSet.has(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 function validateUncPath(uncPath) {
@@ -128,17 +199,24 @@ function resolveShareUncPath(share, preferTailscale = false) {
 function sanitizeSmbMounts(list) {
   if (!Array.isArray(list)) return [];
   const seenLetters = new Set();
+  const seenUncs = new Set();
   const safe = [];
 
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
-    const letter = validateDriveLetter(raw.letter);
+    const letter = validateDriveLetter(raw.letter, { allowUnc: true });
     const uncPath = validateUncPath(raw.uncPath);
     if (!letter || !uncPath) continue;
-    if (seenLetters.has(letter)) continue;
-    seenLetters.add(letter);
+    const normUnc = normalizeUncPath(uncPath);
+    if (seenUncs.has(normUnc)) continue;
+    if (letter !== 'UNC' && seenLetters.has(letter)) continue;
+    seenUncs.add(normUnc);
+    if (letter !== 'UNC') seenLetters.add(letter);
 
-    const id = String(raw.id || `smb-${letter[0].toLowerCase()}`)
+    const suffix = letter === 'UNC'
+      ? normUnc.replace(/[^a-z0-9]+/g, '-').slice(-24)
+      : letter[0].toLowerCase();
+    const id = String(raw.id || `smb-${suffix}`)
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '')
       .slice(0, 48);
@@ -146,8 +224,8 @@ function sanitizeSmbMounts(list) {
     const username = String(raw.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
 
     safe.push({
-      id: id || `smb-${letter[0].toLowerCase()}`,
-      label: label || `Unidad ${letter}`,
+      id: id || `smb-${suffix}`,
+      label: label || (letter === 'UNC' ? sanitizeShortcutName('', uncPath) : `Unidad ${letter}`),
       letter,
       uncPath,
       username,
@@ -155,7 +233,7 @@ function sanitizeSmbMounts(list) {
       readOnlyHint: raw.readOnlyHint === undefined ? true : Boolean(raw.readOnlyHint),
     });
 
-    if (safe.length >= 12) break;
+    if (safe.length >= 40) break;
   }
 
   return safe;
@@ -361,10 +439,210 @@ async function unmountSmbDrive(letter) {
   }
 }
 
+async function getUsedDriveLettersFromSystem() {
+  const used = new Set(['A:', 'B:', 'C:', 'D:']);
+  if (process.platform !== 'win32') return used;
+  try {
+    const [psRes, activeMappings] = await Promise.all([
+      execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-PSDrive -PSProvider FileSystem | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress',
+        ],
+        { timeout: 6000, windowsHide: true },
+      ).catch(() => ({ stdout: '[]' })),
+      listActiveSmbMappings(),
+    ]);
+    const raw = String(psRes?.stdout || '').trim();
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const name of list) {
+        const cleaned = String(name || '').trim().toUpperCase().replace(/:$/, '');
+        if (/^[A-Z]$/.test(cleaned)) used.add(`${cleaned}:`);
+      }
+    }
+    for (const m of activeMappings) {
+      const cleaned = String(m?.letter || '').trim().toUpperCase().replace(/:$/, '');
+      if (/^[A-Z]$/.test(cleaned)) used.add(`${cleaned}:`);
+    }
+  } catch {
+    // Keep reserved defaults
+  }
+  return used;
+}
+
+async function mountSmbShortcut({ uncPath, label = '', username = '', password = '', shortcutDir = null }) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'El montaje SMB solo está disponible en Windows.' };
+  }
+  const validUnc = validateUncPath(uncPath);
+  if (!validUnc) {
+    return { ok: false, message: 'Ruta UNC inválida. Usa el formato \\\\servidor\\carpeta.' };
+  }
+
+  const host = extractUncHost(validUnc);
+  if (username && password && host) {
+    await saveSmbCredentialLocal(host, username, password);
+  }
+
+  const targetDir = shortcutDir || getShortcutFolderDir();
+  fs.mkdirSync(targetDir, { recursive: true });
+  const shortcutName = sanitizeShortcutName(label, validUnc);
+  const shortcutPath = path.join(targetDir, `${shortcutName}.lnk`);
+
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    'try { New-SmbMapping -RemotePath $env:VC_UNC -Persistent $true -ErrorAction SilentlyContinue | Out-Null } catch {}',
+    'if (-not (Test-Path -LiteralPath $env:VC_UNC)) { throw ("No se pudo acceder a " + $env:VC_UNC) }',
+    '$ws = New-Object -ComObject WScript.Shell',
+    '$sc = $ws.CreateShortcut($env:VC_SHORTCUT_PATH)',
+    '$sc.TargetPath = $env:VC_UNC',
+    '$sc.Description = "Visual Corp Disco Compartido"',
+    '$sc.Save()',
+    'Write-Output "SHORTCUT_READY"',
+  ].join('; ');
+
+  try {
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      timeout: 15000,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        VC_UNC: validUnc,
+        VC_SHORTCUT_PATH: shortcutPath,
+      },
+    });
+    return {
+      ok: true,
+      letter: 'UNC',
+      shortcutMode: true,
+      shortcutPath,
+      uncPath: validUnc,
+      message: `Conectado sin letra en acceso directo (${shortcutName}).`,
+    };
+  } catch (err) {
+    const rawMsg = String(err?.stderr || err?.message || 'No se pudo crear el acceso directo SMB.').trim();
+    return { ok: false, letter: 'UNC', uncPath: validUnc, message: rawMsg.slice(0, 240) };
+  }
+}
+
+async function mountSmbDriveSmart({
+  letter = 'Z:',
+  uncPath,
+  alternateUncs = [],
+  label = '',
+  username = '',
+  password = '',
+  persistent = true,
+  allowAutoLetter = true,
+  allowShortcutFallback = true,
+}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'El montaje SMB solo está disponible en Windows.' };
+  }
+  const validUnc = validateUncPath(uncPath);
+  if (!validUnc) {
+    return { ok: false, message: 'Ruta UNC inválida. Usa el formato \\\\servidor\\carpeta.' };
+  }
+  const requestedLetter = validateDriveLetter(letter, { allowUnc: true }) || 'Z:';
+  const allTargetUncs = [validUnc, ...(Array.isArray(alternateUncs) ? alternateUncs : [])].filter(Boolean);
+
+  const [activeMappings, usedLetters] = await Promise.all([
+    listActiveSmbMappings(),
+    getUsedDriveLettersFromSystem(),
+  ]);
+
+  const existing = findExistingMappingForShare({ targetUncs: allTargetUncs, activeMappings });
+  if (existing && existing.healthy) {
+    return {
+      ok: true,
+      alreadyMounted: true,
+      reused: true,
+      letter: existing.letter,
+      uncPath: existing.uncPath,
+      message:
+        existing.letter === 'UNC'
+          ? `Ya estaba conectado sin letra (${existing.uncPath}).`
+          : `Ya estaba montado en ${existing.letter} (sin duplicar).`,
+    };
+  }
+
+  if (existing && !existing.healthy && existing.letter && existing.letter !== 'UNC') {
+    await unmountSmbDrive(existing.letter).catch(() => {});
+    usedLetters.delete(existing.letter);
+  }
+
+  if (requestedLetter === 'UNC') {
+    return mountSmbShortcut({ uncPath: validUnc, label, username, password });
+  }
+
+  let targetLetter = requestedLetter;
+  let reassignedLetter = false;
+  if (usedLetters.has(requestedLetter)) {
+    if (!allowAutoLetter) {
+      return {
+        ok: false,
+        letter: requestedLetter,
+        uncPath: validUnc,
+        message: `La letra ${requestedLetter} ya está ocupada en esta PC.`,
+      };
+    }
+    const nextFree = findNextAvailableDriveLetter(usedLetters, requestedLetter);
+    if (nextFree) {
+      targetLetter = nextFree;
+      reassignedLetter = true;
+    } else if (allowShortcutFallback) {
+      const scRes = await mountSmbShortcut({ uncPath: validUnc, label, username, password });
+      if (scRes.ok) {
+        return {
+          ...scRes,
+          noFreeLettersFallback: true,
+          message: `Sin letras libres (E:–Z:): conectado sin letra en ${scRes.shortcutPath}.`,
+        };
+      }
+      return scRes;
+    } else {
+      return {
+        ok: false,
+        noFreeLetters: true,
+        message: 'No quedan letras libres (E:–Z:). Activa el modo Sin letra (Acceso directo).',
+      };
+    }
+  }
+
+  const res = await mountSmbDrive({
+    letter: targetLetter,
+    uncPath: validUnc,
+    username,
+    password,
+    persistent,
+  });
+
+  if (res.ok && reassignedLetter) {
+    return {
+      ...res,
+      reassignedLetter: true,
+      originalLetter: requestedLetter,
+      message: `${requestedLetter} estaba ocupada; montado automáticamente en ${targetLetter}.`,
+    };
+  }
+  return res;
+}
+
 module.exports = {
+  ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
   detectLocalNetworkSummary,
   validateDriveLetter,
+  normalizeUncPath,
+  getShortcutFolderDir,
+  sanitizeShortcutName,
+  findExistingMappingForShare,
+  findNextAvailableDriveLetter,
   validateUncPath,
   extractUncHost,
   resolveShareUncPath,
@@ -373,7 +651,10 @@ module.exports = {
   getSystemDriveSpace,
   getTailscaleStatus,
   listActiveSmbMappings,
+  getUsedDriveLettersFromSystem,
   saveSmbCredentialLocal,
   mountSmbDrive,
+  mountSmbShortcut,
+  mountSmbDriveSmart,
   unmountSmbDrive,
 };

@@ -2021,6 +2021,45 @@ code {
   min-width: 0;
 }
 
+.smb-quick-bar {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(15, 23, 42, 0.6);
+}
+
+.smb-quick-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.smb-quick-head strong {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.smb-quick-head small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.smb-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.smb-quick-chip {
+  font-size: 12px;
+  padding: 5px 10px;
+}
+
 .pkg-head-pills {
   display: flex;
   flex-wrap: wrap;

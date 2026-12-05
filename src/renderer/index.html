@@ -30,6 +30,17 @@
           </div>
         </div>
 
+        <div id="sidebarViewModeWrap" class="sidebar-printer-box">
+          <label for="viewModeSelect" class="sidebar-printer-label">Modo de vista</label>
+          <select id="viewModeSelect" class="input select-input input-compact" aria-label="Cambiar modo de vista">
+            <option value="admin">Admin (Completo)</option>
+            <option value="impresor">Impresor (Operación)</option>
+            <option value="taller">Taller (Producción)</option>
+            <option value="inventario">Inventario (Discos)</option>
+            <option value="disenador">Diseñador Gráfico</option>
+          </select>
+        </div>
+
         <div id="sidebarPrinterSwitchWrap" class="sidebar-printer-box">
           <label for="sidebarPrinterSelect" class="sidebar-printer-label">Impresora activa</label>
           <select id="sidebarPrinterSelect" class="input select-input input-compact" aria-label="Cambiar impresora activa"></select>
@@ -1303,7 +1314,7 @@
                 <p class="card-desc">Catálogo central multi-PC (oficina LAN + remoto Tailscale). Las credenciales SMB locales nunca salen de Windows Credential Manager.</p>
               </div>
               <div class="pkg-head-pills">
-                <button id="mountAllCloudSharesBtn" type="button" class="btn btn-small btn-cyan">Montar todos</button>
+                <button id="mountAllCloudSharesBtn" type="button" class="btn btn-small btn-cyan">Montar todos (Inteligente)</button>
                 <span id="cloudSharesCountPill" class="pill pill-neutral">0 en nube</span>
               </div>
             </div>
@@ -1318,14 +1329,26 @@
             <div class="card-head">
               <div>
                 <h2>Discos de red (SMB / Tailscale)</h2>
-                <p class="card-desc">Conecta carpetas compartidas de Windows con letra persistente (E:–Z:). Las contraseñas opcionales se guardan solo en Windows Credential Manager, nunca en texto plano.</p>
+                <p class="card-desc">Verifica si ya está montado antes de conectar (cero duplicados) y reasigna letra o usa acceso directo si se llenan E:–Z:.</p>
               </div>
-              <span id="smbCountPill" class="pill pill-neutral">0 unidades</span>
+              <div class="pkg-head-pills">
+                <span id="freeLettersPill" class="pill pill-neutral">--/22 libres</span>
+                <span id="smbCountPill" class="pill pill-neutral">0 unidades</span>
+                <button id="openShortcutFolderBtn" type="button" class="btn btn-small">Carpeta sin letra</button>
+              </div>
+            </div>
+
+            <div id="smbQuickMountBar" class="smb-quick-bar">
+              <div class="smb-quick-head">
+                <strong>Montaje rápido (1 clic)</strong>
+                <small id="smbLettersHint">Si se agotan las 22 letras (E:–Z:), Bridge usa accesos directos sin letra en VisualCorp-Discos.</small>
+              </div>
+              <div id="smbQuickPeersRow" class="smb-quick-chips"></div>
             </div>
 
             <form id="smbMountForm" class="smb-form-grid" novalidate>
               <div>
-                <label for="smbLetterSelect" class="field-label">Letra</label>
+                <label for="smbLetterSelect" class="field-label">Letra / Modo</label>
                 <select id="smbLetterSelect" class="input">
                   <option value="Z:">Z:</option>
                   <option value="Y:">Y:</option>
@@ -1336,9 +1359,20 @@
                   <option value="T:">T:</option>
                   <option value="S:">S:</option>
                   <option value="R:">R:</option>
+                  <option value="Q:">Q:</option>
+                  <option value="P:">P:</option>
+                  <option value="O:">O:</option>
                   <option value="N:">N:</option>
                   <option value="M:">M:</option>
+                  <option value="L:">L:</option>
+                  <option value="K:">K:</option>
+                  <option value="J:">J:</option>
+                  <option value="I:">I:</option>
+                  <option value="H:">H:</option>
+                  <option value="G:">G:</option>
+                  <option value="F:">F:</option>
                   <option value="E:">E:</option>
+                  <option value="UNC">Sin letra (Acceso directo)</option>
                 </select>
               </div>
               <div class="smb-span-2">

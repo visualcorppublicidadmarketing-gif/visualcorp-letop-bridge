@@ -24,9 +24,13 @@ const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairin
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const {
+  ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
   detectLocalNetworkSummary,
   validateDriveLetter,
+  normalizeUncPath,
+  getShortcutFolderDir,
+  findExistingMappingForShare,
   validateUncPath,
   extractUncHost,
   resolveShareUncPath,
@@ -35,7 +39,9 @@ const {
   getSystemDriveSpace,
   getTailscaleStatus,
   listActiveSmbMappings,
+  getUsedDriveLettersFromSystem,
   mountSmbDrive,
+  mountSmbDriveSmart,
   unmountSmbDrive,
 } = require('./network-drives');
 const {
@@ -673,7 +679,15 @@ const DEFAULT_CONFIG = {
   pendingLanSyncLogs: [],
   smbMounts: [],
   hotFolders: [],
+  viewMode: 'admin',
 };
+
+const VALID_VIEW_MODES = ['admin', 'impresor', 'taller', 'inventario', 'disenador'];
+
+function normalizeViewMode(value) {
+  const cleaned = String(value || '').trim().toLowerCase();
+  return VALID_VIEW_MODES.includes(cleaned) ? cleaned : 'admin';
+}
 
 if (electronModule && app) {
   app.setAppUserModelId(APP_USER_MODEL_ID);
@@ -2111,6 +2125,8 @@ module.exports = {
   VALID_STEP_TYPES,
   ROUTINE_TEMPLATES,
   PC_USAGE_ROLES,
+  VALID_VIEW_MODES,
+  normalizeViewMode,
   WASTE_REASONS,
   DEFAULT_WATCHDOG_KEYWORDS,
   DEFAULT_TELEMETRY_RULES,
@@ -2891,6 +2907,7 @@ function bootstrap() {
         : [],
       smbMounts: sanitizeSmbMounts(src.smbMounts),
       hotFolders: sanitizeHotFolders(src.hotFolders),
+      viewMode: normalizeViewMode(src.viewMode),
     };
   }
 
@@ -10897,35 +10914,83 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:set-view-mode', async (_event, rawMode) => {
+      const nextMode = normalizeViewMode(rawMode);
+      config = { ...config, viewMode: nextMode };
+      persistConfig(config);
+      appendLog('info', `Modo de vista cambiado a: ${nextMode}`);
+      emitState();
+      return { ok: true, viewMode: nextMode, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:open-shortcut-folder', async () => {
+      try {
+        const dir = getShortcutFolderDir();
+        fs.mkdirSync(dir, { recursive: true });
+        const errMsg = await shell.openPath(dir);
+        if (errMsg) return { ok: false, message: errMsg };
+        return { ok: true, message: `Abriendo carpeta de accesos: ${dir}`, dir };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:get-network-overview', async () => {
       try {
-        const [network, tailscale, activeMappings, winget, systemDrive, cloudSharesRaw, fleetMessages] = await Promise.all([
+        const [
+          network,
+          tailscale,
+          activeMappings,
+          usedLettersSet,
+          winget,
+          systemDrive,
+          cloudSharesRaw,
+          fleetMessages,
+          discoveredPeers,
+        ] = await Promise.all([
           Promise.resolve(detectLocalNetworkSummary()),
           getTailscaleStatus(),
           listActiveSmbMappings(),
+          getUsedDriveLettersFromSystem(),
           checkWingetAvailable(),
           getSystemDriveSpace(),
           fetchCloudNetworkShares(),
           fetchFleetMessages(),
+          fetchFleetPeersTelemetry(),
         ]);
         const metrics = getLiveSystemMetrics();
         const configuredMounts = sanitizeSmbMounts(config.smbMounts);
         const mappingByLetter = new Map(activeMappings.map((m) => [m.letter, m]));
+        const freeDriveLetters = ALL_ASSIGNABLE_LETTERS.filter((l) => !usedLettersSet.has(l));
+
         const mounts = configuredMounts.map((mount) => {
-          const active = mappingByLetter.get(mount.letter);
+          const byUnc = findExistingMappingForShare({
+            targetUncs: [mount.uncPath],
+            activeMappings,
+          });
+          const active = byUnc || (mount.letter !== 'UNC' ? mappingByLetter.get(mount.letter) : null);
+          const shortcutFile = path.join(
+            getShortcutFolderDir(),
+            `${mount.label ? String(mount.label).replace(/[\\/:*?"<>|\r\n]+/g, '_') : 'Disco'}.lnk`,
+          );
+          const hasShortcut = mount.letter === 'UNC' && fs.existsSync(shortcutFile);
           return {
             ...mount,
-            mounted: Boolean(active),
+            mounted: Boolean(active) || hasShortcut,
+            activeLetter: byUnc?.letter || (active ? active.letter : null),
             activeRemotePath: active ? active.uncPath : null,
-            activeStatus: active ? active.status : null,
+            activeStatus: active ? active.status : hasShortcut ? 'Acceso directo' : null,
           };
         });
         const cloudShares = (Array.isArray(cloudSharesRaw) ? cloudSharesRaw : []).map((share) => {
           const resolved = resolveShareUncPath(share, false);
-          const active = resolved ? mappingByLetter.get(resolved.letter) : null;
+          const targetUncs = resolved ? [resolved.lanUnc, resolved.tailscaleUnc, resolved.primaryUnc].filter(Boolean) : [];
+          const byUnc = findExistingMappingForShare({ targetUncs, activeMappings });
+          const active = byUnc || (resolved ? mappingByLetter.get(resolved.letter) : null);
           return {
             ...share,
             resolvedLetter: resolved ? resolved.letter : share.default_letter,
+            activeLetter: byUnc?.letter || (active ? active.letter : null),
             lanUnc: resolved ? resolved.lanUnc : null,
             tailscaleUnc: resolved ? resolved.tailscaleUnc : null,
             mounted: Boolean(active),
@@ -10942,6 +11007,10 @@ function bootstrap() {
           mounts,
           cloudShares,
           fleetMessages,
+          discoveredPeers,
+          freeDriveLetters,
+          usedDriveLettersCount: usedLettersSet.size,
+          shortcutFolderDir: getShortcutFolderDir(),
           hotFolders: sanitizeHotFolders(config.hotFolders),
           remotePackagePolling: Boolean(supabaseClient && isUuid(config.deviceId)),
           activeMappings,
@@ -11148,76 +11217,101 @@ function bootstrap() {
     ipcMain.handle('bridge:save-smb-mount', async (_event, payload = {}) => {
       try {
         const src = payload && typeof payload === 'object' ? payload : {};
-        const letter = validateDriveLetter(src.letter);
+        const requestedLetter = validateDriveLetter(src.letter, { allowUnc: true }) || 'Z:';
         const uncPath = validateUncPath(src.uncPath);
-        if (!letter) {
-          return { ok: false, message: 'Letra inválida. Elige una letra entre E: y Z:.' };
-        }
         if (!uncPath) {
           return { ok: false, message: 'Ruta UNC inválida. Usa \\\\servidor-o-ip\\carpeta.' };
         }
-        const existing = sanitizeSmbMounts(config.smbMounts).filter((item) => item.letter !== letter);
-        const nextMount = {
-          id: `smb-${letter[0].toLowerCase()}`,
-          label: String(src.label || '').trim().slice(0, 80) || `Unidad ${letter}`,
-          letter,
-          uncPath,
-          username: String(src.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96),
-          autoMount: src.autoMount === undefined ? true : Boolean(src.autoMount),
-          readOnlyHint: src.readOnlyHint === undefined ? true : Boolean(src.readOnlyHint),
-        };
-        const updatedMounts = sanitizeSmbMounts([...existing, nextMount]);
-        const nextConfig = { ...config, smbMounts: updatedMounts };
-        config = nextConfig;
-        persistConfig(config);
+        const label = String(src.label || '').trim().slice(0, 80) || (requestedLetter === 'UNC' ? 'Acceso directo SMB' : `Unidad ${requestedLetter}`);
+        const username = String(src.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
+        const autoMount = src.autoMount === undefined ? true : Boolean(src.autoMount);
+        const readOnlyHint = src.readOnlyHint === undefined ? true : Boolean(src.readOnlyHint);
 
-        let mountRes = { ok: true, message: `Disco ${letter} guardado.` };
+        let mountRes = { ok: true, letter: requestedLetter, message: `Disco ${requestedLetter} guardado.` };
         if (src.mountNow !== false) {
-          mountRes = await mountSmbDrive({
-            letter,
+          mountRes = await mountSmbDriveSmart({
+            letter: requestedLetter,
             uncPath,
-            username: nextMount.username,
+            label,
+            username,
             password: typeof src.password === 'string' ? src.password : '',
-            persistent: nextMount.autoMount,
+            persistent: autoMount,
+            allowAutoLetter: true,
+            allowShortcutFallback: true,
           });
         }
-        appendLog(mountRes.ok ? 'info' : 'warn', `Disco SMB ${letter} (${uncPath}): ${mountRes.message}`);
+
+        const effectiveLetter = validateDriveLetter(mountRes.letter, { allowUnc: true }) || requestedLetter;
+        const normUnc = normalizeUncPath(uncPath);
+        const existing = sanitizeSmbMounts(config.smbMounts).filter(
+          (item) => normalizeUncPath(item.uncPath) !== normUnc && (effectiveLetter === 'UNC' || item.letter !== effectiveLetter),
+        );
+        const suffix =
+          effectiveLetter === 'UNC'
+            ? normUnc.replace(/[^a-z0-9]+/g, '-').slice(-24)
+            : effectiveLetter[0].toLowerCase();
+        const nextMount = {
+          id: `smb-${suffix}`,
+          label: label || (effectiveLetter === 'UNC' ? 'Acceso directo SMB' : `Unidad ${effectiveLetter}`),
+          letter: effectiveLetter,
+          uncPath,
+          username,
+          autoMount,
+          readOnlyHint,
+        };
+        const updatedMounts = sanitizeSmbMounts([...existing, nextMount]);
+        config = { ...config, smbMounts: updatedMounts };
+        persistConfig(config);
+
+        appendLog(mountRes.ok ? 'info' : 'warn', `Disco SMB ${effectiveLetter} (${uncPath}): ${mountRes.message}`);
         emitState();
-        return { ok: mountRes.ok, message: mountRes.message, state: getSnapshot() };
+        return { ...mountRes, ok: mountRes.ok, message: mountRes.message, state: getSnapshot() };
       } catch (error) {
         appendLog('warn', error.message);
         return { ok: false, message: error.message, state: getSnapshot() };
       }
     });
 
-    ipcMain.handle('bridge:delete-smb-mount', async (_event, rawLetter) => {
+    ipcMain.handle('bridge:delete-smb-mount', async (_event, target) => {
       try {
-        const letter = validateDriveLetter(rawLetter);
-        if (!letter) return { ok: false, message: 'Letra de unidad inválida.' };
-        const nextMounts = sanitizeSmbMounts(config.smbMounts).filter((item) => item.letter !== letter);
+        const raw = String(target || '').trim();
+        const letter = validateDriveLetter(raw);
+        const normUnc = normalizeUncPath(raw);
+        const nextMounts = sanitizeSmbMounts(config.smbMounts).filter((item) => {
+          if (letter && item.letter === letter) return false;
+          if (normUnc && normalizeUncPath(item.uncPath) === normUnc) return false;
+          if (raw && item.id === raw) return false;
+          return true;
+        });
         config = { ...config, smbMounts: nextMounts };
         persistConfig(config);
-        appendLog('info', `Configuración de disco SMB ${letter} eliminada.`);
+        appendLog('info', `Configuración de disco SMB (${raw}) eliminada.`);
         emitState();
-        return { ok: true, message: `Disco ${letter} eliminado de la lista.`, state: getSnapshot() };
+        return { ok: true, message: `Disco eliminado de la lista.`, state: getSnapshot() };
       } catch (error) {
         return { ok: false, message: error.message, state: getSnapshot() };
       }
     });
 
-    ipcMain.handle('bridge:mount-smb-drive', async (_event, rawLetter) => {
+    ipcMain.handle('bridge:mount-smb-drive', async (_event, target) => {
       try {
-        const letter = validateDriveLetter(rawLetter);
-        if (!letter) return { ok: false, message: 'Letra de unidad inválida.' };
-        const entry = sanitizeSmbMounts(config.smbMounts).find((item) => item.letter === letter);
-        if (!entry) return { ok: false, message: `No existe configuración guardada para ${letter}.` };
-        const res = await mountSmbDrive({
+        const raw = String(target || '').trim();
+        const letter = validateDriveLetter(raw);
+        const normUnc = normalizeUncPath(raw);
+        const entry = sanitizeSmbMounts(config.smbMounts).find(
+          (item) => (letter && item.letter === letter) || (normUnc && normalizeUncPath(item.uncPath) === normUnc) || item.id === raw,
+        );
+        if (!entry) return { ok: false, message: `No existe configuración guardada para ${raw}.` };
+        const res = await mountSmbDriveSmart({
           letter: entry.letter,
           uncPath: entry.uncPath,
+          label: entry.label,
           username: entry.username,
           persistent: entry.autoMount,
+          allowAutoLetter: true,
+          allowShortcutFallback: true,
         });
-        appendLog(res.ok ? 'info' : 'warn', `Montar ${letter}: ${res.message}`);
+        appendLog(res.ok ? 'info' : 'warn', `Montar ${entry.letter}: ${res.message}`);
         return res;
       } catch (error) {
         return { ok: false, message: error.message };
@@ -11234,16 +11328,25 @@ function bootstrap() {
       }
     });
 
-    ipcMain.handle('bridge:open-drive-folder', async (_event, rawLetter) => {
-      const letter = validateDriveLetter(rawLetter);
-      if (!letter) return { ok: false, message: 'Letra de unidad inválida.' };
-      const targetPath = `${letter}\\`;
-      if (!fs.existsSync(targetPath)) {
-        return { ok: false, message: `La unidad ${letter} no está montada o accesible todavía.` };
+    ipcMain.handle('bridge:open-drive-folder', async (_event, target) => {
+      const raw = String(target || '').trim();
+      const letter = validateDriveLetter(raw);
+      if (letter) {
+        const targetPath = `${letter}\\`;
+        if (!fs.existsSync(targetPath)) {
+          return { ok: false, message: `La unidad ${letter} no está montada o accesible todavía.` };
+        }
+        const errMsg = await shell.openPath(targetPath);
+        if (errMsg) return { ok: false, message: errMsg };
+        return { ok: true, message: `Abriendo ${targetPath}` };
       }
-      const errMsg = await shell.openPath(targetPath);
-      if (errMsg) return { ok: false, message: errMsg };
-      return { ok: true, message: `Abriendo ${targetPath}` };
+      const validUnc = validateUncPath(raw);
+      if (validUnc) {
+        const errMsg = await shell.openPath(validUnc);
+        if (errMsg) return { ok: false, message: errMsg };
+        return { ok: true, message: `Abriendo ${validUnc}` };
+      }
+      return { ok: false, message: 'Letra o ruta UNC inválida.' };
     });
 
     ipcMain.handle('bridge:install-approved-package', async (_event, packageId) => {
@@ -11268,6 +11371,24 @@ function bootstrap() {
         return { ok: false, message: error.message };
       }
     });
+  }
+
+  async function fetchFleetPeersTelemetry() {
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+      return [];
+    }
+    try {
+      const { data, error } = await supabaseClient
+        .from('fleet_device_telemetry')
+        .select('device_id,device_name,hostname,lan_ips,tailscale_ip,online')
+        .eq('organization_id', config.organizationId)
+        .eq('branch_id', config.branchId)
+        .order('online', { ascending: false });
+      if (error || !Array.isArray(data)) return [];
+      return data;
+    } catch {
+      return [];
+    }
   }
 
   async function fetchCloudNetworkShares() {
@@ -11299,12 +11420,17 @@ function bootstrap() {
     const password = typeof options.password === 'string' ? options.password : '';
     const persistent = options.persistent === undefined ? resolved.autoMount : Boolean(options.persistent);
 
-    let res = await mountSmbDrive({
+    const alternateUncs = [resolved.lanUnc, resolved.tailscaleUnc].filter(Boolean);
+    let res = await mountSmbDriveSmart({
       letter: resolved.letter,
       uncPath: resolved.primaryUnc,
+      alternateUncs,
+      label: resolved.label,
       username,
       password,
       persistent,
+      allowAutoLetter: true,
+      allowShortcutFallback: true,
     });
 
     if (!res.ok && resolved.fallbackUnc) {
@@ -11312,16 +11438,20 @@ function bootstrap() {
         'info',
         `Montaje primario ${resolved.primaryUnc} falló; intentando ruta alterna ${resolved.fallbackUnc}...`,
       );
-      res = await mountSmbDrive({
+      res = await mountSmbDriveSmart({
         letter: resolved.letter,
         uncPath: resolved.fallbackUnc,
+        alternateUncs,
+        label: resolved.label,
         username,
         password,
         persistent,
+        allowAutoLetter: true,
+        allowShortcutFallback: true,
       });
     }
 
-    appendLog(res.ok ? 'info' : 'warn', `Disco nube ${resolved.letter} (${resolved.label}): ${res.message}`);
+    appendLog(res.ok ? 'info' : 'warn', `Disco nube ${res.letter || resolved.letter} (${resolved.label}): ${res.message}`);
     return res;
   }
 
@@ -11335,7 +11465,6 @@ function bootstrap() {
       getTailscaleStatus(),
       Promise.resolve(detectLocalNetworkSummary()),
     ]);
-    const mountedLetters = new Set(activeMappings.map((m) => m.letter));
     const candidates = shares.filter((share) => includeManual || share.auto_mount);
     const hasLan = Array.isArray(network?.lanIps) && network.lanIps.length > 0;
     const preferTailscale = !hasLan && Boolean(tailscale?.online);
@@ -11347,13 +11476,21 @@ function bootstrap() {
       if (isQuitting) break;
       const resolved = resolveShareUncPath(share, preferTailscale);
       if (!resolved) continue;
-      if (!includeManual && mountedLetters.has(resolved.letter)) {
+      const already = findExistingMappingForShare({
+        targetUncs: [resolved.lanUnc, resolved.tailscaleUnc, resolved.primaryUnc].filter(Boolean),
+        activeMappings,
+      });
+      if (already && already.healthy) {
         skipped += 1;
         continue;
       }
       const res = await mountResolvedCloudShare(share, { preferTailscale });
-      if (res.ok) mounted += 1;
-      else failed += 1;
+      if (res.ok) {
+        if (res.alreadyMounted) skipped += 1;
+        else mounted += 1;
+      } else {
+        failed += 1;
+      }
     }
 
     const summary = `Discos nube: ${mounted} montados, ${skipped} ya conectados, ${failed} con error.`;
@@ -12080,11 +12217,14 @@ function bootstrap() {
       const autoMounts = sanitizeSmbMounts(config.smbMounts).filter((item) => item.autoMount);
       for (const item of autoMounts) {
         if (isQuitting) break;
-        const res = await mountSmbDrive({
+        const res = await mountSmbDriveSmart({
           letter: item.letter,
           uncPath: item.uncPath,
+          label: item.label,
           username: item.username,
           persistent: true,
+          allowAutoLetter: true,
+          allowShortcutFallback: true,
         }).catch((err) => ({ ok: false, message: err?.message || 'error' }));
         appendLog(res.ok ? 'info' : 'warn', `Auto-montaje ${item.letter}: ${res.message}`);
       }
