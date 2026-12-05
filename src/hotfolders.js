@@ -291,14 +291,98 @@ function syncBackupFolderIncremental(sourceDir, destDir) {
   };
 }
 
+function extractMeasureFromFilename(filename) {
+  const match = String(filename || '').match(
+    /(?:^|[^0-9])(\d{1,4}(?:[.,]\d{1,2})?)\s*[xX×]\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(cm|mm|m)?(?:[^A-Za-z0-9]|$)/,
+  );
+  if (!match) return null;
+  const unit = match[3] ? ` ${match[3].toLowerCase()}` : '';
+  return `${match[1]} × ${match[2]}${unit}`;
+}
+
+function isSafeReadOnlyBrowseDir(dirPath) {
+  const raw = String(dirPath || '').trim();
+  if (!raw || raw.length > 260) return false;
+  const resolved = path.resolve(raw).replace(/[\\/]+$/, '').toLowerCase();
+  if (!resolved) return false;
+  if (
+    resolved.includes(':\\windows') ||
+    resolved.includes(':\\program files') ||
+    resolved.includes(':\\programdata') ||
+    resolved.includes(':\\system volume information')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function listRecentShareFiles(dirPath = 'W:\\', limit = 30) {
+  if (!isSafeReadOnlyBrowseDir(dirPath) || !fs.existsSync(dirPath)) {
+    return { ok: false, dirPath, files: [], message: `Carpeta ${dirPath} no accesible o desconectada.` };
+  }
+  const maxItems = Math.max(1, Math.min(60, Number(limit) || 30));
+  const collected = [];
+  let scanned = 0;
+
+  const walk = (currentDir, relPrefix, depth) => {
+    if (depth > 1 || scanned >= 500) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (scanned >= 500) break;
+      scanned += 1;
+      if (entry.name.startsWith('~$') || entry.name.startsWith('.')) continue;
+      const full = path.join(currentDir, entry.name);
+      const rel = relPrefix ? `${relPrefix}\\${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (depth < 1) walk(full, rel, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || !isPrintDesignFile(entry.name)) continue;
+      try {
+        const stat = fs.statSync(full);
+        collected.push({
+          name: entry.name,
+          relPath: rel,
+          sizeBytes: Number(stat.size || 0),
+          modifiedAt: new Date(stat.mtimeMs).toISOString(),
+          mtimeMs: stat.mtimeMs,
+          detectedOrderCode: extractOrderCodeFromFilename(entry.name),
+          filenameMeasure: extractMeasureFromFilename(entry.name),
+        });
+      } catch {
+        // Ignore unreadable file
+      }
+    }
+  };
+
+  walk(dirPath, '', 0);
+  collected.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const files = collected.slice(0, maxItems).map(({ mtimeMs: _m, ...rest }) => rest);
+  return {
+    ok: true,
+    dirPath,
+    count: files.length,
+    files,
+    message: `${files.length} archivo(s) recientes listados desde ${dirPath}.`,
+  };
+}
+
 module.exports = {
   PRINT_DESIGN_EXTENSIONS,
   isPrintDesignFile,
   sanitizeHotFolders,
   HotFolderWatcher,
   extractOrderCodeFromFilename,
+  extractMeasureFromFilename,
   isSafeMaintenanceDir,
+  isSafeReadOnlyBrowseDir,
   scanStaleRipFiles,
   cleanStaleRipFiles,
   syncBackupFolderIncremental,
+  listRecentShareFiles,
 };

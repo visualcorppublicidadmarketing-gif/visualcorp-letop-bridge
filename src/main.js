@@ -62,6 +62,7 @@ const {
   scanStaleRipFiles,
   cleanStaleRipFiles,
   syncBackupFolderIncremental,
+  listRecentShareFiles,
 } = require('./hotfolders');
 
 const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : WebSocket;
@@ -93,7 +94,7 @@ const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
 const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
   'focus_app', 'inspect_app', 'capture_screenshot', 'bridge_diagnostics', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
-  'pc_cleanup', 'pc_power', 'wake_lan',
+  'pc_cleanup', 'pc_power', 'wake_lan', 'reconnect_cloud_shares', 'list_w_files',
 ]);
 const VALID_REMOTE_SOURCES = new Set([
   'web', 'android-button', 'android-volume-1x', 'android-volume-2x', 'android-volume-3x',
@@ -419,17 +420,29 @@ function parseTelemetryWithRules(lines, rawRules = {}) {
   const metersRx = compile(rules.metersRegex, DEFAULT_TELEMETRY_RULES.metersRegex);
   const progressRx = compile(rules.progressRegex, DEFAULT_TELEMETRY_RULES.progressRegex);
 
+  const cleanLines = (Array.isArray(lines) ? lines : []).map((l) => String(l || '').trim()).filter(Boolean);
+  const printExpSettings = parsePrintExpTelemetry(cleanLines.join('\n'), { allowAdjacentValues: false });
+
   const inkReadings = [];
   const metersReadings = [];
-  let progressPercent = null;
+  let progressPercent =
+    typeof printExpSettings?.printProgress?.value === 'number' && Number.isFinite(printExpSettings.printProgress.value)
+      ? Math.round(printExpSettings.printProgress.value)
+      : null;
+  let progressReliable = progressPercent !== null;
   let jobFile = null;
-  let printSpeed = null;
-  let printDirection = null;
-  let xMarginMm = null;
+  let printSpeed = printExpSettings?.printSpeed?.value || null;
+  let printDirection = printExpSettings?.printDirect?.value || null;
+  let xMarginMm =
+    typeof printExpSettings?.xMargin?.value === 'number' && Number.isFinite(printExpSettings.xMargin.value)
+      ? printExpSettings.xMargin.unit === 'cm'
+        ? printExpSettings.xMargin.value * 10
+        : printExpSettings.xMargin.unit === 'm'
+          ? printExpSettings.xMargin.value * 1000
+          : printExpSettings.xMargin.value
+      : null;
 
-  for (const rawLine of Array.isArray(lines) ? lines : []) {
-    const line = String(rawLine || '').trim();
-    if (!line) continue;
+  for (const line of cleanLines) {
     if (inkRx && inkRx.test(line)) inkReadings.push(line);
     if (metersRx && metersRx.test(line)) metersReadings.push(line);
     if (progressPercent === null && progressRx) {
@@ -439,6 +452,7 @@ function parseTelemetryWithRules(lines, rawRules = {}) {
         const num = Math.round(Number(candidate));
         if (Number.isFinite(num) && num >= 0 && num <= 100) {
           progressPercent = num;
+          progressReliable = /(progreso|avance|progress|copia|print\s*progress)/i.test(line) || !/[.,]\d/.test(candidate);
         }
       }
     }
@@ -473,7 +487,17 @@ function parseTelemetryWithRules(lines, rawRules = {}) {
       }
     }
   }
-  return { inkReadings, metersReadings, progressPercent, jobFile, printSpeed, printDirection, xMarginMm };
+  return {
+    inkReadings,
+    metersReadings,
+    progressPercent,
+    progressReliable,
+    printExpSettings,
+    jobFile,
+    printSpeed,
+    printDirection,
+    xMarginMm,
+  };
 }
 
 function computePresenceSignature(payload) {
@@ -7582,6 +7606,55 @@ function bootstrap() {
       return;
     }
 
+    if (action === 'reconnect_cloud_shares') {
+      const mountRes = await autoMountCloudShares({ includeManual: true });
+      await syncFleetDeviceTelemetry(epoch).catch(() => {});
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'reconnect_cloud_shares',
+        label: 'Reconectar discos de red (W: / nube)',
+        ok: Boolean(mountRes?.ok),
+        message: mountRes?.message || 'Reconexión de discos ejecutada.',
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(mountRes?.ok),
+        message: mountRes?.message || 'Reconexión de discos ejecutada.',
+        mounted: Number(mountRes?.mounted || 0),
+        skipped: Number(mountRes?.skipped || 0),
+        failed: Number(mountRes?.failed || 0),
+      });
+      return;
+    }
+
+    if (action === 'list_w_files') {
+      const requestedDir = typeof command.dirPath === 'string' && command.dirPath.trim() ? command.dirPath.trim() : 'W:\\';
+      const scanRes = listRecentShareFiles(requestedDir, Number(command.limit || 30));
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'list_w_files',
+        label: 'Explorar archivos recientes en W:',
+        ok: Boolean(scanRes?.ok),
+        message: scanRes?.message || 'Listado completado.',
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(scanRes?.ok),
+        message: scanRes?.message || 'Listado completado.',
+        dirPath: scanRes?.dirPath || requestedDir,
+        files: Array.isArray(scanRes?.files) ? scanRes.files : [],
+      });
+      return;
+    }
+
     if (action === 'pc_cleanup') {
       const includeRecycleBin = Boolean(command.includeRecycleBin);
       const cleanRes = await runSafeCleanup({ includeRecycleBin });
@@ -11369,6 +11442,17 @@ function bootstrap() {
         return { ...res, state: getSnapshot() };
       } catch (error) {
         appendLog('warn', error.message);
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:generate-qr-svg', async (_event, text) => {
+      try {
+        const clean = String(text || '').trim().slice(0, 500);
+        if (!clean) return { ok: false, message: 'Texto vacío para QR.' };
+        const svg = generateQrSvgSync(clean);
+        return { ok: Boolean(svg), svg };
+      } catch (error) {
         return { ok: false, message: error.message };
       }
     });

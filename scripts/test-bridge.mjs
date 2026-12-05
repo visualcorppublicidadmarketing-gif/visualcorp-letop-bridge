@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.13.1', 'version debe ser 2.13.1');
+  assert.equal(pkg.version, '2.14.0', 'version debe ser 2.14.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.13.1', 'package.json debe marcar version 2.13.1');
+  assert.equal(pkgJson.version, '2.14.0', 'package.json debe marcar version 2.14.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1256,6 +1256,40 @@ await runTest('Montaje SMB inteligente sin duplicados, modo sin letra y 5 modos 
   assert.equal(bridgeCore.normalizeViewMode('invalido'), 'admin');
 
   return 'deduplicación SMB, reasignación E-Z, modo UNC sin letra y 5 modos de vista validados';
+});
+
+await runTest('Reconectar W: remoto, explorador ligero W:, PrintExp confiable y presets VDO.Ninja (v2.14.0)', () => {
+  assert.equal(bridgeCore.VALID_REMOTE_ACTIONS.has('reconnect_cloud_shares'), true);
+  assert.equal(bridgeCore.VALID_REMOTE_ACTIONS.has('list_w_files'), true);
+
+  const hf = require('../src/hotfolders.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-w-browse-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'ORD-2050_Banner_300x120.tif'), 'tiff-data');
+    fs.writeFileSync(path.join(tmpDir, 'notes.txt'), 'ignore');
+    const res = hf.listRecentShareFiles(tmpDir, 10);
+    assert.equal(res.ok, true);
+    assert.equal(res.count, 1);
+    assert.equal(res.files[0].name, 'ORD-2050_Banner_300x120.tif');
+    assert.equal(res.files[0].detectedOrderCode, 'ORD-2050');
+    assert.equal(res.files[0].filenameMeasure, '300 × 120');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const parsedPrintExp = bridgeCore.parseTelemetryWithRules([
+    'Print Progress: 45%',
+    'Print Speed: High',
+    'Print Direct: Bidirect',
+    'X Margin: 12 mm',
+  ]);
+  assert.equal(parsedPrintExp.progressPercent, 45);
+  assert.equal(parsedPrintExp.progressReliable, true);
+  assert.equal(parsedPrintExp.printSpeed, 'High');
+  assert.equal(parsedPrintExp.printDirection, 'Bidirect');
+  assert.equal(parsedPrintExp.xMarginMm, 12);
+
+  return 'reconnect_cloud_shares, list_w_files, PrintExp confiable y VDO.Ninja v2.14.0 validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);

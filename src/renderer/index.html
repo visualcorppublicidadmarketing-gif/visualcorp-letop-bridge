@@ -169,6 +169,21 @@
         <section id="view-marketing" class="view-pane" role="tabpanel" aria-label="Marketing y video">
           <header class="view-header"><div><h1>Marketing y video</h1><p class="view-subtitle">Salas, cámaras y pantallas con VDO.Ninja</p></div></header>
           <div class="glass-card">
+            <div class="card-head"><div><h2>Presets rápidos de Taller y Soporte (1 clic + QR)</h2><p class="card-desc">Genera al instante un enlace QR para que el celular del taller transmita hacia OBS o soporte técnico sin escribir códigos.</p></div></div>
+            <div class="marketing-actions">
+              <button class="btn btn-cyan" id="marketingPresetTaller" type="button">Cámara Taller → OBS</button>
+              <button class="btn btn-amber" id="marketingPresetSoporte" type="button">Soporte Cabezal / Error (QR)</button>
+              <button class="btn btn-ghost" id="marketingPresetReel" type="button">Reel de Producción</button>
+            </div>
+            <div id="marketingQrWrap" class="hidden" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;">
+              <div id="marketingQrSvg" style="width:136px;height:136px;background:#fff;padding:8px;border-radius:10px;"></div>
+              <div style="display:grid;gap:6px;min-width:0;flex:1;">
+                <strong id="marketingQrTitle">Escanea con el celular para transmitir</strong>
+                <small id="marketingQrObsUrl" class="meta-muted" style="word-break:break-all;"></small>
+              </div>
+            </div>
+          </div>
+          <div class="glass-card">
             <div class="card-head"><div><h2>Crear o abrir una sala</h2><p class="card-desc">Elige un identificador y abre la sala de dirección en tu navegador. Allí podrás configurar invitados y contraseñas.</p></div></div>
             <label class="field-label" for="marketingRoom">Identificador de sala</label>
             <input class="input" id="marketingRoom" type="text" maxlength="64" autocomplete="off" placeholder="Ej. visualcorp-taller" />

@@ -2515,6 +2515,39 @@
       const result = await window.letopBridge.openExternal('https://vdo.ninja/');
       marketingFeedback.textContent = result?.ok ? 'Abierto en tu navegador.' : (result?.message || 'No se pudo abrir VDO.Ninja.');
     });
+
+    const marketingQrWrap = document.getElementById('marketingQrWrap');
+    const marketingQrSvg = document.getElementById('marketingQrSvg');
+    const marketingQrTitle = document.getElementById('marketingQrTitle');
+    const marketingQrObsUrl = document.getElementById('marketingQrObsUrl');
+    const activateMarketingPreset = async (prefix, label) => {
+      const bytes = new Uint8Array(6);
+      crypto.getRandomValues(bytes);
+      const streamId = `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+      if (marketingStream) marketingStream.value = streamId;
+      if (marketingRoom) marketingRoom.value = streamId;
+      const pushUrl = `https://vdo.ninja/?push=${encodeURIComponent(streamId)}`;
+      const viewUrl = `https://vdo.ninja/?view=${encodeURIComponent(streamId)}`;
+      try {
+        await navigator.clipboard.writeText(viewUrl);
+      } catch {
+        // Ignore clipboard denial
+      }
+      if (window.letopBridge?.generateQrSvg && marketingQrWrap && marketingQrSvg) {
+        const qrRes = await window.letopBridge.generateQrSvg(pushUrl).catch(() => null);
+        if (qrRes?.ok && qrRes.svg) {
+          marketingQrSvg.innerHTML = qrRes.svg;
+          marketingQrWrap.classList.remove('hidden');
+          marketingQrWrap.style.display = 'flex';
+        }
+      }
+      if (marketingQrTitle) marketingQrTitle.textContent = `${label} · Escanea con el celular para transmitir`;
+      if (marketingQrObsUrl) marketingQrObsUrl.textContent = `OBS / Receptor (?view): ${viewUrl}`;
+      marketingFeedback.textContent = `${label} listo (${streamId}). Enlace OBS copiado y QR generado.`;
+    };
+    document.getElementById('marketingPresetTaller')?.addEventListener('click', () => void activateMarketingPreset('vc-taller', 'Cámara Taller → OBS'));
+    document.getElementById('marketingPresetSoporte')?.addEventListener('click', () => void activateMarketingPreset('vc-soporte', 'Soporte Cabezal / Error'));
+    document.getElementById('marketingPresetReel')?.addEventListener('click', () => void activateMarketingPreset('vc-reel', 'Reel de Producción'));
     els.dailyPrintRefresh.addEventListener('click', async () => {
       try {
         const result = await window.letopBridge.refreshTelemetry();

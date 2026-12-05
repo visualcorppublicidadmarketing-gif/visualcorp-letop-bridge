@@ -108,6 +108,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   openDriveFolder: (target) => ipcRenderer.invoke('bridge:open-drive-folder', target),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
 
+  generateQrSvg: (text) => ipcRenderer.invoke('bridge:generate-qr-svg', text),
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -149,4 +150,5 @@ contextBridge.exposeInMainWorld('vcBridge', {
   unmountSmbDrive: (letter) => ipcRenderer.invoke('bridge:unmount-smb-drive', letter),
   openDriveFolder: (target) => ipcRenderer.invoke('bridge:open-drive-folder', target),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
+  generateQrSvg: (text) => ipcRenderer.invoke('bridge:generate-qr-svg', text),
 });
