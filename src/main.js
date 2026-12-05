@@ -21,6 +21,8 @@ const { createClient } = require('@supabase/supabase-js');
 const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
+const { createDailyPrintLog } = require('./daily-print-log');
+const { parsePrintExpTelemetry } = require('./printexp-parser');
 const {
   isTailscaleIp,
   detectLocalNetworkSummary,
@@ -84,11 +86,20 @@ const STEP_TYPES_WITHOUT_TARGET = new Set([
 const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
 const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
-  'focus_app', 'inspect_app', 'capture_screenshot', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
+  'focus_app', 'inspect_app', 'capture_screenshot', 'bridge_diagnostics', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
   'pc_cleanup', 'pc_power', 'wake_lan',
 ]);
 const VALID_REMOTE_SOURCES = new Set([
   'web', 'android-button', 'android-volume-1x', 'android-volume-2x', 'android-volume-3x',
+]);
+const REMOTE_SCREENSHOT_MAX_LENGTH = 480000;
+const RIP_CONTROL_LABELS = new Set([
+  'print', 'start print', 'test print', 'start', 'pause', 'resume', 'continue', 'stop', 'cancel', 'reset',
+  'clean', 'cleaning', 'head cleaning', 'nozzle check', 'nozzle test', 'home', 'feed', 'load', 'unload',
+  'print settings', 'speed', 'ink', 'imprimir', 'iniciar', 'pausa', 'pausar', 'continuar', 'reanudar',
+  'detener', 'cancelar', 'limpieza', 'limpiar', 'prueba de inyectores', 'velocidad', 'tinta',
+  'job size', 'print progress', 'print length', 'print time', 'print speed', 'print direct',
+  'x margin', 'x pos', 'job history list', 'print job list',
 ]);
 const PRESENCE_INTERVAL_MS = 10000;
 const PRESENCE_HEARTBEAT_MS = 25000;
@@ -6196,6 +6207,11 @@ function bootstrap() {
 
   async function collectTelemetry() {
     ensureDailyMetricsReset();
+    const observationTarget = {
+      printerId: String(config.activePrinterTargetId || config.targetId || config.printerId || ''),
+      printerName: String(config.printerName || ''),
+      profileId: String(config.activeProgramProfileId || ''),
+    };
     let winTele = {
       windowTitle: appStatus.title || null,
       processName: appStatus.processName || null,
@@ -6220,7 +6236,16 @@ function bootstrap() {
         10000
       );
       if (res && res.ok) {
-        const progressPercent = typeof res.progressPercent === 'number' ? res.progressPercent : null;
+        const isPrintExp = config.ripPresetId === 'printexp_hoson';
+        const printExpDetails = isPrintExp && res.found ? parsePrintExpTelemetry((res.visibleControlTexts || []).join('\n')) : null;
+        if (!isPrintExp && res.found && observationTarget.printerId && observationTarget.printerId === String(config.activePrinterTargetId || config.targetId || config.printerId || '') && observationTarget.profileId === String(config.activeProgramProfileId || '')) {
+          try {
+            getDailyPrintLog().observe({ ...observationTarget, captureState: 'captured', telemetry: res });
+          } catch (error) {
+            appendLog('warn', `No se pudo guardar la observación de impresión: ${error.message}`);
+          }
+        }
+        const progressPercent = !isPrintExp && typeof res.progressPercent === 'number' ? res.progressPercent : null;
         let etaMinutes = null;
         if (progressPercent !== null && progressPercent > 0 && progressPercent < 100) {
           const nowMs = Date.now();
@@ -6247,6 +6272,7 @@ function bootstrap() {
         winTele = {
           windowTitle: res.windowTitle || null,
           processName: res.processName || null,
+          printExpDetails,
           activeJobTitle: res.activeJobTitle || res.windowTitle || null,
           detectedStatusText: res.detectedStatusText || (res.found ? 'Listo' : 'Sin señal'),
           progressPercent,
@@ -6514,7 +6540,28 @@ function bootstrap() {
     return { ok: true, alerts, activeAlert };
   }
 
-  async function executeSequenceById(sequenceId, { operatorName = 'PC Local', source = 'pc' } = {}) {
+  async function capturePrinterScreenshot(remoteTarget = null) {
+    if (!remoteTarget) return callWin32({ mode: 'screenshot' }, 12000);
+    if (!remoteTarget.processName) {
+      return { ok: false, message: 'Configura el proceso del RIP en el perfil para solicitar una captura.' };
+    }
+    const shot = await callWin32({ ...remoteTarget, mode: 'screenshot_window' }, 12000);
+    if (!shot?.ok) {
+      const message = shot?.code === 'rip_unavailable'
+        ? 'La ventana del RIP configurado no está abierta o está minimizada.'
+        : 'Windows no pudo obtener una captura aislada de la ventana RIP.';
+      return { ok: false, message };
+    }
+    if (shot.source !== 'window' || !shot.screenshotDataUrl?.startsWith('data:image/jpeg;base64,')) {
+      return { ok: false, message: 'Windows no pudo obtener una captura aislada de la ventana RIP.' };
+    }
+    if (shot.screenshotDataUrl.length > REMOTE_SCREENSHOT_MAX_LENGTH) {
+      return { ok: false, message: 'La captura excede el límite de transferencia.' };
+    }
+    return shot;
+  }
+
+  async function executeSequenceById(sequenceId, { operatorName = 'PC Local', source = 'pc', remoteTarget = null } = {}) {
     const seq = (config.macroSequences || []).find((s) => s.id === sequenceId);
     if (!seq) {
       return { ok: false, message: `Secuencia "${sequenceId}" no encontrada.` };
@@ -6549,9 +6596,9 @@ function bootstrap() {
         } else if (step.type === 'focus_app') {
           stepRes = await callWin32({ mode: 'focus' }, 10000);
         } else if (step.type === 'capture_screenshot') {
-          const shotRes = await callWin32({ mode: 'screenshot' }, 12000);
+          const shotRes = await capturePrinterScreenshot(remoteTarget);
           if (shotRes?.ok && shotRes?.screenshotDataUrl) {
-            lastScreenshot = {
+            capturedScreenshot = {
               screenshotDataUrl: shotRes.screenshotDataUrl,
               width: shotRes.width || 0,
               height: shotRes.height || 0,
@@ -6559,7 +6606,7 @@ function bootstrap() {
               source: shotRes.source || 'window',
               capturedAt: shotRes.capturedAt || new Date().toISOString(),
             };
-            capturedScreenshot = lastScreenshot;
+            if (!remoteTarget) lastScreenshot = capturedScreenshot;
             stepRes = { ok: true, message: `Captura lista (${shotRes.width}×${shotRes.height}px).` };
           } else {
             stepRes = { ok: false, message: shotRes?.message || 'No se pudo capturar la ventana.' };
@@ -6623,9 +6670,9 @@ function bootstrap() {
                 } else {
                   sessionClicks += 1;
                   await sleep(350);
-                  const shotRes = await callWin32({ mode: 'screenshot' }, 12000);
+                  const shotRes = await capturePrinterScreenshot(remoteTarget);
                   if (shotRes?.ok && shotRes?.screenshotDataUrl) {
-                    lastScreenshot = {
+                    capturedScreenshot = {
                       screenshotDataUrl: shotRes.screenshotDataUrl,
                       width: shotRes.width || 0,
                       height: shotRes.height || 0,
@@ -6633,7 +6680,7 @@ function bootstrap() {
                       source: shotRes.source || 'window',
                       capturedAt: shotRes.capturedAt || new Date().toISOString(),
                     };
-                    capturedScreenshot = lastScreenshot;
+                    if (!remoteTarget) lastScreenshot = capturedScreenshot;
                     stepRes = { ok: true, message: `Pausa y captura listas (${shotRes.width}×${shotRes.height}px).` };
                   } else {
                     stepRes = { ok: true, message: 'Pausa ejecutada (captura no disponible).' };
@@ -6743,7 +6790,7 @@ function bootstrap() {
     }
   }
 
-  async function executeMacroById(macroId, { operatorName = 'PC Local', source = 'pc' } = {}) {
+  async function executeMacroById(macroId, { operatorName = 'PC Local', source = 'pc', remoteTarget = null } = {}) {
     const id = String(macroId || '').trim();
     const macro = (config.customMacros || []).find((m) => m.id === id);
     if (!macro) {
@@ -6786,9 +6833,9 @@ function bootstrap() {
           } else {
             sessionClicks += 1;
             await sleep(350);
-            const shotRes = await enqueueWin32Action(() => callWin32({ mode: 'screenshot' }, 12000));
+            const shotRes = await enqueueWin32Action(() => capturePrinterScreenshot(remoteTarget));
             if (shotRes?.ok && shotRes?.screenshotDataUrl) {
-              lastScreenshot = {
+              const screenshot = {
                 screenshotDataUrl: shotRes.screenshotDataUrl,
                 width: shotRes.width || 0,
                 height: shotRes.height || 0,
@@ -6796,13 +6843,14 @@ function bootstrap() {
                 source: shotRes.source || 'window',
                 capturedAt: shotRes.capturedAt || new Date().toISOString(),
               };
+              if (!remoteTarget) lastScreenshot = screenshot;
               result = {
                 ok: true,
                 screenshotDataUrl: shotRes.screenshotDataUrl,
                 screenshotAvailable: true,
                 width: shotRes.width || 0,
                 height: shotRes.height || 0,
-                capturedAt: lastScreenshot.capturedAt,
+                capturedAt: screenshot.capturedAt,
                 message: `Pausa ejecutada y captura lista (${shotRes.width}×${shotRes.height}px).`,
               };
             } else {
@@ -7101,49 +7149,18 @@ function bootstrap() {
 
   async function sendAck(epoch, payload, { skipDurableUpdate = false } = {}) {
     if (epoch !== connectionEpoch) return;
-    let screenshotDataUrl = typeof payload.screenshotDataUrl === 'string' ? payload.screenshotDataUrl : '';
-    if (screenshotDataUrl.length > 900 * 1024) {
-      screenshotDataUrl = '';
-      payload = { ...payload, ok: false, screenshotAvailable: false, message: 'La captura excede el límite seguro de transferencia.' };
+    const stored = {};
+    for (const key of [
+      'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
+      'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
+      'screenshotAvailable', 'diagnosticsAvailable', 'inspectionAvailable',
+      'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
+      'freedMb', 'filesDeleted', 'foldersCleaned',
+    ]) {
+      if (payload[key] !== undefined && payload[key] !== null) stored[key] = payload[key];
     }
-    if (screenshotDataUrl && activeRemoteCommandId && realtimeChannel) {
-      try {
-        const sent = await realtimeChannel.send({
-          type: 'broadcast',
-          event: 'screenshot',
-          payload: {
-            commandId: activeRemoteCommandId,
-            screenshotDataUrl,
-            width: Number(payload.width || 0),
-            height: Number(payload.height || 0),
-            capturedAt: String(payload.capturedAt || new Date().toISOString()),
-            printerId: activeRemoteCommandTarget?.printerId || config.printerId,
-            targetId: activeRemoteCommandTarget?.targetId || config.targetId || null,
-            branchId: config.branchId || null,
-            deviceId: config.deviceId,
-          },
-        });
-        if ((typeof sent === 'string' && sent !== 'ok') || (sent?.status && sent.status !== 'ok')) {
-          throw new Error(`Realtime respondió ${typeof sent === 'string' ? sent : sent.status}.`);
-        }
-      } catch (error) {
-        appendLog('error', `No se pudo enviar la captura efímera: ${error.message}`);
-        screenshotDataUrl = '';
-        payload = { ...payload, ok: false, screenshotAvailable: false, message: 'No se pudo enviar la captura efímera.' };
-      }
-    }
+    if (typeof stored.message === 'string') stored.message = stored.message.slice(0, 1800);
     if (!skipDurableUpdate && activeRemoteCommandId && supabaseClient) {
-      const stored = {};
-      for (const key of [
-        'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
-        'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
-        'screenshotAvailable', 'width', 'height', 'capturedAt',
-        'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
-        'freedMb', 'filesDeleted', 'foldersCleaned',
-      ]) {
-        if (payload[key] !== undefined && payload[key] !== null) stored[key] = payload[key];
-      }
-      if (typeof stored.message === 'string') stored.message = stored.message.slice(0, 1800);
       const saved = await transitionDurableCommand(activeRemoteCommandId, ['running', 'delivered'], {
         status: payload.ok ? 'succeeded' : 'failed',
         acknowledged_at: new Date().toISOString(),
@@ -7152,18 +7169,9 @@ function bootstrap() {
       }, epoch);
       if (!saved) appendLog('error', `No se pudo guardar el ACK durable para ${activeRemoteCommandId}.`);
     }
-    if (!realtimeChannel) return;
+    if (epoch !== connectionEpoch || !realtimeChannel) return;
     try {
-      const acknowledgement = {};
-      for (const key of [
-        'id', 'commandId', 'action', 'macroId', 'sequenceId', 'triggerId', 'ok', 'message',
-        'processingMs', 'completedSteps', 'totalSteps', 'appRunning', 'letopRunning', 'uipiBlocked',
-        'screenshotAvailable', 'width', 'height', 'capturedAt',
-        'overallScore', 'healthGrade', 'needsUpgrade', 'recommendationsCount',
-        'freedMb', 'filesDeleted', 'foldersCleaned',
-      ]) {
-        if (payload[key] !== undefined && payload[key] !== null) acknowledgement[key] = payload[key];
-      }
+      const acknowledgement = { ...stored };
       if (typeof acknowledgement.message === 'string') acknowledgement.message = acknowledgement.message.slice(0, 500);
       await realtimeChannel.send({
         type: 'broadcast',
@@ -7184,6 +7192,103 @@ function bootstrap() {
     } catch (error) {
       appendLog('error', `Error enviando confirmación ack: ${error.message}`);
     }
+  }
+
+  async function publishCommandEvidence(epoch, rpc, payload) {
+    if (epoch !== connectionEpoch || !supabaseClient || !isUuid(activeRemoteCommandId)) return false;
+    try {
+      const { data, error } = await supabaseClient.rpc(rpc, { p_command_id: activeRemoteCommandId, ...payload });
+      if (error || data !== true) {
+        appendLog('warn', `Respuesta rechazada para ${activeRemoteCommandId} (${error?.code || 'sin confirmación'}).`);
+      }
+      return epoch === connectionEpoch && !error && data === true;
+    } catch {
+      appendLog('warn', `No se pudo publicar la respuesta privada para ${activeRemoteCommandId}.`);
+      return false;
+    }
+  }
+
+  function publishCommandScreenshot(epoch, shot) {
+    return publishCommandEvidence(epoch, 'publish_printer_screenshot', {
+      p_data_url: shot.screenshotDataUrl,
+      p_width: shot.width,
+      p_height: shot.height,
+      p_captured_at: shot.capturedAt,
+    });
+  }
+
+  async function measureWin32Diagnostics(options) {
+    const workerOk = await ensureWin32Worker(options);
+    const samples = [];
+    let diagRes = null;
+    for (let i = 0; i < 3; i += 1) {
+      const startedAt = Date.now();
+      const result = await enqueueWin32Action(() => callWin32({ mode: 'diagnostics' }, 8000));
+      if (result?.ok) {
+        samples.push(Math.max(0, Date.now() - startedAt));
+        diagRes = result;
+      }
+    }
+    const avgLatencyMs = samples.length
+      ? Math.round(samples.reduce((sum, sample) => sum + sample, 0) / samples.length)
+      : null;
+    return { workerOk, samples, diagRes, avgLatencyMs };
+  }
+
+  async function collectRemoteBridgeDiagnostics(remoteTarget) {
+    const startedAt = Date.now();
+    const calibrated = getCalibratedSummary();
+    const telemetryRulesValid = validateTelemetryRules(config.telemetryRules).ok;
+    const { workerOk, samples, diagRes, avgLatencyMs } = await measureWin32Diagnostics();
+    const status = await enqueueWin32Action(() => callWin32({ ...remoteTarget, mode: 'status_rip' }, 8000));
+    return {
+      version: 1,
+      measuredAt: new Date().toISOString(),
+      durationMs: Math.max(0, Date.now() - startedAt),
+      workerActive: Boolean(workerOk && workerReady),
+      workerSamplesMs: samples,
+      workerAvgLatencyMs: avgLatencyMs,
+      bridgeElevated: Boolean(diagRes?.bridgeElevated ?? status?.bridgeElevated),
+      targetElevated: Boolean(status?.isElevated),
+      uipiBlocked: Boolean(status?.uipiBlocked),
+      dpiAware: Boolean(diagRes?.dpiAware),
+      multiMonitorNegativeOrigin: Boolean(diagRes?.multiMonitorNegativeOrigin),
+      targetFound: Boolean(status?.found),
+      playCalibrated: calibrated.play,
+      pauseResumeCalibrated: calibrated.pause_resume,
+      cancelCalibrated: calibrated.cancel,
+      telemetryRulesValid,
+      supabaseState,
+      bridgeVersion: app.getVersion(),
+      realtimeSubscribed: realtimeChannel?.state === 'joined',
+    };
+  }
+
+  function buildRemoteInspection(result) {
+    const capturedAt = Date.parse(result.capturedAt);
+    const coordinate = (value) => Math.min(32768, Math.max(-32768, Math.round(Number(value) || 0)));
+    const dimension = (value) => Math.max(0, coordinate(value));
+    const controls = (Array.isArray(result.controls) ? result.controls : []).slice(0, 120).map((control) => {
+      const label = String(control.text || '').replace(/&/g, '').trim().replace(/:$/, '').trim().toLowerCase();
+      const className = String(control.className || '').trim();
+      return {
+        className: /^[A-Za-z0-9_.+# -]{0,80}$/.test(className) ? className : '',
+        controlId: Math.min(2147483647, Math.max(-2147483648, Math.round(Number(control.controlId) || 0))),
+        relX: coordinate(control.relX),
+        relY: coordinate(control.relY),
+        width: dimension(control.width),
+        height: dimension(control.height),
+        visible: control.visible === true,
+        label: RIP_CONTROL_LABELS.has(label) ? label : '',
+      };
+    });
+    return {
+      version: 1,
+      capturedAt: Number.isFinite(capturedAt) ? new Date(capturedAt).toISOString() : new Date().toISOString(),
+      width: dimension(result.window?.clientWidth),
+      height: dimension(result.window?.clientHeight),
+      controls,
+    };
   }
 
   function recordCommandId(id) {
@@ -7327,9 +7432,15 @@ function bootstrap() {
       .trim()
       .slice(0, 40);
     const sourceLabel = String(command.source || command.requestedBy || 'remoto').trim().slice(0, 30);
+    const remoteTarget = getTargetProfileParams();
+    if (!remoteTarget.processName) {
+      const preset = RIP_PRESETS.find((item) => item.id === config.ripPresetId);
+      remoteTarget.processName = path.win32.parse(remoteTarget.exePath).name || preset?.targetProfile?.processName || '';
+    }
+    const privateEvidence = command.source === 'web';
     appendLog('info', `Comando recibido (${operatorName} · ${sourceLabel}): "${action || 'desconocido'}"`);
 
-    if (action !== 'ping' && action !== 'capture_screenshot' && config.soundOnCommand) {
+    if (!['ping', 'capture_screenshot', 'bridge_diagnostics', 'inspect_app'].includes(action) && config.soundOnCommand) {
       try {
         shell.beep();
       } catch {
@@ -7363,19 +7474,12 @@ function bootstrap() {
     }
 
     if (action === 'capture_screenshot') {
-      const res = await enqueueWin32Action(() => callWin32({ mode: 'screenshot' }, 12000));
-      const ok = Boolean(res?.ok && res?.screenshotDataUrl);
-      if (ok) {
-        lastScreenshot = {
-          screenshotDataUrl: res.screenshotDataUrl,
-          width: res.width || 0,
-          height: res.height || 0,
-          bytes: res.bytes || 0,
-          source: res.source || 'window',
-          capturedAt: res.capturedAt || new Date().toISOString(),
-        };
-        emitState();
-      }
+      const res = await enqueueWin32Action(() => capturePrinterScreenshot(remoteTarget));
+      const ok = Boolean(res?.ok && await publishCommandScreenshot(epoch, res));
+      const message = ok
+        ? 'Captura de la ventana RIP disponible.'
+        : (res?.ok ? 'No se pudo publicar la captura privada.' : String(res?.message || 'No se pudo capturar la ventana RIP.'));
+      recordAudit({ operatorName, source: sourceLabel, action, label: 'Captura de la ventana RIP', ok, message });
       await sendAck(epoch, {
         processingMs: Math.max(0, Date.now() - commandStartedAt),
         id: commandId || undefined,
@@ -7383,12 +7487,24 @@ function bootstrap() {
         action,
         ok,
         screenshotAvailable: ok,
-        width: ok ? res.width : 0,
-        height: ok ? res.height : 0,
-        capturedAt: ok ? res.capturedAt : new Date().toISOString(),
-        message: ok
-          ? `Captura lista (${res.width}×${res.height}px).`
-          : String(res?.message || 'No se pudo capturar la ventana.'),
+        message,
+      });
+      return;
+    }
+
+    if (action === 'bridge_diagnostics') {
+      const diagnostics = await collectRemoteBridgeDiagnostics(remoteTarget);
+      const ok = await publishCommandEvidence(epoch, 'publish_printer_diagnostics', { p_diagnostics: diagnostics });
+      const message = ok ? 'Diagnóstico de controles disponible.' : 'No se pudo publicar el diagnóstico privado.';
+      recordAudit({ operatorName, source: sourceLabel, action, label: 'Diagnóstico de controles', ok, message });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId,
+        commandId,
+        action,
+        ok,
+        diagnosticsAvailable: ok,
+        message,
       });
       return;
     }
@@ -7527,7 +7643,8 @@ function bootstrap() {
 
     if (action === 'run_sequence') {
       const sequenceId = String(command.sequenceId || command.targetId || '').trim();
-      const seqResult = await executeSequenceById(sequenceId, { operatorName, source: sourceLabel });
+      const seqResult = await executeSequenceById(sequenceId, { operatorName, source: sourceLabel, remoteTarget });
+      const screenshotAvailable = Boolean(seqResult.screenshotDataUrl && privateEvidence && await publishCommandScreenshot(epoch, seqResult));
       if (seqResult.ok) {
         notifyRendererTts(`Secuencia ${seqResult.label} ejecutada por ${operatorName}`);
       }
@@ -7542,15 +7659,7 @@ function bootstrap() {
         completedSteps: seqResult.completedSteps || 0,
         totalSteps: seqResult.totalSteps || 0,
         uipiBlocked: Boolean(seqResult.uipiBlocked),
-        ...(seqResult.screenshotDataUrl
-          ? {
-              screenshotDataUrl: seqResult.screenshotDataUrl,
-              screenshotAvailable: true,
-              width: seqResult.width || 0,
-              height: seqResult.height || 0,
-              capturedAt: seqResult.capturedAt || new Date().toISOString(),
-            }
-          : {}),
+        screenshotAvailable,
         message: seqResult.message,
       });
       await publishPresence(epoch);
@@ -7653,15 +7762,14 @@ function bootstrap() {
     }
 
     if (action === 'inspect_app') {
-      const res = await enqueueWin32Action(() => callWin32({ mode: 'inspect_app' }, 15000));
-      const ok = Boolean(res?.ok);
-      const controlsCount = Number.isFinite(Number(res?.controlsCount))
-        ? Math.max(0, Math.min(2000, Math.round(Number(res.controlsCount))))
-        : 0;
+      const res = await enqueueWin32Action(() => callWin32({ ...remoteTarget, mode: 'inspect_rip' }, 15000));
+      const inspection = res?.ok ? buildRemoteInspection(res) : null;
+      const ok = Boolean(inspection && await publishCommandEvidence(epoch, 'publish_printer_inspection', { p_inspection: inspection }));
       const message = ok
-        ? `Inspección completada (${controlsCount} controles detectados).`
-        : String(res?.message || 'No se pudo inspeccionar la aplicación.');
+        ? 'Inspección de la ventana RIP disponible.'
+        : (inspection ? 'No se pudo publicar la inspección privada.' : 'No se pudo inspeccionar la ventana del RIP configurado.');
       appendLog(ok ? 'info' : 'warn', `Acción "inspect_app": ${message}`);
+      recordAudit({ operatorName, source: sourceLabel, action, label: 'Inspección de la ventana RIP', ok, message });
       await sendAck(epoch, {
         processingMs: Math.max(0, Date.now() - commandStartedAt),
         id: commandId || undefined,
@@ -7669,14 +7777,15 @@ function bootstrap() {
         action,
         ok,
         message,
-          controlsCount,
+        inspectionAvailable: ok,
       });
       return;
     }
 
     if (action === 'custom_macro') {
       const macroId = String(command.macroId || '').trim();
-      const macroRes = await executeMacroById(macroId, { operatorName, source: sourceLabel });
+      const macroRes = await executeMacroById(macroId, { operatorName, source: sourceLabel, remoteTarget });
+      const screenshotAvailable = Boolean(macroRes.screenshotDataUrl && privateEvidence && await publishCommandScreenshot(epoch, macroRes));
       await sendAck(epoch, {
         processingMs: Math.max(0, Date.now() - commandStartedAt),
         id: commandId || undefined,
@@ -7685,15 +7794,7 @@ function bootstrap() {
         macroId,
         ok: Boolean(macroRes.ok),
         uipiBlocked: Boolean(macroRes.uipiBlocked),
-        ...(macroRes.screenshotDataUrl
-          ? {
-              screenshotDataUrl: macroRes.screenshotDataUrl,
-              screenshotAvailable: Boolean(macroRes.screenshotAvailable),
-              width: macroRes.width || 0,
-              height: macroRes.height || 0,
-              capturedAt: macroRes.capturedAt || new Date().toISOString(),
-            }
-          : {}),
+        screenshotAvailable,
         ...(macroRes.freedMb !== undefined
           ? {
               freedMb: macroRes.freedMb,
@@ -8405,6 +8506,9 @@ function bootstrap() {
       const sourceIdentityCheck = validateDurableCommandSourceIdentity(row);
       if (!sourceIdentityCheck.ok) invalidMessage = sourceIdentityCheck.message;
       else if (!VALID_REMOTE_ACTIONS.has(actionKey)) invalidMessage = 'La acción de la orden no está permitida.';
+      else if (['capture_screenshot', 'bridge_diagnostics', 'inspect_app'].includes(actionKey) && row.source !== 'web') {
+        invalidMessage = 'Esta evidencia privada se solicita desde el panel web.';
+      }
       else if (!payload) invalidMessage = 'El payload durable de la orden no es un objeto válido.';
       else if (profileId && (!isUuid(profileId) || !config.programProfiles.some((profile) => profile.id === profileId))) {
         invalidMessage = 'El perfil de programa indicado no existe en este puente.';
@@ -9226,7 +9330,22 @@ function bootstrap() {
     return handsFreeStatus;
   }
 
+  let dailyPrintLog;
+  function getDailyPrintLog() {
+    if (!dailyPrintLog) dailyPrintLog = createDailyPrintLog(path.join(app.getPath('userData'), 'daily-print-log.json'));
+    return dailyPrintLog;
+  }
+
   function registerIpcHandlers() {
+    ipcMain.handle('bridge:get-daily-print-log', async () => {
+      try {
+        const printerId = String(config.activePrinterTargetId || config.targetId || config.printerId || '');
+        if (!printerId) return { entries: [] };
+        return { entries: getDailyPrintLog().list({ printerId, profileId: String(config.activeProgramProfileId || '') }) };
+      } catch (error) {
+        return { entries: [], error: 'No se pudo leer el historial local.' };
+      }
+    });
     ipcMain.handle('bridge:get-state', async () => {
       await refreshAppStatus();
       return getSnapshot();
@@ -10437,24 +10556,8 @@ function bootstrap() {
 
     ipcMain.handle('bridge:run-diagnostics', async () => {
       const startedAt = Date.now();
-      const workerOk = await ensureWin32Worker({ ignoreBackoff: true });
-      const samples = [];
-      let diagRes = null;
-
-      for (let i = 0; i < 3; i += 1) {
-        const t0 = Date.now();
-        const res = await enqueueWin32Action(() => callWin32({ mode: 'diagnostics' }, 8000));
-        const dt = Date.now() - t0;
-        if (res?.ok) {
-          samples.push(dt);
-          diagRes = res;
-        }
-      }
-
+      const { workerOk, samples, diagRes, avgLatencyMs } = await measureWin32Diagnostics({ ignoreBackoff: true });
       const statusNow = await refreshAppStatus({ force: true });
-      const avgLatencyMs = samples.length
-        ? Math.round(samples.reduce((acc, v) => acc + v, 0) / samples.length)
-        : null;
       const minLatencyMs = samples.length ? Math.min(...samples) : null;
       const maxLatencyMs = samples.length ? Math.max(...samples) : null;
       const calibrated = getCalibratedSummary();

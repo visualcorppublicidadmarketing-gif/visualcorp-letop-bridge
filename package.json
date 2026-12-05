@@ -1,11 +1,11 @@
 {
   "name": "visualcorp-letop-bridge",
-  "version": "2.12.2",
+  "version": "2.12.3",
   "description": "Puente Windows multi-impresora para controlar programas de impresión desde Visual Corp Suite y celular Android",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node scripts/test-bridge.mjs",
+    "test": "node scripts/test-bridge.mjs && node --test scripts/test-daily-print-log.mjs scripts/test-printexp-parser.mjs scripts/test-remote-evidence.mjs",
     "dist": "electron-builder --win",
     "publish": "electron-builder --win --publish always"
   },

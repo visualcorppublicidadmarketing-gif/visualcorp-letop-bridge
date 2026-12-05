@@ -80,6 +80,21 @@
     sidebarCreditLink: document.getElementById('sidebarCreditLink'),
     toastBanner: document.getElementById('toastBanner'),
 
+    // Daily observations
+    dailyPrintRefresh: document.getElementById('dailyPrintRefresh'),
+    dailyPrintCurrentFile: document.getElementById('dailyPrintCurrentFile'),
+    dailyPrintCurrentStatus: document.getElementById('dailyPrintCurrentStatus'),
+    dailyPrintCurrentProgress: document.getElementById('dailyPrintCurrentProgress'),
+    dailyPrintCurrentTime: document.getElementById('dailyPrintCurrentTime'),
+    dailyPrintSize: document.getElementById('dailyPrintSize'),
+    dailyPrintDuration: document.getElementById('dailyPrintDuration'),
+    dailyPrintLength: document.getElementById('dailyPrintLength'),
+    dailyPrintSpeed: document.getElementById('dailyPrintSpeed'),
+    dailyPrintDirection: document.getElementById('dailyPrintDirection'),
+    dailyPrintMargin: document.getElementById('dailyPrintMargin'),
+    dailyPrintMessage: document.getElementById('dailyPrintMessage'),
+    dailyPrintRows: document.getElementById('dailyPrintRows'),
+
     // View 1: Control
     controlTitle: document.getElementById('controlTitle'),
     controlSubtitle: document.getElementById('controlSubtitle'),
@@ -597,6 +612,7 @@
       pane.classList.toggle('active', pane.id === `view-${viewId}`);
     }
     syncAutoCaptureTimer();
+    if (viewId === 'daily-print') { dailyPrintContext = null; }
     if (appState) {
       renderActiveView(appState, { forceForms: false });
       applyOperatorLockUI();
@@ -1274,6 +1290,72 @@
     els.sequencesList.replaceChildren(frag);
   }
 
+  // Window titles can contain a program name; only label an identifiable file as a file.
+  function observedFile(value) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return /\.(?:prn|prt|pdf|tiff?|jpe?g|png|eps|ps|ai|bmp)(?:$|[\s"'\])}])/i.test(text) ? text : 'No disponible';
+  }
+
+  function observedProgress(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? `${value}%` : 'No disponible';
+  }
+
+  function observedDate(value) {
+    if (!value) return 'No disponible';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'No disponible' : date.toLocaleString('es-EC');
+  }
+
+  function renderDailyPrintCurrent(state) {
+    const tele = state?.telemetry || {};
+    els.dailyPrintCurrentFile.textContent = state?.config?.ripPresetId === 'printexp_hoson' ? 'Sin correlación verificada' : observedFile(tele.jobFile || (tele.activeJobTitle !== tele.windowTitle ? tele.activeJobTitle : null));
+    els.dailyPrintCurrentStatus.textContent = state?.config?.ripPresetId === 'printexp_hoson' ? 'Sin correlación verificada' : (tele.detectedStatusText || 'No disponible');
+    const details = tele.printExpDetails || {};
+    const isPrintExp = state?.config?.ripPresetId === 'printexp_hoson';
+    els.dailyPrintCurrentProgress.textContent = observedProgress(isPrintExp ? details.printProgress?.value : tele.progressPercent);
+    const size = details.jobSize;
+    els.dailyPrintSize.textContent = size ? `${size.widthCm} × ${size.heightCm} cm (${size.widthM} × ${size.heightM} m)` : 'No disponible';
+    els.dailyPrintDuration.textContent = details.printTime?.value || 'No disponible';
+    els.dailyPrintLength.textContent = details.printLength ? `${details.printLength.value} ${details.printLength.unit}` : 'No disponible';
+    els.dailyPrintSpeed.textContent = details.printSpeed?.value || 'No disponible';
+    els.dailyPrintDirection.textContent = details.printDirect?.value || 'No disponible';
+    els.dailyPrintMargin.textContent = details.xMargin ? `${details.xMargin.value} ${details.xMargin.unit}` : 'No disponible';
+    els.dailyPrintCurrentTime.textContent = observedDate(tele.capturedAt);
+  }
+
+  let dailyPrintContext = null;
+  let dailyPrintRequest = 0;
+
+  async function refreshDailyPrintLog() {
+    const request = ++dailyPrintRequest;
+    els.dailyPrintRefresh.disabled = true;
+    els.dailyPrintMessage.textContent = 'Cargando historial…';
+    try {
+      if (typeof window.letopBridge.getDailyPrintLog !== 'function') throw new Error('unavailable');
+      const result = await window.letopBridge.getDailyPrintLog();
+      if (request !== dailyPrintRequest) return;
+      if (!result || result.error || !Array.isArray(result.entries)) throw new Error('invalid response');
+      const fragment = document.createDocumentFragment();
+      for (const entry of result.entries) {
+        const row = document.createElement('tr');
+        for (const value of [observedDate(entry.observedAt), entry.printerName || 'No disponible', observedFile(entry.jobFile), observedProgress(entry.progressPercent), 'Sin confirmar']) {
+          const cell = document.createElement('td');
+          cell.textContent = String(value);
+          row.appendChild(cell);
+        }
+        fragment.appendChild(row);
+      }
+      els.dailyPrintRows.replaceChildren(fragment);
+      els.dailyPrintMessage.textContent = result.entries.length ? `${result.entries.length} observación(es) local(es).` : 'Todavía no hay observaciones registradas hoy.';
+    } catch {
+      if (request !== dailyPrintRequest) return;
+      els.dailyPrintRows.replaceChildren();
+      els.dailyPrintMessage.textContent = 'No se pudo consultar el historial local. Intenta actualizar.';
+    } finally {
+      if (request === dailyPrintRequest) els.dailyPrintRefresh.disabled = false;
+    }
+  }
+
   function renderTelemetry(telemetry) {
     const tele = telemetry || {};
     els.teleJobLabel.textContent = tele.activeJobTitle || tele.windowTitle || 'Sin trabajo detectado';
@@ -1669,6 +1751,14 @@
       renderCalibrationCards(state.config);
       renderMacros(state.config);
       renderSequences(state.config);
+    } else if (activeView === 'daily-print') {
+      renderDailyPrintCurrent(state);
+      const context = `${state.config?.activePrinterTargetId || state.config?.printerId || ''}|${state.config?.activeProgramProfileId || ''}`;
+      if (context !== dailyPrintContext) {
+        dailyPrintContext = context;
+        els.dailyPrintRows.replaceChildren();
+        void refreshDailyPrintLog();
+      }
     } else if (activeView === 'telemetry') {
       renderTelemetry(state.telemetry);
     } else if (activeView === 'maintenance') {
@@ -2306,6 +2396,13 @@
   }
 
   function bindEvents() {
+    els.dailyPrintRefresh.addEventListener('click', async () => {
+      try {
+        const result = await window.letopBridge.refreshTelemetry();
+        if (result?.state) renderState(result.state);
+      } catch { /* Keep the last observed telemetry visible. */ }
+      await refreshDailyPrintLog();
+    });
     // Sidebar view switching
     for (const btn of els.navItems) {
       btn.addEventListener('click', () => setActiveView(btn.dataset.view));
