@@ -2060,6 +2060,37 @@ code {
   padding: 5px 10px;
 }
 
+.marketing-qr-wrap {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+
+.marketing-qr-wrap.hidden {
+  display: none;
+}
+
+.marketing-qr-svg {
+  width: 136px;
+  height: 136px;
+  background: #fff;
+  padding: 8px;
+  border-radius: 10px;
+}
+
+.marketing-qr-meta {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.marketing-qr-meta small {
+  word-break: break-all;
+}
+
 .pkg-head-pills {
   display: flex;
   flex-wrap: wrap;

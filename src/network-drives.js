@@ -141,6 +141,25 @@ function extractUncHost(uncPath) {
 
 async function getSystemDriveSpace() {
   if (process.platform !== 'win32') return null;
+  if (typeof fs.statfsSync === 'function') {
+    try {
+      const stats = fs.statfsSync('C:\\');
+      const bsize = Number(stats.bsize || 0);
+      const blocks = Number(stats.blocks || 0);
+      const bfree = Number(stats.bavail ?? stats.bfree ?? 0);
+      if (bsize > 0 && blocks > 0) {
+        const totalBytes = blocks * bsize;
+        const freeBytes = bfree * bsize;
+        const gb = 1024 * 1024 * 1024;
+        const freeGb = Math.round((freeBytes / gb) * 10) / 10;
+        const totalGb = Math.round((totalBytes / gb) * 10) / 10;
+        const freePercent = Math.min(100, Math.max(0, Math.round((freeBytes * 100) / totalBytes)));
+        return { drive: 'C:', freeGb, totalGb, freePercent };
+      }
+    } catch {
+      // Fallback to PowerShell below
+    }
+  }
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
@@ -239,6 +258,8 @@ function sanitizeSmbMounts(list) {
   return safe;
 }
 
+let prevCpuSample = null;
+
 function getLiveSystemMetrics() {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
@@ -256,8 +277,16 @@ function getLiveSystemMetrics() {
     idleTotal += idle;
     tickTotal += user + nice + sys + idle + irq;
   }
-  const cpuPercent =
-    tickTotal > 0 ? Math.min(100, Math.max(0, Math.round(((tickTotal - idleTotal) / tickTotal) * 100))) : 0;
+
+  let cpuPercent = 0;
+  if (prevCpuSample && tickTotal > prevCpuSample.tickTotal) {
+    const deltaTicks = tickTotal - prevCpuSample.tickTotal;
+    const deltaIdle = Math.max(0, idleTotal - prevCpuSample.idleTotal);
+    cpuPercent = Math.min(100, Math.max(0, Math.round(((deltaTicks - deltaIdle) / deltaTicks) * 100)));
+  } else if (tickTotal > 0) {
+    cpuPercent = Math.min(100, Math.max(0, Math.round(((tickTotal - idleTotal) / tickTotal) * 100)));
+  }
+  prevCpuSample = { idleTotal, tickTotal };
 
   return {
     cpuPercent,
@@ -271,7 +300,10 @@ function getLiveSystemMetrics() {
   };
 }
 
-async function getTailscaleStatus() {
+let tailscaleCache = { at: 0, value: null };
+let tailscaleInFlight = null;
+
+async function getTailscaleStatus({ forceRefresh = false } = {}) {
   const summary = detectLocalNetworkSummary();
   if (process.platform !== 'win32') {
     return {
@@ -283,64 +315,102 @@ async function getTailscaleStatus() {
       peerCount: 0,
     };
   }
-  try {
-    const { stdout } = await execFileAsync('tailscale', ['status', '--json'], {
-      timeout: 5000,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    });
-    const parsed = JSON.parse(stdout || '{}');
-    const selfIps = Array.isArray(parsed?.Self?.TailscaleIPs) ? parsed.Self.TailscaleIPs : [];
-    const ipv4 = selfIps.find((ip) => isTailscaleIp(ip)) || summary.tailscaleIp;
-    const peers = parsed?.Peer && typeof parsed.Peer === 'object' ? Object.keys(parsed.Peer).length : 0;
-    const backendState = String(parsed?.BackendState || '');
-    return {
-      installed: true,
-      online: backendState === 'Running' || Boolean(ipv4),
-      ip: ipv4 || null,
-      backendState: backendState || null,
-      tailnetName: parsed?.CurrentTailnet?.Name || null,
-      peerCount: peers,
-    };
-  } catch {
-    return {
-      installed: Boolean(summary.tailscaleIp),
-      online: summary.tailscaleConnected,
-      ip: summary.tailscaleIp,
-      backendState: summary.tailscaleConnected ? 'InterfaceUp' : 'Unavailable',
-      tailnetName: null,
-      peerCount: 0,
-    };
+  if (!forceRefresh && tailscaleCache.value && Date.now() - tailscaleCache.at < 15_000) {
+    return tailscaleCache.value;
   }
+  if (tailscaleInFlight) return tailscaleInFlight;
+
+  tailscaleInFlight = (async () => {
+    try {
+      const { stdout } = await execFileAsync('tailscale', ['status', '--json'], {
+        timeout: 5000,
+        windowsHide: true,
+        maxBuffer: 1024 * 1024,
+      });
+      const parsed = JSON.parse(stdout || '{}');
+      const selfIps = Array.isArray(parsed?.Self?.TailscaleIPs) ? parsed.Self.TailscaleIPs : [];
+      const ipv4 = selfIps.find((ip) => isTailscaleIp(ip)) || summary.tailscaleIp;
+      const peers = parsed?.Peer && typeof parsed.Peer === 'object' ? Object.keys(parsed.Peer).length : 0;
+      const backendState = String(parsed?.BackendState || '');
+      const result = {
+        installed: true,
+        online: backendState === 'Running' || Boolean(ipv4),
+        ip: ipv4 || null,
+        backendState: backendState || null,
+        tailnetName: parsed?.CurrentTailnet?.Name || null,
+        peerCount: peers,
+      };
+      tailscaleCache = { at: Date.now(), value: result };
+      return result;
+    } catch {
+      const fallback = {
+        installed: Boolean(summary.tailscaleIp),
+        online: summary.tailscaleConnected,
+        ip: summary.tailscaleIp,
+        backendState: summary.tailscaleConnected ? 'InterfaceUp' : 'Unavailable',
+        tailnetName: null,
+        peerCount: 0,
+      };
+      tailscaleCache = { at: Date.now(), value: fallback };
+      return fallback;
+    } finally {
+      tailscaleInFlight = null;
+    }
+  })();
+
+  return tailscaleInFlight;
 }
 
-async function listActiveSmbMappings() {
+let smbMappingsCache = { at: 0, value: null };
+let smbMappingsInFlight = null;
+
+function invalidateSmbMappingsCache() {
+  smbMappingsCache = { at: 0, value: null };
+}
+
+async function listActiveSmbMappings({ forceRefresh = false } = {}) {
   if (process.platform !== 'win32') return [];
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-SmbMapping | Select-Object LocalPath,RemotePath,Status | ConvertTo-Json -Compress',
-      ],
-      { timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 },
-    );
-    const trimmed = String(stdout || '').trim();
-    if (!trimmed) return [];
-    const parsed = JSON.parse(trimmed);
-    const rows = Array.isArray(parsed) ? parsed : [parsed];
-    return rows
-      .filter((r) => r && r.LocalPath)
-      .map((r) => ({
-        letter: String(r.LocalPath || '').trim().toUpperCase(),
-        uncPath: String(r.RemotePath || '').trim(),
-        status: String(r.Status || 'OK').trim(),
-      }));
-  } catch {
-    return [];
+  if (!forceRefresh && smbMappingsCache.value && Date.now() - smbMappingsCache.at < 8_000) {
+    return smbMappingsCache.value;
   }
+  if (smbMappingsInFlight) return smbMappingsInFlight;
+
+  smbMappingsInFlight = (async () => {
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-SmbMapping | Select-Object LocalPath,RemotePath,Status | ConvertTo-Json -Compress',
+        ],
+        { timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 },
+      );
+      const trimmed = String(stdout || '').trim();
+      if (!trimmed) {
+        smbMappingsCache = { at: Date.now(), value: [] };
+        return [];
+      }
+      const parsed = JSON.parse(trimmed);
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      const mapped = rows
+        .filter((r) => r && r.LocalPath)
+        .map((r) => ({
+          letter: String(r.LocalPath || '').trim().toUpperCase(),
+          uncPath: String(r.RemotePath || '').trim(),
+          status: String(r.Status || 'OK').trim(),
+        }));
+      smbMappingsCache = { at: Date.now(), value: mapped };
+      return mapped;
+    } catch {
+      return [];
+    } finally {
+      smbMappingsInFlight = null;
+    }
+  })();
+
+  return smbMappingsInFlight;
 }
 
 async function saveSmbCredentialLocal(host, username, password) {
@@ -405,6 +475,7 @@ async function mountSmbDrive({ letter, uncPath, username = '', password = '', pe
         VC_UNC: validUnc,
       },
     });
+    invalidateSmbMappingsCache();
     return { ok: true, letter: validLetter, uncPath: validUnc, message: `Unidad ${validLetter} montada correctamente.` };
   } catch (err) {
     const rawMsg = String(err?.stderr || err?.message || 'No se pudo montar la unidad SMB.').trim();
@@ -432,6 +503,7 @@ async function unmountSmbDrive(letter) {
         VC_DRIVE: validLetter,
       },
     });
+    invalidateSmbMappingsCache();
     return { ok: true, letter: validLetter, message: `Unidad ${validLetter} desmontada.` };
   } catch (err) {
     const rawMsg = String(err?.stderr || err?.message || 'No se pudo desmontar la unidad SMB.').trim();
@@ -443,28 +515,12 @@ async function getUsedDriveLettersFromSystem() {
   const used = new Set(['A:', 'B:', 'C:', 'D:']);
   if (process.platform !== 'win32') return used;
   try {
-    const [psRes, activeMappings] = await Promise.all([
-      execFileAsync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          'Get-PSDrive -PSProvider FileSystem | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress',
-        ],
-        { timeout: 6000, windowsHide: true },
-      ).catch(() => ({ stdout: '[]' })),
-      listActiveSmbMappings(),
-    ]);
-    const raw = String(psRes?.stdout || '').trim();
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed : [parsed];
-      for (const name of list) {
-        const cleaned = String(name || '').trim().toUpperCase().replace(/:$/, '');
-        if (/^[A-Z]$/.test(cleaned)) used.add(`${cleaned}:`);
+    for (const letter of ALL_ASSIGNABLE_LETTERS) {
+      if (fs.existsSync(`${letter}\\`)) {
+        used.add(letter);
       }
     }
+    const activeMappings = await listActiveSmbMappings();
     for (const m of activeMappings) {
       const cleaned = String(m?.letter || '').trim().toUpperCase().replace(/:$/, '');
       if (/^[A-Z]$/.test(cleaned)) used.add(`${cleaned}:`);

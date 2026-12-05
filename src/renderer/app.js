@@ -2538,7 +2538,6 @@
         if (qrRes?.ok && qrRes.svg) {
           marketingQrSvg.innerHTML = qrRes.svg;
           marketingQrWrap.classList.remove('hidden');
-          marketingQrWrap.style.display = 'flex';
         }
       }
       if (marketingQrTitle) marketingQrTitle.textContent = `${label} · Escanea con el celular para transmitir`;

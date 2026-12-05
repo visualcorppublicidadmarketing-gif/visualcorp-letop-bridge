@@ -99,14 +99,21 @@ function buildWingetInstallArgs(pkg) {
   ];
 }
 
+let wingetCache = { at: 0, value: null };
+
 async function checkWingetAvailable() {
   if (process.platform !== 'win32') return { available: false, version: null };
+  if (wingetCache.value?.available && Date.now() - wingetCache.at < 10 * 60_000) {
+    return wingetCache.value;
+  }
   try {
     const { stdout } = await execFileAsync('winget.exe', ['--version'], {
       timeout: 5000,
       windowsHide: true,
     });
-    return { available: true, version: String(stdout || '').trim() || null };
+    const res = { available: true, version: String(stdout || '').trim() || null };
+    wingetCache = { at: Date.now(), value: res };
+    return res;
   } catch {
     return { available: false, version: null };
   }

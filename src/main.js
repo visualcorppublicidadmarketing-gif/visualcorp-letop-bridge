@@ -9105,6 +9105,8 @@ function bootstrap() {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        spellcheck: false,
+        backgroundThrottling: true,
       },
     });
 
@@ -11465,12 +11467,24 @@ function bootstrap() {
     try {
       const { data, error } = await supabaseClient
         .from('fleet_device_telemetry')
-        .select('device_id,device_name,hostname,lan_ips,tailscale_ip,online')
+        .select('device_id,hostname,lan_ip,tailscale_ip,tailscale_online,updated_at')
         .eq('organization_id', config.organizationId)
         .eq('branch_id', config.branchId)
-        .order('online', { ascending: false });
+        .order('updated_at', { ascending: false });
       if (error || !Array.isArray(data)) return [];
-      return data;
+      const now = Date.now();
+      return data.map((row) => {
+        const ts = row.updated_at ? Date.parse(row.updated_at) : 0;
+        const fresh = Boolean(ts && now - ts < 3 * 60_000);
+        return {
+          device_id: row.device_id,
+          device_name: row.hostname || 'Estación',
+          hostname: row.hostname || '',
+          lan_ips: row.lan_ip ? [row.lan_ip] : [],
+          tailscale_ip: row.tailscale_ip || null,
+          online: fresh,
+        };
+      });
     } catch {
       return [];
     }
@@ -11622,7 +11636,7 @@ function bootstrap() {
         disk_free_percent: systemDrive ? systemDrive.freePercent : null,
         uptime_seconds: Math.max(0, Math.round(Number(metrics?.uptimeSeconds || 0))),
         bridge_version: app ? app.getVersion() : '2.11.0',
-        mounted_drives: activeMappings.slice(0, 12).map((m) => ({
+        mounted_drives: activeMappings.slice(0, 24).map((m) => ({
           letter: m.letter,
           uncPath: m.uncPath,
           status: m.status,
