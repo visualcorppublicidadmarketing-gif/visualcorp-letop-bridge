@@ -2248,6 +2248,9 @@ function bootstrap() {
   let fleetMessagesSeeded = false;
   let printTicketPollTimer = null;
   let isProcessingPrintTicket = false;
+  let isSyncingFleetTelemetry = false;
+  let isReconcilingSmb = false;
+  let lastSmbReconcileAt = 0;
   let watchdogTimer = null;
   let updateTimer = null;
   let lanServer = null;
@@ -10505,6 +10508,7 @@ function bootstrap() {
       } else {
         await sendDeviceHeartbeat(connectionEpoch);
       }
+      void reconcileAutoMountShares('network-online');
       return { ok: true, state: getSnapshot() };
     });
 
@@ -11600,6 +11604,7 @@ function bootstrap() {
   async function syncFleetDeviceTelemetry(epoch = connectionEpoch) {
     if (
       isQuitting ||
+      isSyncingFleetTelemetry ||
       epoch !== connectionEpoch ||
       !supabaseClient ||
       !isUuid(config.deviceId) ||
@@ -11608,6 +11613,7 @@ function bootstrap() {
     ) {
       return false;
     }
+    isSyncingFleetTelemetry = true;
     try {
       const [network, tailscale, activeMappings, systemDrive] = await Promise.all([
         Promise.resolve(detectLocalNetworkSummary()),
@@ -11648,6 +11654,37 @@ function bootstrap() {
       return !error;
     } catch {
       return false;
+    } finally {
+      isSyncingFleetTelemetry = false;
+    }
+  }
+
+  async function reconcileAutoMountShares(reason = 'auto') {
+    if (isQuitting || isReconcilingSmb) return;
+    const now = Date.now();
+    if (now - lastSmbReconcileAt < 120_000) return;
+    isReconcilingSmb = true;
+    lastSmbReconcileAt = now;
+    try {
+      const autoMounts = sanitizeSmbMounts(config.smbMounts).filter((item) => item.autoMount);
+      for (const item of autoMounts) {
+        if (isQuitting) break;
+        await mountSmbDriveSmart({
+          letter: item.letter,
+          uncPath: item.uncPath,
+          label: item.label,
+          username: item.username,
+          persistent: true,
+          allowAutoLetter: true,
+          allowShortcutFallback: true,
+        }).catch(() => {});
+      }
+      if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+        await autoMountCloudShares({ includeManual: false }).catch(() => {});
+      }
+      appendLog('info', `Verificación automática de discos (${reason}) completada.`);
+    } finally {
+      isReconcilingSmb = false;
     }
   }
 
@@ -11835,29 +11872,41 @@ function bootstrap() {
     });
 
     try {
-      await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-      const copies = Math.min(10, Math.max(1, Number(ticket.copies || 1)));
-      const options = {
-        silent: true,
-        printBackground: true,
-        copies,
-      };
-      if (ticket.printer_name && String(ticket.printer_name).trim()) {
-        options.deviceName = String(ticket.printer_name).trim();
-      }
-      const result = await new Promise((resolve) => {
-        printWin.webContents.print(options, (success, failureReason) => {
-          resolve({
-            ok: Boolean(success),
-            message: success
-              ? `Impreso (${copies} ${copies === 1 ? 'copia' : 'copias'})`
-              : String(failureReason || 'No se pudo imprimir en el equipo.'),
+      const timeoutMs = 25_000;
+      const printJobPromise = (async () => {
+        await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+        const copies = Math.min(10, Math.max(1, Number(ticket.copies || 1)));
+        const options = {
+          silent: true,
+          printBackground: true,
+          copies,
+        };
+        if (ticket.printer_name && String(ticket.printer_name).trim()) {
+          options.deviceName = String(ticket.printer_name).trim();
+        }
+        return new Promise((resolve) => {
+          printWin.webContents.print(options, (success, failureReason) => {
+            resolve({
+              ok: Boolean(success),
+              message: success
+                ? `Impreso (${copies} ${copies === 1 ? 'copia' : 'copias'})`
+                : String(failureReason || 'No se pudo imprimir en el equipo.'),
+            });
           });
         });
+      })();
+
+      const timeoutPromise = new Promise((resolve) => {
+        setTimeout(() => {
+          resolve({ ok: false, message: 'Tiempo agotado imprimiendo ticket en Windows (25s).' });
+        }, timeoutMs);
       });
-      return result;
+
+      return await Promise.race([printJobPromise, timeoutPromise]);
     } finally {
-      if (!printWin.isDestroyed()) printWin.close();
+      if (!printWin.isDestroyed()) {
+        printWin.destroy();
+      }
     }
   }
 
@@ -12297,6 +12346,7 @@ function bootstrap() {
           } else {
             await publishPresence(connectionEpoch, { force: true });
           }
+          void reconcileAutoMountShares(eventName);
         }, 2500);
       };
       powerMonitor.on('resume', () => handleWakeEvent('resume'));

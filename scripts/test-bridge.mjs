@@ -46,7 +46,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.14.1', 'version debe ser 2.14.1');
+  assert.equal(pkg.version, '2.14.2', 'version debe ser 2.14.2');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,7 +1063,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.14.1', 'package.json debe marcar version 2.14.1');
+  assert.equal(pkgJson.version, '2.14.2', 'package.json debe marcar version 2.14.2');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
 
@@ -1290,6 +1290,15 @@ await runTest('Reconectar W: remoto, explorador ligero W:, PrintExp confiable y 
   assert.equal(parsedPrintExp.xMarginMm, 12);
 
   return 'reconnect_cloud_shares, list_w_files, PrintExp confiable y VDO.Ninja v2.14.0 validados';
+});
+
+await runTest('Protecciones anti-bloqueo: timeout impresión, mutex telemetría y auto-reconciliación W: (v2.14.2)', () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.equal(mainSrc.includes('Tiempo agotado imprimiendo ticket en Windows (25s).'), true);
+  assert.equal(mainSrc.includes('isSyncingFleetTelemetry'), true);
+  assert.equal(mainSrc.includes('reconcileAutoMountShares'), true);
+  assert.equal(mainSrc.includes('printWin.destroy()'), true);
+  return 'timeout impresión silenciosa, mutex telemetría y auto-reconciliación SMB validados';
 });
 
 console.log(`\nResumen: ${passed} pruebas exitosas, ${failed} fallidas.`);
