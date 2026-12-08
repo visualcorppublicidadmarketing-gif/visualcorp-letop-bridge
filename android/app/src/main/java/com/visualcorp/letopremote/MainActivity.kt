@@ -1164,7 +1164,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 printer.activeAlert != null && printer.activeAlert.hasContent() ->
                     "⚠ Watchdog: ${printer.activeAlert.displayBody()}"
                 printer.uipiBlocked ->
-                    "⚠ Ventana protegida (UIPI): ejecuta Visual Corp Impresoras como Administrador."
+                    "⚠ Ventana protegida (UIPI): ejecuta Visual Corp Control como Administrador."
                 printer.needsMaintenance ->
                     "⚠ Mantenimiento preventivo pendiente en esta impresora."
                 printer.online && !printer.allCalibrated ->
@@ -2188,7 +2188,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         } else {
             ""
         }
-        val notes = update.releaseNotes.ifBlank { "Mejoras de estabilidad y nuevas funciones para Visual Corp Impresoras." }
+        val notes = update.releaseNotes.ifBlank { "Mejoras de estabilidad y nuevas funciones para Visual Corp Control." }
 
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.confirm_update_title, update.latestVersion))
@@ -2204,7 +2204,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         if (updateDownloading) return
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            setStatus("Autoriza \"Instalar apps desconocidas\" para Impresoras y vuelve a tocar Descargar e instalar.")
+            setStatus("Autoriza \"Instalar apps desconocidas\" para Visual Corp Control y vuelve a tocar Descargar e instalar.")
             try {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

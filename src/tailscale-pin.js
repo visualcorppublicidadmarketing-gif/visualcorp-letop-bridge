@@ -1,0 +1,110 @@
+const HTTP_ERRORS = {
+  401: ['invalid_pin', 'El PIN es incorrecto o venció. Pide uno vigente a la administración.'],
+  403: ['access_denied', 'Esta PC no tiene permiso para conectarse por PIN. Verifica el emparejamiento con la Suite.'],
+  409: ['tailnet_mismatch', 'Tailscale está conectado a otra red. Revisa la cuenta en Tailscale antes de continuar.'],
+  429: ['rate_limited', 'Se alcanzó el límite de intentos. Espera unos minutos antes de volver a probar.'],
+};
+
+function fail(step, message) {
+  return { ok: false, step, message };
+}
+
+function normalizeTailnetDnsSuffix(raw) {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().toLowerCase().replace(/\.$/, '');
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:ts\.net|tailscale\.net)$/.test(value)
+    && value.length <= 253 ? value : null;
+}
+
+async function requestTailscalePin({ projectUrl, apikey, token, body, request = fetch }) {
+  const unavailable = fail('unavailable', 'El servicio de PIN no está disponible en este momento.');
+  try {
+    const response = await request(`${projectUrl}/functions/v1/fleet-tailscale-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey, Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) {
+      const mapped = HTTP_ERRORS[response.status];
+      if (!mapped) return unavailable;
+      const [step, message] = mapped;
+      if (response.status === 401 && body.action === 'status') return fail(...HTTP_ERRORS[403]);
+      return fail(step, message);
+    }
+    const payload = await response.json();
+    const tailnetDnsSuffix = normalizeTailnetDnsSuffix(payload?.tailnetDnsSuffix);
+    if (!tailnetDnsSuffix) return unavailable;
+    if (body.action === 'status') return { ok: true, tailnetDnsSuffix };
+    const expiresAt = Date.parse(payload?.expiresAt);
+    const authKey = payload?.authKey;
+    if (typeof authKey !== 'string' || !/^tskey-auth-[A-Za-z0-9_-]{8,180}$/.test(authKey) || !(expiresAt > Date.now())) {
+      return unavailable;
+    }
+    return { ok: true, tailnetDnsSuffix, authKey };
+  } catch {
+    return unavailable;
+  }
+}
+
+function checkLocalTailnet(status, expected) {
+  const actual = normalizeTailnetDnsSuffix(status?.tailnetDnsSuffix);
+  if (actual && actual !== expected) return fail(...HTTP_ERRORS[409]);
+  if (actual === expected && ['Running', 'Stopped'].includes(status?.backendState)) {
+    return { ok: true, alreadyRegistered: true, online: status.backendState === 'Running' };
+  }
+  if (!status?.tailnetDnsSuffix && status?.canEnroll && status.backendState === 'NeedsLogin') {
+    return { ok: true, alreadyRegistered: false, online: false };
+  }
+  return fail('tailnet_unverified', 'No se pudo verificar la red de esta PC. Revisa la sesión y el estado en Tailscale antes de continuar.');
+}
+
+async function joinTailscaleWithPin(rawPin, { request, getStatus, install, start, waitForStatus, isCurrent }) {
+  const pin = typeof rawPin === 'string' ? rawPin.trim() : '';
+  if (!/^\d{6}$/.test(pin)) return fail('invalid_pin', 'Escribe el PIN de 6 dígitos.');
+
+  const configured = await request({ action: 'status' });
+  if (!configured.ok) return configured;
+  const expected = configured.tailnetDnsSuffix;
+  let status = await getStatus();
+  if (!status.installed) {
+    if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
+    if (!(await install())?.ok) return fail('install', 'No se pudo instalar Tailscale automáticamente.');
+    status = await getStatus();
+  }
+
+  let local = checkLocalTailnet(status, expected);
+  if (!local.ok) return local;
+  if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
+  if (local.online) return { ok: true, status, tailnetDnsSuffix: expected };
+
+  if (local.alreadyRegistered) {
+    await start();
+  } else {
+    const redeemed = await request({ action: 'redeem', pin, currentTailnetDnsSuffix: null });
+    if (!redeemed.ok) return redeemed;
+    if (redeemed.tailnetDnsSuffix !== expected) return fail(...HTTP_ERRORS[409]);
+    // Recheck after redemption in case someone signed into Tailscale while the request was in flight.
+    status = await getStatus();
+    local = checkLocalTailnet(status, expected);
+    if (!local.ok) return local;
+    if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
+    if (!local.online) await start(local.alreadyRegistered ? undefined : { authKey: redeemed.authKey });
+  }
+
+  status = await waitForStatus(expected);
+  if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
+  const actual = normalizeTailnetDnsSuffix(status?.tailnetDnsSuffix);
+  if (actual && actual !== expected) return fail(...HTTP_ERRORS[409]);
+  if (status?.backendState === 'NeedsMachineAuth') {
+    return fail('machine_pending', 'Tailscale quedó pendiente de aprobación por la administración de la red.');
+  }
+  if (status?.backendState !== 'Running' || actual !== expected) {
+    return fail('login_pending', 'Tailscale aún no confirma la conexión a la red de Visual Corp. Revisa su estado e inténtalo de nuevo.');
+  }
+  return { ok: true, status, tailnetDnsSuffix: expected };
+}
+
+module.exports = { joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin };

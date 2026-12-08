@@ -85,7 +85,7 @@ object AppUpdater {
                     connectTimeout = 7000
                     readTimeout = 7000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "VisualCorpImpresoras/$installed")
+                    setRequestProperty("User-Agent", "VisualCorpControl/$installed")
                 }
 
                 val code = connection.responseCode
@@ -241,7 +241,7 @@ object AppUpdater {
                 instanceFollowRedirects = true
                 connectTimeout = 15000
                 readTimeout = 20000
-                setRequestProperty("User-Agent", "VisualCorpImpresorasUpdater")
+                setRequestProperty("User-Agent", "VisualCorpControlUpdater")
             }
             val status = conn.responseCode
             if (status in listOf(

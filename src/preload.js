@@ -90,6 +90,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
 
   // v2.8.0 Network, Tailscale, SMB Drives, Metrics & Approved Packages
   getNetworkOverview: () => ipcRenderer.invoke('bridge:get-network-overview'),
+  connectRemoteOfficeWithPin: (pin) => ipcRenderer.invoke('bridge:connect-remote-office', { pin }),
   connectRemoteOffice: (payload) => ipcRenderer.invoke('bridge:connect-remote-office', payload),
   setViewMode: (mode) => ipcRenderer.invoke('bridge:set-view-mode', mode),
   openShortcutFolder: () => ipcRenderer.invoke('bridge:open-shortcut-folder'),
@@ -110,6 +111,12 @@ contextBridge.exposeInMainWorld('letopBridge', {
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
 
   generateQrSvg: (text) => ipcRenderer.invoke('bridge:generate-qr-svg', text),
+  getArtQueue: (options) => ipcRenderer.invoke('bridge:get-art-queue', options),
+  scanArtQueueNow: (options) => ipcRenderer.invoke('bridge:scan-art-queue-now', options),
+  saveArtQueueConfig: (payload) => ipcRenderer.invoke('bridge:save-art-queue-config', payload),
+  openArtFile: (payload) => ipcRenderer.invoke('bridge:open-art-file', payload),
+  getAdminFleetOverview: () => ipcRenderer.invoke('bridge:get-admin-fleet-overview'),
+  sendAdminFleetCommand: (payload) => ipcRenderer.invoke('bridge:send-admin-fleet-command', payload),
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -119,6 +126,8 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onTtsAnnounce: (callback) => subscribe('bridge:tts-announce', callback),
   onFleetMessage: (callback) => subscribe('bridge:fleet-message', callback),
   onHotFolderEvent: (callback) => subscribe('bridge:hotfolder-event', callback),
+  onArtQueueUpdate: (callback) => subscribe('bridge:art-queue-updated', callback),
+  onFleetPresenceUpdate: (callback) => subscribe('bridge:fleet-presence-updated', callback),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -153,4 +162,10 @@ contextBridge.exposeInMainWorld('vcBridge', {
   openDriveFolder: (target) => ipcRenderer.invoke('bridge:open-drive-folder', target),
   installApprovedPackage: (packageId) => ipcRenderer.invoke('bridge:install-approved-package', packageId),
   generateQrSvg: (text) => ipcRenderer.invoke('bridge:generate-qr-svg', text),
+  getArtQueue: (options) => ipcRenderer.invoke('bridge:get-art-queue', options),
+  scanArtQueueNow: (options) => ipcRenderer.invoke('bridge:scan-art-queue-now', options),
+  saveArtQueueConfig: (payload) => ipcRenderer.invoke('bridge:save-art-queue-config', payload),
+  openArtFile: (payload) => ipcRenderer.invoke('bridge:open-art-file', payload),
+  getAdminFleetOverview: () => ipcRenderer.invoke('bridge:get-admin-fleet-overview'),
+  sendAdminFleetCommand: (payload) => ipcRenderer.invoke('bridge:send-admin-fleet-command', payload),
 });

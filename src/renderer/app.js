@@ -1,63 +1,21 @@
 (() => {
-  const BUTTON_LABELS = {
-    play: 'Play / Print',
-    pause_resume: 'Pausa / Continuar',
-    cancel: 'Cancelar',
-  };
-
-  const TILE_ICON_OPTIONS = [
-    { key: 'zap', label: 'Rayo', paths: ['M13 2 3 14h9l-1 8 10-12h-9l1-8Z'] },
-    { key: 'sparkles', label: 'Rutina', paths: ['M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3Z', 'M5 16l.9 2.1L8 19l-2.1.9L5 22l-.9-2.1L2 19l2.1-.9L5 16Z'] },
-    { key: 'droplets', label: 'Limpieza', paths: ['M12 2.7 6.3 9.4A6.5 6.5 0 1 0 17.7 9.4L12 2.7Z'] },
-    { key: 'play', label: 'Play', paths: ['M7 5l12 7-12 7V5Z'] },
-    { key: 'pause', label: 'Pausa', paths: ['M7 5h4v14H7z', 'M13 5h4v14h-4z'] },
-    { key: 'folder', label: 'Carpeta', paths: ['M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z'] },
-    { key: 'wrench', label: 'Ajuste', paths: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z'] },
-    { key: 'camera', label: 'Cámara', paths: ['M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z', 'M12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z'] },
-    { key: 'sun', label: 'Inicio', paths: ['M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41'] },
-    { key: 'moon', label: 'Cierre', paths: ['M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z'] },
-    { key: 'printer', label: 'Impresora', paths: ['M6 9V3h12v6', 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2', 'M6 14h12v7H6z'] },
-    { key: 'scissors', label: 'Corte', paths: ['M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12'] },
-    { key: 'check', label: 'Listo', paths: ['M20 6 9 17l-5-5'] },
-    { key: 'shield', label: 'Seguro', paths: ['M12 3 4 7v6c0 5 3.4 7.7 8 9 4.6-1.3 8-4 8-9V7l-8-4Z'] },
-  ];
-  const TILE_ICON_MAP = Object.fromEntries(TILE_ICON_OPTIONS.map((item) => [item.key, item]));
-
-  const TILE_COLOR_OPTIONS = [
-    { key: 'cyan', label: 'Cyan', hex: '#06b6d4' },
-    { key: 'violet', label: 'Violeta', hex: '#8b5cf6' },
-    { key: 'emerald', label: 'Esmeralda', hex: '#10b981' },
-    { key: 'amber', label: 'Ámbar', hex: '#f59e0b' },
-    { key: 'rose', label: 'Rosa', hex: '#f43f5e' },
-    { key: 'blue', label: 'Azul', hex: '#3b82f6' },
-  ];
-  const TILE_COLOR_MAP = Object.fromEntries(TILE_COLOR_OPTIONS.map((item) => [item.key, item]));
-
-  const SYSTEM_ACTION_LABELS = {
-    safe_cleanup: 'Limpieza segura PC',
-    pause_and_capture: 'Pausar y capturar',
-    hardware_audit: 'Auditoría hardware',
-  };
-
-  function createTileIconSvg(iconKey, size = 18) {
-    const def = TILE_ICON_MAP[iconKey] || TILE_ICON_MAP.zap;
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const d of def.paths) {
-      const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      pathEl.setAttribute('d', d);
-      svg.appendChild(pathEl);
-    }
-    return svg;
-  }
+  const { VIEW_MODES } = window.vcViewModes;
+  const {
+    BUTTON_LABELS,
+    TILE_ICON_OPTIONS,
+    TILE_ICON_MAP,
+    TILE_COLOR_OPTIONS,
+    TILE_COLOR_MAP,
+    SYSTEM_ACTION_LABELS,
+    createTileIconSvg,
+    formatTime,
+    formatDateTime,
+    formatUptimeShort,
+    observedFile,
+    observedProgress,
+    observedDate,
+    formatHardwareReportForPurchases,
+  } = window.vcRendererUtils;
 
   const els = {
     // Sidebar & navigation
@@ -65,7 +23,56 @@
     sidebarPrinterName: document.getElementById('sidebarPrinterName'),
     sidebarPrinterSwitchWrap: document.getElementById('sidebarPrinterSwitchWrap'),
     sidebarPrinterSelect: document.getElementById('sidebarPrinterSelect'),
+    navGroups: Array.from(document.querySelectorAll('.nav-group')),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
+    navArtQueueBadge: document.getElementById('navArtQueueBadge'),
+    controlMoreMenu: document.getElementById('controlMoreMenu'),
+    // Art Queue & Fleet Tower
+    artQueueRefreshBtn: document.getElementById('artQueueRefreshBtn'),
+    artQueueWorkerSummary: document.getElementById('artQueueWorkerSummary'),
+    artQueueCountPill: document.getElementById('artQueueCountPill'),
+    artQueueWorkerToggle: document.getElementById('artQueueWorkerToggle'),
+    artQueueWorkersBar: document.getElementById('artQueueWorkersBar'),
+    artQueueSearchInput: document.getElementById('artQueueSearchInput'),
+    artQueueSortSelect: document.getElementById('artQueueSortSelect'),
+    artQueueMaterialFilter: document.getElementById('artQueueMaterialFilter'),
+    artQueueAdvisorFilter: document.getElementById('artQueueAdvisorFilter'),
+    artQueueDesignerFilter: document.getElementById('artQueueDesignerFilter'),
+    artQueueOnlyTodayCheckbox: document.getElementById('artQueueOnlyTodayCheckbox'),
+    artQueueGrid: document.getElementById('artQueueGrid'),
+    artQueueConfigForm: document.getElementById('artQueueConfigForm'),
+    artQueueDirInput: document.getElementById('artQueueDirInput'),
+    artQueuePickDirBtn: document.getElementById('artQueuePickDirBtn'),
+    artQueueDesignerInput: document.getElementById('artQueueDesignerInput'),
+    artQueueAdvisorInput: document.getElementById('artQueueAdvisorInput'),
+    artAddPcMapBtn: document.getElementById('artAddPcMapBtn'),
+    artPcMapRows: document.getElementById('artPcMapRows'),
+    artPreviewModalOverlay: document.getElementById('artPreviewModalOverlay'),
+    artPreviewModalTitle: document.getElementById('artPreviewModalTitle'),
+    artPreviewModalMeta: document.getElementById('artPreviewModalMeta'),
+    artPreviewModalImg: document.getElementById('artPreviewModalImg'),
+    closeArtPreviewModalBtn: document.getElementById('closeArtPreviewModalBtn'),
+    fleetTowerRefreshBtn: document.getElementById('fleetTowerRefreshBtn'),
+    fleetTowerSubtitle: document.getElementById('fleetTowerSubtitle'),
+    fleetTowerOnlinePill: document.getElementById('fleetTowerOnlinePill'),
+    fleetTowerPrintersPill: document.getElementById('fleetTowerPrintersPill'),
+    fleetPingSelectedBtn: document.getElementById('fleetPingSelectedBtn'),
+    fleetAuditSelectedBtn: document.getElementById('fleetAuditSelectedBtn'),
+    fleetPrintersGrid: document.getElementById('fleetPrintersGrid'),
+    fleetWarningsPanel: document.getElementById('fleetWarningsPanel'),
+    fleetWarningsTitle: document.getElementById('fleetWarningsTitle'),
+    fleetWarningsList: document.getElementById('fleetWarningsList'),
+    fleetSelectedUipiBanner: document.getElementById('fleetSelectedUipiBanner'),
+    fleetSelectedUipiTitle: document.getElementById('fleetSelectedUipiTitle'),
+    fleetActiveControlCard: document.getElementById('fleetActiveControlCard'),
+    fleetActiveJobKicker: document.getElementById('fleetActiveJobKicker'),
+    fleetActiveJobName: document.getElementById('fleetActiveJobName'),
+    fleetFocusSelectedBtn: document.getElementById('fleetFocusSelectedBtn'),
+    fleetHeroPauseBtn: document.getElementById('fleetHeroPauseBtn'),
+    fleetHeroPauseKicker: document.getElementById('fleetHeroPauseKicker'),
+    fleetPlaySelectedBtn: document.getElementById('fleetPlaySelectedBtn'),
+    fleetCancelSelectedBtn: document.getElementById('fleetCancelSelectedBtn'),
+    fleetTowerGrid: document.getElementById('fleetTowerGrid'),
     viewPanes: Array.from(document.querySelectorAll('.view-pane')),
     navAlertDot: document.getElementById('navAlertDot'),
     navMaintDot: document.getElementById('navMaintDot'),
@@ -294,6 +301,7 @@
 
     // View 5.5: Network, SMB Drives & Approved Packages
     viewModeSelect: document.getElementById('viewModeSelect'),
+    sidebarGoogleRoleHint: document.getElementById('sidebarGoogleRoleHint'),
     refreshNetworkBtn: document.getElementById('refreshNetworkBtn'),
     freeLettersPill: document.getElementById('freeLettersPill'),
     openShortcutFolderBtn: document.getElementById('openShortcutFolderBtn'),
@@ -350,6 +358,9 @@
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
     pkgInstallOutput: document.getElementById('pkgInstallOutput'),
     remoteOfficeForm: document.getElementById('remoteOfficeForm'),
+    remoteOfficePinForm: document.getElementById('remoteOfficePinForm'),
+    remoteOfficePinInput: document.getElementById('remoteOfficePinInput'),
+    connectRemoteOfficePinBtn: document.getElementById('connectRemoteOfficePinBtn'),
     remoteOfficeStatusPill: document.getElementById('remoteOfficeStatusPill'),
     remoteCorpEmailInput: document.getElementById('remoteCorpEmailInput'),
     remoteAuthKeyInput: document.getElementById('remoteAuthKeyInput'),
@@ -507,39 +518,6 @@
     ])
   );
 
-  const VIEW_MODES = {
-    admin: {
-      label: 'Admin',
-      defaultView: 'control',
-      views: ['control', 'daily-print', 'marketing', 'macros', 'telemetry', 'maintenance', 'hardware', 'network', 'settings'],
-    },
-    impresor: {
-      label: 'Impresor',
-      defaultView: 'control',
-      views: ['control', 'daily-print', 'macros', 'telemetry', 'maintenance', 'settings'],
-    },
-    taller: {
-      label: 'Taller',
-      defaultView: 'daily-print',
-      views: ['daily-print', 'control', 'maintenance', 'network', 'hardware', 'settings'],
-    },
-    inventario: {
-      label: 'Inventario',
-      defaultView: 'network',
-      views: ['network', 'daily-print', 'hardware', 'settings'],
-    },
-    disenador: {
-      label: 'Diseñador Gráfico',
-      defaultView: 'network',
-      views: ['network', 'marketing', 'daily-print', 'macros', 'settings'],
-    },
-    marketing: {
-      label: 'Marketing y Video',
-      defaultView: 'marketing',
-      views: ['marketing', 'network', 'daily-print', 'settings'],
-    },
-  };
-
   let appState = null;
   let activeView = 'control';
   let activeViewMode = (() => {
@@ -600,37 +578,6 @@
     }
   }
 
-  function formatTime(isoString) {
-    if (!isoString) return '--:--:--';
-    try {
-      const d = new Date(isoString);
-      return d.toLocaleTimeString('es-EC', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      });
-    } catch {
-      return '--:--:--';
-    }
-  }
-
-  function formatDateTime(isoString) {
-    if (!isoString) return 'Sin registro';
-    try {
-      const d = new Date(isoString);
-      return d.toLocaleString('es-EC', {
-        day: '2-digit',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-    } catch {
-      return String(isoString);
-    }
-  }
-
   function isAutoCaptureActive() {
     return Boolean(els.autoCaptureToggle?.checked) && activeView === 'control' && !document.hidden;
   }
@@ -655,8 +602,20 @@
     }, 6000);
   }
 
+  function getAllowedViewModesFromState(state = appState) {
+    const allowed = state?.config?.googleProfile?.allowedViewModes;
+    return Array.isArray(allowed) && allowed.length ? allowed : null;
+  }
+
   function applyViewMode(modeKey, { switchToDefault = false } = {}) {
-    const clean = VIEW_MODES[modeKey] ? modeKey : 'admin';
+    const allowedModes = getAllowedViewModesFromState();
+    let candidate = VIEW_MODES[modeKey] ? modeKey : 'admin';
+    if (allowedModes && !allowedModes.includes(candidate)) {
+      candidate = VIEW_MODES[appState?.config?.googleProfile?.defaultViewMode]
+        ? appState.config.googleProfile.defaultViewMode
+        : (VIEW_MODES[allowedModes[0]] ? allowedModes[0] : 'taller');
+    }
+    const clean = candidate;
     activeViewMode = clean;
     try {
       localStorage.setItem('vc_view_mode', clean);
@@ -673,6 +632,12 @@
       const visible = allowed.has(v);
       btn.classList.toggle('hidden', !visible);
       btn.setAttribute('aria-hidden', String(!visible));
+    }
+    for (const groupEl of els.navGroups) {
+      const hasVisible = Array.from(groupEl.querySelectorAll('.nav-item')).some(
+        (btn) => !btn.classList.contains('hidden')
+      );
+      groupEl.classList.toggle('hidden', !hasVisible);
     }
     if (switchToDefault || !allowed.has(activeView)) {
       setActiveView(modeCfg.defaultView);
@@ -734,6 +699,34 @@
     els.sidebarPrinterName.textContent = printerName;
     els.machineSubtitle.textContent = state.config?.deviceName || state.machineName || 'PC local';
     els.printerIdPill.textContent = `ID: ${state.config?.printerId || '--'}`;
+
+    if (els.viewModeSelect) {
+      const gp = state.config?.googleProfile || null;
+      const allowedModes = Array.isArray(gp?.allowedViewModes) && gp.allowedViewModes.length
+        ? new Set(gp.allowedViewModes)
+        : null;
+      for (const opt of Array.from(els.viewModeSelect.options || [])) {
+        const permit = !allowedModes || allowedModes.has(opt.value);
+        opt.hidden = !permit;
+        opt.disabled = !permit;
+      }
+      const lockedSingle = Boolean(allowedModes && allowedModes.size <= 1);
+      els.viewModeSelect.disabled = lockedSingle;
+      els.viewModeSelect.title = gp
+        ? `Rol Google (${gp.roleSummary || 'Asignado'}): ${lockedSingle ? 'vista fija por permisos.' : 'puedes alternar entre tus vistas permitidas.'}`
+        : 'Cambiar modo de vista';
+      if (els.sidebarGoogleRoleHint) {
+        if (gp && gp.roleSummary) {
+          els.sidebarGoogleRoleHint.textContent = gp.userEmail
+            ? `Google: ${gp.roleSummary} (${gp.userEmail})`
+            : `Google: ${gp.roleSummary}`;
+          els.sidebarGoogleRoleHint.classList.remove('hidden');
+        } else {
+          els.sidebarGoogleRoleHint.textContent = '';
+          els.sidebarGoogleRoleHint.classList.add('hidden');
+        }
+      }
+    }
 
     const st = state.appStatus || state.letop || {};
     if (st.bridgeElevated) {
@@ -1368,22 +1361,6 @@
     els.sequencesList.replaceChildren(frag);
   }
 
-  // Window titles can contain a program name; only label an identifiable file as a file.
-  function observedFile(value) {
-    const text = typeof value === 'string' ? value.trim() : '';
-    return /\.(?:prn|prt|pdf|tiff?|jpe?g|png|eps|ps|ai|bmp)(?:$|[\s"'\])}])/i.test(text) ? text : 'No disponible';
-  }
-
-  function observedProgress(value) {
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? `${value}%` : 'No disponible';
-  }
-
-  function observedDate(value) {
-    if (!value) return 'No disponible';
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? 'No disponible' : date.toLocaleString('es-EC');
-  }
-
   function renderDailyPrintCurrent(state) {
     const tele = state?.telemetry || {};
     els.dailyPrintCurrentFile.textContent = state?.config?.ripPresetId === 'printexp_hoson' ? 'Sin correlación verificada' : observedFile(tele.jobFile || (tele.activeJobTitle !== tele.windowTitle ? tele.activeJobTitle : null));
@@ -1666,6 +1643,34 @@
 
   function renderTargetSummary(state) {
     const prof = state.config?.targetProfile || {};
+    if (els.viewModeSelect) {
+      const gp = state.config?.googleProfile || null;
+      const allowedModes = Array.isArray(gp?.allowedViewModes) && gp.allowedViewModes.length
+        ? new Set(gp.allowedViewModes)
+        : null;
+      for (const opt of Array.from(els.viewModeSelect.options || [])) {
+        const permit = !allowedModes || allowedModes.has(opt.value);
+        opt.hidden = !permit;
+        opt.disabled = !permit;
+      }
+      const lockedSingle = Boolean(allowedModes && allowedModes.size <= 1);
+      els.viewModeSelect.disabled = lockedSingle;
+      els.viewModeSelect.title = gp
+        ? `Rol Google (${gp.roleSummary || 'Asignado'}): ${lockedSingle ? 'vista fija por permisos.' : 'puedes alternar entre tus vistas permitidas.'}`
+        : 'Cambiar modo de vista';
+      if (els.sidebarGoogleRoleHint) {
+        if (gp && gp.roleSummary) {
+          els.sidebarGoogleRoleHint.textContent = gp.userEmail
+            ? `Google: ${gp.roleSummary} (${gp.userEmail})`
+            : `Google: ${gp.roleSummary}`;
+          els.sidebarGoogleRoleHint.classList.remove('hidden');
+        } else {
+          els.sidebarGoogleRoleHint.textContent = '';
+          els.sidebarGoogleRoleHint.classList.add('hidden');
+        }
+      }
+    }
+
     const st = state.appStatus || state.letop || {};
     const parts = [];
     if (prof.processName) parts.push(`Proceso: ${prof.processName}`);
@@ -1823,12 +1828,31 @@
     if (els.supabaseKeyInput) {
       els.supabaseKeyInput.value = config.supabaseKey || '';
     }
+    if (els.artQueueDirInput) {
+      els.artQueueDirInput.value = config.artQueueDirPath || '';
+    }
+    if (els.artQueueWorkerToggle) {
+      els.artQueueWorkerToggle.checked = config.artQueueWorkerEnabled !== false;
+    }
+    if (els.artQueueDesignerInput) {
+      els.artQueueDesignerInput.value = config.artQueueDesignerName || '';
+    }
+    if (els.artQueueAdvisorInput) {
+      els.artQueueAdvisorInput.value = config.artQueueDefaultAdvisor || '';
+    }
+    if (els.artPcMapRows && (!els.artPcMapRows.children.length || force)) {
+      renderArtPcMappings(config.artQueuePcMappings || []);
+    }
     formDirty = false;
   }
 
   function renderActiveView(state, { forceForms = false } = {}) {
     if (!state) return;
-    if (activeView === 'macros') {
+    if (activeView === 'art-queue') {
+      void refreshArtQueue({ scanNow: false });
+    } else if (activeView === 'fleet-tower') {
+      void refreshFleetTower();
+    } else if (activeView === 'macros') {
       renderCalibrationCards(state.config);
       renderMacros(state.config);
       renderSequences(state.config);
@@ -2307,36 +2331,6 @@
     els.hwRecommendationsList.replaceChildren(recFrag);
   }
 
-  function formatHardwareReportForPurchases(audit) {
-    if (!audit || !audit.ok) return '';
-    const raw = audit.raw || {};
-    const host = raw.os?.hostname || 'PC';
-    const lines = [
-      `INFORME DE HARDWARE Y COMPRAS — VISUAL CORP`,
-      `Equipo: ${host} (${appState?.config?.printerName || 'Puente Windows'})`,
-      `Fecha: ${formatDateTime(audit.collectedAt)}`,
-      `Puntaje: ${audit.overallScore}/100 · Estado: ${audit.healthGrade.toUpperCase()}`,
-      `Resumen: ${audit.summary}`,
-      '',
-      'ESPECIFICACIONES ACTUALES:',
-    ];
-    for (const comp of Object.values(audit.componentGrades || {})) {
-      lines.push(`- ${comp.label}: ${comp.detail} [${comp.grade}]`);
-    }
-    lines.push('', 'QUÉ NECESITA COMPRARSE / ACTUALIZARSE:');
-    const recs = Array.isArray(audit.recommendations) ? audit.recommendations : [];
-    if (!recs.length) {
-      lines.push('- Sin compras urgentes requeridas.');
-    } else {
-      recs.forEach((r, idx) => {
-        lines.push(`${idx + 1}. [${String(r.severity || '').toUpperCase()}] ${r.title}`);
-        lines.push(`   Motivo: ${r.reason}`);
-        lines.push(`   Compra / Acción: ${r.suggestedPurchase}`);
-      });
-    }
-    return lines.join('\n');
-  }
-
   async function runE2eConnectionTest(targetOutputEl, triggerBtn) {
     if (triggerBtn) triggerBtn.disabled = true;
     if (targetOutputEl) {
@@ -2568,15 +2562,32 @@
     for (const btn of els.navItems) {
       btn.addEventListener('click', () => setActiveView(btn.dataset.view));
     }
+    if (els.controlMoreMenu) {
+      els.controlMoreMenu.addEventListener('click', (event) => {
+        if (event.target.closest('button')) {
+          els.controlMoreMenu.open = false;
+        }
+      });
+      document.addEventListener('click', (event) => {
+        if (els.controlMoreMenu.open && !els.controlMoreMenu.contains(event.target)) {
+          els.controlMoreMenu.open = false;
+        }
+      });
+    }
     if (els.viewModeSelect) {
       els.viewModeSelect.value = activeViewMode;
       els.viewModeSelect.addEventListener('change', async () => {
         const nextMode = els.viewModeSelect.value;
         applyViewMode(nextMode, { switchToDefault: true });
-        showToast(`Vista cambiada a: ${VIEW_MODES[activeViewMode]?.label || activeViewMode}`, 'info');
         if (window.letopBridge?.setViewMode) {
-          await window.letopBridge.setViewMode(activeViewMode).catch(() => {});
+          const res = await window.letopBridge.setViewMode(activeViewMode).catch(() => null);
+          if (res?.restricted && res.viewMode) {
+            applyViewMode(res.viewMode, { switchToDefault: true });
+            showToast(`Tu rol de Google fija el acceso en: ${VIEW_MODES[res.viewMode]?.label || res.viewMode}`, 'warn');
+            return;
+          }
         }
+        showToast(`Vista cambiada a: ${VIEW_MODES[activeViewMode]?.label || activeViewMode}`, 'info');
       });
     }
 
@@ -3141,7 +3152,7 @@
     });
 
     els.testTtsBtn.addEventListener('click', () => {
-      speakText(`Visual Corp Impresoras conectado en ${appState?.config?.printerName || 'este equipo'}.`);
+      speakText(`Visual Corp Control conectado en ${appState?.config?.printerName || 'este equipo'}.`);
     });
 
     els.clearAuditBtn.addEventListener('click', async () => {
@@ -3690,7 +3701,7 @@
 
     if (els.copyHardwareReportBtn) {
       els.copyHardwareReportBtn.addEventListener('click', async () => {
-        const text = formatHardwareReportForPurchases(appState?.lastHardwareAudit);
+        const text = formatHardwareReportForPurchases(appState?.lastHardwareAudit, appState?.config?.printerName);
         if (!text) return showToast('Primero ejecuta un escaneo de esta PC.', 'error');
         try {
           await navigator.clipboard.writeText(text);
@@ -4036,6 +4047,9 @@
       if (els.quickQrModalOverlay && !els.quickQrModalOverlay.classList.contains('hidden')) {
         closeQuickQrModal();
       }
+      if (els.artPreviewModalOverlay && !els.artPreviewModalOverlay.classList.contains('hidden')) {
+        closeArtPreviewModal();
+      }
     });
 
     if (els.supportTicketForm) {
@@ -4126,53 +4140,59 @@
       });
     }
 
-    if (els.remoteOfficeForm) {
-      els.remoteOfficeForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (!window.letopBridge?.connectRemoteOffice) return;
-        const corporateEmail = els.remoteCorpEmailInput ? els.remoteCorpEmailInput.value.trim() : '';
-        const authKey = els.remoteAuthKeyInput ? els.remoteAuthKeyInput.value.trim() : '';
-        if (corporateEmail && !authKey) {
-          try {
-            await navigator.clipboard.writeText(corporateEmail);
-          } catch {
-            // Ignore clipboard errors
-          }
-        }
-        if (els.connectRemoteOfficeBtn) {
-          els.connectRemoteOfficeBtn.disabled = true;
-          els.connectRemoteOfficeBtn.textContent = 'Conectando oficina remota...';
-        }
-        if (els.remoteOfficeStatusPill) {
-          els.remoteOfficeStatusPill.className = 'pill pill-amber';
-          els.remoteOfficeStatusPill.textContent = 'Procesando...';
-        }
-        if (els.remoteOfficeFeedback) {
-          els.remoteOfficeFeedback.textContent = authKey
-            ? 'Instalando/conectando Tailscale con Auth Key y montando W:...'
-            : 'Verificando Tailscale, copiando correo y abriendo acceso Google...';
-        }
-        try {
-          const res = await window.letopBridge.connectRemoteOffice({ corporateEmail, authKey });
-          if (els.remoteAuthKeyInput) els.remoteAuthKeyInput.value = '';
-          if (res?.state) renderState(res.state);
-          if (els.remoteOfficeStatusPill) {
-            els.remoteOfficeStatusPill.className = `pill ${res?.ok ? 'pill-green' : 'pill-amber'}`;
-            els.remoteOfficeStatusPill.textContent = res?.ok ? 'Conectado' : 'Pendiente';
-          }
-          if (els.remoteOfficeFeedback) {
-            els.remoteOfficeFeedback.textContent = res?.message || '';
-          }
-          showToast(res?.message || 'Proceso finalizado.', res?.ok ? 'success' : 'info');
-          await refreshNetworkOverview();
-        } finally {
-          if (els.connectRemoteOfficeBtn) {
-            els.connectRemoteOfficeBtn.disabled = false;
-            els.connectRemoteOfficeBtn.textContent = 'Instalar Tailscale, Conectar y Montar W: (1 Clic)';
-          }
-        }
-      });
+    let remoteOfficeBusy = false;
+    async function runRemoteOfficeConnection(connect) {
+      if (remoteOfficeBusy) return;
+      remoteOfficeBusy = true;
+      els.connectRemoteOfficeBtn.disabled = true;
+      els.connectRemoteOfficePinBtn.disabled = true;
+      els.remoteOfficeStatusPill.className = 'pill pill-amber';
+      els.remoteOfficeStatusPill.textContent = 'Conectando…';
+      els.remoteOfficeFeedback.textContent = 'Verificando la red y la conexión a Tailscale…';
+      try {
+        const res = await connect();
+        if (res?.state) renderState(res.state);
+        const disksPending = res?.mountResult?.ok === false || res?.mountResult?.failed > 0;
+        els.remoteOfficeStatusPill.className = `pill ${res?.ok && !disksPending ? 'pill-green' : 'pill-amber'}`;
+        els.remoteOfficeStatusPill.textContent = !res?.ok ? 'Pendiente' : disksPending ? 'Discos pendientes' : 'Conectado';
+        els.remoteOfficeFeedback.textContent = res?.message || 'No se recibió el estado de la conexión.';
+        await refreshNetworkOverview().catch(() => {});
+      } catch {
+        els.remoteOfficeStatusPill.textContent = 'Pendiente';
+        els.remoteOfficeFeedback.textContent = 'No se pudo completar la conexión. Inténtalo de nuevo.';
+      } finally {
+        remoteOfficeBusy = false;
+        els.connectRemoteOfficeBtn.disabled = false;
+        els.connectRemoteOfficePinBtn.disabled = false;
+      }
     }
+
+    els.remoteOfficePinInput?.addEventListener('input', () => els.remoteOfficePinInput.removeAttribute('aria-invalid'));
+    els.remoteOfficePinForm?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (remoteOfficeBusy || !window.letopBridge?.connectRemoteOfficeWithPin) return;
+      const pin = els.remoteOfficePinInput.value.trim();
+      els.remoteOfficePinInput.value = '';
+      if (!/^\d{6}$/.test(pin)) {
+        els.remoteOfficePinInput.setAttribute('aria-invalid', 'true');
+        els.remoteOfficeFeedback.textContent = 'Escribe el PIN de 6 dígitos.';
+        els.remoteOfficePinInput.focus();
+        return;
+      }
+      void runRemoteOfficeConnection(() => window.letopBridge.connectRemoteOfficeWithPin(pin));
+    });
+
+    els.remoteOfficeForm?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (remoteOfficeBusy || !window.letopBridge?.connectRemoteOffice) return;
+      const corporateEmail = els.remoteCorpEmailInput.value.trim();
+      const authKey = els.remoteAuthKeyInput.value.trim();
+      els.remoteAuthKeyInput.value = '';
+      void runRemoteOfficeConnection(async () => {
+        if (corporateEmail && !authKey) await navigator.clipboard.writeText(corporateEmail).catch(() => {});
+        return window.letopBridge.connectRemoteOffice({ corporateEmail, authKey });
+      });
+    });
 
     if (els.openShortcutFolderBtn) {
       els.openShortcutFolderBtn.addEventListener('click', async () => {
@@ -4375,13 +4395,6 @@
 
   let networkOverviewBusy = false;
   let latestNetworkOverview = null;
-
-  function formatUptimeShort(totalSeconds) {
-    const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
-    const hours = Math.floor(sec / 3600);
-    const mins = Math.floor((sec % 3600) / 60);
-    return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-  }
 
   function renderNetworkOverview(overview) {
     if (!overview || !overview.ok) return;
@@ -4975,13 +4988,765 @@
         showToast(`Hot Folder "${evt.folderLabel}": llegó ${evt.fileName}`, 'info');
       });
     }
+    if (typeof window.letopBridge.onArtQueueUpdate === 'function') {
+      window.letopBridge.onArtQueueUpdate((snap) => {
+        if (!snap) return;
+        latestArtQueueSnap = snap;
+        updateArtQueueBadge(snap);
+        if (activeView === 'art-queue') {
+          renderArtQueueView(snap);
+        }
+      });
+    }
+    if (typeof window.letopBridge.onFleetPresenceUpdate === 'function') {
+      window.letopBridge.onFleetPresenceUpdate(() => {
+        if (activeView === 'fleet-tower') {
+          void refreshFleetTower();
+        }
+      });
+    }
+    bindArtQueueAndFleetTowerEvents();
 
     try {
       const initialState = await window.letopBridge.getState();
       renderState(initialState, { forceForms: true });
+      if (typeof window.letopBridge.getArtQueue === 'function') {
+        window.letopBridge.getArtQueue({ includePreviousDays: false }).then((snap) => {
+          if (snap) {
+            latestArtQueueSnap = snap;
+            updateArtQueueBadge(snap);
+          }
+        }).catch(() => {});
+      }
     } catch (error) {
       showToast(`Error iniciando interfaz: ${error.message}`, 'error');
     }
+  }
+
+  let latestArtQueueSnap = null;
+  let artQueueDraftMappings = [];
+
+  function formatBytesCompact(bytes) {
+    const n = Number(bytes || 0);
+    if (n <= 0) return '0 B';
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+  }
+
+  function updateArtQueueBadge(snap) {
+    const count = Array.isArray(snap?.items) ? snap.items.length : 0;
+    if (!els.navArtQueueBadge) return;
+    els.navArtQueueBadge.textContent = String(count);
+    els.navArtQueueBadge.classList.toggle('hidden', count === 0);
+  }
+
+  function openArtPreviewModal(item) {
+    const src = item?.thumbUrl || item?.thumbDataUrl || '';
+    if (!src || !els.artPreviewModalOverlay) return;
+    if (els.artPreviewModalTitle) els.artPreviewModalTitle.textContent = item.jobTitle || item.fileName || 'Vista previa';
+    if (els.artPreviewModalMeta) {
+      const parts = [
+        item.materialLabel || item.materialCode?.toUpperCase(),
+        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
+        item.copies > 1 ? `${item.copies}V` : null,
+        item.totalSqm ? `${item.totalSqm} m²` : null,
+        item.advisorName ? `Asesor: ${item.advisorName}` : null,
+        item.designerName ? `Diseño: ${item.designerName}` : null,
+        formatBytesCompact(item.sizeBytes),
+      ].filter(Boolean);
+      els.artPreviewModalMeta.textContent = parts.join(' · ');
+    }
+    if (els.artPreviewModalImg) {
+      els.artPreviewModalImg.src = src;
+    }
+    els.artPreviewModalOverlay.classList.remove('hidden');
+  }
+
+  function closeArtPreviewModal() {
+    if (!els.artPreviewModalOverlay) return;
+    els.artPreviewModalOverlay.classList.add('hidden');
+    if (els.artPreviewModalImg) els.artPreviewModalImg.removeAttribute('src');
+  }
+
+  function renderArtPcMappings(mappings) {
+    artQueueDraftMappings = Array.isArray(mappings)
+      ? mappings.map((m) => ({
+          hostnamePattern: String(m.hostnamePattern || m.hostname_pattern || ''),
+          designerName: String(m.designerName || m.designer_name || ''),
+          defaultAdvisorName: String(m.defaultAdvisorName || m.default_advisor_name || ''),
+          assignmentMode: (m.assignmentMode || m.assignment_mode) === 'dynamic_pool' ? 'dynamic_pool' : 'paired',
+          active: m.active !== false,
+        }))
+      : [];
+
+    if (!els.artPcMapRows) return;
+    const frag = document.createDocumentFragment();
+    artQueueDraftMappings.forEach((row, idx) => {
+      const tr = document.createElement('tr');
+
+      const makeInputCell = (val, placeholder, onInput) => {
+        const td = document.createElement('td');
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'input input-compact';
+        input.value = val;
+        input.placeholder = placeholder;
+        input.addEventListener('input', () => onInput(input.value));
+        td.appendChild(input);
+        return td;
+      };
+
+      tr.appendChild(makeInputCell(row.hostnamePattern, 'Ej. DISENO-PC1', (v) => { row.hostnamePattern = v; }));
+      tr.appendChild(makeInputCell(row.designerName, 'Ej. Carlos', (v) => { row.designerName = v; }));
+      tr.appendChild(makeInputCell(row.defaultAdvisorName, 'Ej. Jessy', (v) => { row.defaultAdvisorName = v; }));
+
+      const modeTd = document.createElement('td');
+      const sel = document.createElement('select');
+      sel.className = 'input select-input input-compact';
+      for (const [val, label] of [['paired', 'Fijo (PC → Asesor)'], ['dynamic_pool', 'Pool dinámico (futuro)']]) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = label;
+        if (row.assignmentMode === val) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => { row.assignmentMode = sel.value; });
+      modeTd.appendChild(sel);
+      tr.appendChild(modeTd);
+
+      const delTd = document.createElement('td');
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-ghost btn-sm';
+      delBtn.textContent = 'Quitar';
+      delBtn.addEventListener('click', () => {
+        artQueueDraftMappings.splice(idx, 1);
+        renderArtPcMappings(artQueueDraftMappings);
+      });
+      delTd.appendChild(delBtn);
+      tr.appendChild(delTd);
+
+      frag.appendChild(tr);
+    });
+    els.artPcMapRows.replaceChildren(frag);
+  }
+
+  function populateDynamicArtFilter(selectEl, defaultLabel, values) {
+    if (!selectEl) return;
+    const prev = selectEl.value;
+    const frag = document.createDocumentFragment();
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = defaultLabel;
+    frag.appendChild(first);
+    for (const v of values) {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v;
+      frag.appendChild(opt);
+    }
+    selectEl.replaceChildren(frag);
+    if (values.includes(prev)) selectEl.value = prev;
+  }
+
+  function renderArtQueueView(snap) {
+    if (!snap || !els.artQueueGrid) return;
+    latestArtQueueSnap = snap;
+    updateArtQueueBadge(snap);
+
+    const items = Array.isArray(snap.items) ? snap.items : [];
+    const workers = Array.isArray(snap.activeWorkers) ? snap.activeWorkers : [];
+
+    if (els.artQueueCountPill) {
+      els.artQueueCountPill.textContent = `${items.length} ${items.length === 1 ? 'arte hoy' : 'artes hoy'}`;
+    }
+    if (els.artQueueWorkerSummary) {
+      els.artQueueWorkerSummary.textContent = snap.dirPath
+        ? `Escaneando raíz de ${snap.dirPath} · Caché del día ${snap.todayKey || ''}`
+        : 'Configura abajo la carpeta raíz de New Artes Finales para comenzar.';
+    }
+
+    if (els.artQueueWorkersBar) {
+      const wFrag = document.createDocumentFragment();
+      if (!workers.length) {
+        const p = document.createElement('span');
+        p.className = 'pill pill-neutral';
+        p.textContent = snap.workerEnabled
+          ? 'Esta PC lista para procesar miniaturas WebP (CPU < 65%)'
+          : 'Worker local pausado en esta PC';
+        wFrag.appendChild(p);
+      } else {
+        for (const w of workers) {
+          const p = document.createElement('span');
+          p.className = w.busy ? 'pill pill-cyan' : 'pill pill-success';
+          p.textContent = `${w.hostname}: ${w.processedCount} listos${w.busy ? ' · procesando…' : ''}`;
+          wFrag.appendChild(p);
+        }
+      }
+      els.artQueueWorkersBar.replaceChildren(wFrag);
+    }
+
+    const advisors = [...new Set(items.map((i) => i.advisorName).filter(Boolean))].sort();
+    const designers = [...new Set(items.map((i) => i.designerName).filter(Boolean))].sort();
+    populateDynamicArtFilter(els.artQueueAdvisorFilter, 'Todos los asesores', advisors);
+    populateDynamicArtFilter(els.artQueueDesignerFilter, 'Todos los diseñadores', designers);
+
+    const q = String(els.artQueueSearchInput?.value || '').trim().toLowerCase();
+    const matFilter = String(els.artQueueMaterialFilter?.value || '').trim().toLowerCase();
+    const advFilter = String(els.artQueueAdvisorFilter?.value || '').trim();
+    const desFilter = String(els.artQueueDesignerFilter?.value || '').trim();
+    const sortBy = String(els.artQueueSortSelect?.value || 'newest');
+
+    const filtered = items.filter((item) => {
+      if (matFilter && String(item.materialCode || '').toLowerCase() !== matFilter) return false;
+      if (advFilter && item.advisorName !== advFilter) return false;
+      if (desFilter && item.designerName !== desFilter) return false;
+      if (q) {
+        const hay = [
+          item.fileName,
+          item.jobTitle,
+          item.advisorName,
+          item.designerName,
+          item.sourceHostname,
+          item.materialLabel,
+          ...(item.tags || []),
+        ].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (sortBy === 'oldest') return String(a.detectedAt || '').localeCompare(String(b.detectedAt || ''));
+      if (sortBy === 'size_desc') return Number(b.sizeBytes || 0) - Number(a.sizeBytes || 0);
+      if (sortBy === 'sqm_desc') return Number(b.totalSqm || 0) - Number(a.totalSqm || 0);
+      if (sortBy === 'advisor') return String(a.advisorName || 'zzz').localeCompare(String(b.advisorName || 'zzz'));
+      if (sortBy === 'designer') return String(a.designerName || 'zzz').localeCompare(String(b.designerName || 'zzz'));
+      return String(b.detectedAt || '').localeCompare(String(a.detectedAt || ''));
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = snap.dirPath
+        ? 'No hay artes pendientes en la raíz que coincidan con los filtros actuales.'
+        : 'Configura la carpeta New Artes Finales abajo para ver la cola de trabajos.';
+      els.artQueueGrid.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of filtered) {
+      const card = document.createElement('article');
+      card.className = 'art-card';
+
+      const thumbBtn = document.createElement('button');
+      thumbBtn.type = 'button';
+      thumbBtn.className = 'art-thumb-btn';
+      const thumbSrc = item.thumbUrl || item.thumbDataUrl || '';
+      if (thumbSrc) {
+        const img = document.createElement('img');
+        img.className = 'art-thumb-img';
+        img.src = thumbSrc;
+        img.alt = item.jobTitle || item.fileName;
+        img.loading = 'lazy';
+        thumbBtn.appendChild(img);
+        thumbBtn.addEventListener('click', () => openArtPreviewModal(item));
+      } else {
+        thumbBtn.textContent = item.status === 'processing'
+          ? `Generando WebP en ${item.workerHostname || 'equipo'}…`
+          : item.ext?.toUpperCase() || 'Sin miniatura';
+      }
+      card.appendChild(thumbBtn);
+
+      const title = document.createElement('h3');
+      title.className = 'art-card-title';
+      title.textContent = item.jobTitle || item.fileName;
+      title.title = item.fileName;
+      card.appendChild(title);
+
+      const sub = document.createElement('div');
+      sub.className = 'art-card-sub';
+      const metaBits = [
+        formatTime(item.detectedAt),
+        formatBytesCompact(item.sizeBytes),
+        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
+        item.copies > 1 ? `${item.copies}V` : null,
+        item.totalSqm ? `${item.totalSqm} m²` : null,
+      ].filter(Boolean);
+      sub.textContent = metaBits.join(' · ');
+      card.appendChild(sub);
+
+      const tagsRow = document.createElement('div');
+      tagsRow.className = 'art-tags-row';
+      if (item.materialLabel || item.materialCode) {
+        const t = document.createElement('span');
+        t.className = 'art-tag-pill is-material';
+        t.textContent = item.materialCode ? `${item.materialCode.toUpperCase()} · ${item.materialLabel}` : item.materialLabel;
+        tagsRow.appendChild(t);
+      }
+      if (item.advisorName) {
+        const t = document.createElement('span');
+        t.className = 'art-tag-pill is-advisor';
+        t.textContent = `Asesor: ${item.advisorName}`;
+        tagsRow.appendChild(t);
+      }
+      if (item.designerName) {
+        const t = document.createElement('span');
+        t.className = 'art-tag-pill';
+        t.textContent = `Diseño: ${item.designerName}`;
+        tagsRow.appendChild(t);
+      }
+      if (item.tiffMeta?.colorSpace || item.tiffMeta?.dpiX) {
+        const t = document.createElement('span');
+        t.className = 'art-tag-pill';
+        t.textContent = [item.tiffMeta.colorSpace, item.tiffMeta.dpiX ? `${item.tiffMeta.dpiX} DPI` : null].filter(Boolean).join(' · ');
+        tagsRow.appendChild(t);
+      }
+      if (item.workerHostname) {
+        const t = document.createElement('span');
+        t.className = 'art-tag-pill';
+        t.textContent = `WebP: ${item.workerHostname}`;
+        tagsRow.appendChild(t);
+      }
+      card.appendChild(tagsRow);
+
+      const actions = document.createElement('div');
+      actions.className = 'art-card-actions';
+      const originLabel = document.createElement('span');
+      originLabel.className = 'meta-muted';
+      originLabel.textContent = item.sourceHostname ? `Origen: ${item.sourceHostname}` : '';
+      actions.appendChild(originLabel);
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-ghost btn-sm';
+      openBtn.textContent = 'Abrir ubicación';
+      openBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.openArtFile({ fileName: item.fileName });
+        if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
+      });
+      actions.appendChild(openBtn);
+      card.appendChild(actions);
+
+      frag.appendChild(card);
+    }
+
+    els.artQueueGrid.replaceChildren(frag);
+  }
+
+  async function refreshArtQueue({ scanNow = false, includePreviousDays = false } = {}) {
+    if (!window.letopBridge?.getArtQueue) return;
+    const onlyToday = els.artQueueOnlyTodayCheckbox ? els.artQueueOnlyTodayCheckbox.checked : true;
+    const opts = { includePreviousDays: includePreviousDays || !onlyToday };
+    const snap = scanNow
+      ? await window.letopBridge.scanArtQueueNow(opts)
+      : await window.letopBridge.getArtQueue(opts);
+    if (snap) renderArtQueueView(snap);
+  }
+
+  let latestFleetOverview = null;
+  let selectedFleetTargetId = '';
+  let fleetCancelArmedAt = 0;
+
+  function getSelectedFleetPrinter() {
+    const printers = Array.isArray(latestFleetOverview?.printers) ? latestFleetOverview.printers : [];
+    return printers.find((p) => p.targetId === selectedFleetTargetId) || printers[0] || null;
+  }
+
+  async function sendSelectedFleetAction(actionKey, triggerBtn = null) {
+    const printer = getSelectedFleetPrinter();
+    if (!printer) {
+      showToast('Selecciona primero una impresora.', 'error');
+      return;
+    }
+    if (actionKey === 'cancel') {
+      const now = Date.now();
+      if (now - fleetCancelArmedAt > 4000) {
+        fleetCancelArmedAt = now;
+        if (els.fleetCancelSelectedBtn) {
+          els.fleetCancelSelectedBtn.textContent = `Confirmar cancelar (${printer.printerName})`;
+          setTimeout(() => {
+            if (Date.now() - fleetCancelArmedAt >= 3900 && els.fleetCancelSelectedBtn) {
+              els.fleetCancelSelectedBtn.textContent = 'Cancelar impresión';
+            }
+          }, 4100);
+        }
+        showToast('Pulsa otra vez "Cancelar impresión" para confirmar.', 'info');
+        return;
+      }
+      fleetCancelArmedAt = 0;
+      if (els.fleetCancelSelectedBtn) els.fleetCancelSelectedBtn.textContent = 'Cancelar impresión';
+    }
+
+    if (triggerBtn) triggerBtn.disabled = true;
+    const cmdRes = await window.letopBridge.sendAdminFleetCommand({
+      targetId: printer.targetId,
+      printerAssetId: printer.printerAssetId,
+      deviceId: printer.deviceId,
+      actionKey,
+    });
+    if (triggerBtn) triggerBtn.disabled = false;
+    showToast(cmdRes?.message || 'Orden enviada.', cmdRes?.ok ? 'success' : 'error');
+  }
+
+  function renderFleetSelectedControls() {
+    const printer = getSelectedFleetPrinter();
+    if (!printer) {
+      if (els.fleetTowerSubtitle) els.fleetTowerSubtitle.textContent = 'Controlando: sin impresora seleccionada';
+      els.fleetSelectedUipiBanner?.classList.add('hidden');
+      els.fleetActiveControlCard?.classList.add('hidden');
+      return;
+    }
+    selectedFleetTargetId = printer.targetId;
+    if (els.fleetTowerSubtitle) {
+      els.fleetTowerSubtitle.textContent = `Controlando: ${printer.printerName}`;
+    }
+    if (els.fleetSelectedUipiBanner) {
+      els.fleetSelectedUipiBanner.classList.toggle('hidden', !printer.uipiBlocked);
+    }
+    if (els.fleetSelectedUipiTitle) {
+      els.fleetSelectedUipiTitle.textContent = `Permisos de Windows requeridos (${printer.printerName})`;
+    }
+    if (els.fleetActiveControlCard) {
+      els.fleetActiveControlCard.classList.remove('hidden');
+    }
+    if (els.fleetActiveJobKicker) {
+      els.fleetActiveJobKicker.textContent = `TRABAJO EN CURSO · ${String(printer.printerName || '').toUpperCase()}`;
+    }
+    if (els.fleetActiveJobName) {
+      els.fleetActiveJobName.textContent =
+        printer.activeJobTitle || printer.targetProcessName || printer.detectedStatusText || 'Sin trabajo activo visible';
+    }
+    if (els.fleetHeroPauseKicker) {
+      els.fleetHeroPauseKicker.textContent = `ACCIÓN PRINCIPAL · ${String(printer.printerName || '').toUpperCase()}`;
+    }
+  }
+
+  async function refreshFleetTower() {
+    if (!window.letopBridge?.getAdminFleetOverview || !els.fleetTowerGrid) return;
+    const res = await window.letopBridge.getAdminFleetOverview();
+    if (!res?.ok) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = res?.message || 'No se pudo cargar la Torre de Control.';
+      els.fleetPrintersGrid?.replaceChildren(empty.cloneNode(true));
+      els.fleetTowerGrid.replaceChildren(empty);
+      els.fleetActiveControlCard?.classList.add('hidden');
+      els.fleetWarningsPanel?.classList.add('hidden');
+      return;
+    }
+
+    latestFleetOverview = res;
+    const nodes = Array.isArray(res.nodes) ? res.nodes : [];
+    const printers = Array.isArray(res.printers) ? res.printers : [];
+    const warnings = Array.isArray(res.warnings) ? res.warnings : [];
+    const onlineCount = nodes.filter((n) => n.online).length;
+
+    if (els.fleetTowerOnlinePill) {
+      els.fleetTowerOnlinePill.textContent = `${onlineCount}/${nodes.length} PCs en línea`;
+      els.fleetTowerOnlinePill.className = onlineCount > 0 ? 'pill pill-success' : 'pill pill-neutral';
+    }
+    if (els.fleetTowerPrintersPill) {
+      els.fleetTowerPrintersPill.textContent = `${printers.length} impresoras`;
+    }
+
+    if (!selectedFleetTargetId || !printers.some((p) => p.targetId === selectedFleetTargetId)) {
+      selectedFleetTargetId = printers[0]?.targetId || '';
+    }
+
+    // 1. Impresoras conectadas (tarjetas seleccionables estilo Web)
+    if (els.fleetPrintersGrid) {
+      if (!printers.length) {
+        const emptyP = document.createElement('div');
+        emptyP.className = 'empty-box';
+        emptyP.textContent = 'No hay impresoras vinculadas en esta sucursal todavía.';
+        els.fleetPrintersGrid.replaceChildren(emptyP);
+      } else {
+        const pFrag = document.createDocumentFragment();
+        for (const p of printers) {
+          const isSelected = p.targetId === selectedFleetTargetId;
+          const card = document.createElement('article');
+          card.className = `fleet-printer-card${isSelected ? ' is-selected' : ''}`;
+          card.setAttribute('role', 'button');
+          card.tabIndex = 0;
+          const selectThis = () => {
+            selectedFleetTargetId = p.targetId;
+            for (const el of els.fleetPrintersGrid.querySelectorAll('.fleet-printer-card')) {
+              el.classList.remove('is-selected');
+            }
+            card.classList.add('is-selected');
+            renderFleetSelectedControls();
+          };
+          card.addEventListener('click', (ev) => {
+            if (ev.target.closest('button')) return;
+            selectThis();
+          });
+          card.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              selectThis();
+            }
+          });
+
+          const head = document.createElement('div');
+          head.className = 'fleet-printer-card-head';
+          const dot = document.createElement('span');
+          dot.className = `fleet-printer-dot ${p.appRunning ? 'is-running' : (p.online ? 'is-warn' : '')}`;
+          const titleWrap = document.createElement('div');
+          titleWrap.style.minWidth = '0';
+          const nameEl = document.createElement('h3');
+          nameEl.className = 'art-card-title';
+          nameEl.textContent = p.printerName;
+          const subEl = document.createElement('div');
+          subEl.className = 'art-card-sub';
+          subEl.textContent = [
+            p.machineName || 'Sin PC',
+            p.bridgeVersion ? `v${p.bridgeVersion}` : null,
+            p.targetProcessName || null,
+          ].filter(Boolean).join(' · ');
+          titleWrap.appendChild(nameEl);
+          titleWrap.appendChild(subEl);
+          head.appendChild(dot);
+          head.appendChild(titleWrap);
+          card.appendChild(head);
+
+          const jobBox = document.createElement('div');
+          jobBox.className = 'fleet-job-box';
+          const jobRow = document.createElement('div');
+          jobRow.className = 'fleet-job-row';
+          const jobTitle = document.createElement('span');
+          jobTitle.className = 'fleet-job-title';
+          jobTitle.textContent = p.activeJobTitle || p.targetProcessName || 'Sin trabajo activo visible';
+          jobRow.appendChild(jobTitle);
+          if (p.progressPercent !== null && p.progressPercent !== undefined) {
+            const pct = document.createElement('span');
+            pct.className = 'pill pill-success';
+            pct.textContent = `${p.progressPercent}%`;
+            jobRow.appendChild(pct);
+          }
+          jobBox.appendChild(jobRow);
+          const timeSub = document.createElement('span');
+          timeSub.className = 'meta-muted';
+          timeSub.textContent = p.updatedAt ? `Última lectura: ${formatTime(p.updatedAt)}` : 'Sin lectura reciente';
+          jobBox.appendChild(timeSub);
+          card.appendChild(jobBox);
+
+          const tags = document.createElement('div');
+          tags.className = 'art-tags-row';
+          const appTag = document.createElement('span');
+          appTag.className = `pill ${p.appRunning ? 'pill-success' : 'pill-amber'}`;
+          appTag.textContent = p.appRunning ? 'App activa' : 'App cerrada';
+          tags.appendChild(appTag);
+
+          const stateTag = document.createElement('span');
+          stateTag.className = 'pill pill-neutral';
+          stateTag.textContent = p.online ? 'Lista' : 'Sin señal';
+          tags.appendChild(stateTag);
+
+          if (p.wDriveConnected) {
+            const wTag = document.createElement('span');
+            wTag.className = 'pill pill-success';
+            wTag.textContent = 'W: Conectada';
+            tags.appendChild(wTag);
+          }
+          if (p.uipiBlocked) {
+            const uTag = document.createElement('span');
+            uTag.className = 'pill pill-danger';
+            uTag.textContent = 'UIPI Admin';
+            tags.appendChild(uTag);
+          }
+          card.appendChild(tags);
+
+          const quickBtns = document.createElement('div');
+          quickBtns.className = 'fleet-printer-actions';
+          for (const [actKey, label] of [['capture_screenshot', 'Ver pantalla'], ['bridge_diagnostics', 'Diagnosticar']]) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-ghost btn-sm';
+            btn.textContent = label;
+            btn.addEventListener('click', async () => {
+              selectedFleetTargetId = p.targetId;
+              renderFleetSelectedControls();
+              await sendSelectedFleetAction(actKey, btn);
+            });
+            quickBtns.appendChild(btn);
+          }
+          card.appendChild(quickBtns);
+
+          pFrag.appendChild(card);
+        }
+        els.fleetPrintersGrid.replaceChildren(pFrag);
+      }
+    }
+
+    // 2. Avisos del taller
+    if (els.fleetWarningsPanel && els.fleetWarningsList) {
+      els.fleetWarningsPanel.classList.toggle('hidden', warnings.length === 0);
+      if (els.fleetWarningsTitle) {
+        els.fleetWarningsTitle.textContent = `⚠ Avisos del taller (${warnings.length})`;
+      }
+      const wFrag = document.createDocumentFragment();
+      for (const w of warnings) {
+        const item = document.createElement('div');
+        item.className = `fleet-warning-item${w.severity === 'danger' ? ' is-danger' : ''}`;
+        const strong = document.createElement('strong');
+        strong.textContent = w.printerName;
+        const msg = document.createElement('span');
+        msg.textContent = w.title;
+        const act = document.createElement('span');
+        act.className = 'fleet-warning-action';
+        act.textContent = `Acción recomendada: ${w.action}`;
+        item.appendChild(strong);
+        item.appendChild(msg);
+        item.appendChild(act);
+        wFrag.appendChild(item);
+      }
+      els.fleetWarningsList.replaceChildren(wFrag);
+    }
+
+    // 3. Panel de mando principal de la impresora seleccionada
+    renderFleetSelectedControls();
+
+    // 4. Resumen de estaciones PC (diseño, oficina, impresión)
+    if (!nodes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = 'No hay estaciones Windows registradas en esta sucursal todavía.';
+      els.fleetTowerGrid.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) {
+      const card = document.createElement('article');
+      card.className = 'fleet-node-card';
+
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      const titleWrap = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.className = 'art-card-title';
+      h3.textContent = node.displayName || node.hostname || 'Estación';
+      const sub = document.createElement('div');
+      sub.className = 'art-card-sub';
+      sub.textContent = [
+        node.lanIp ? `LAN ${node.lanIp}` : null,
+        node.tailscaleIp ? `TS ${node.tailscaleIp}` : null,
+        node.bridgeVersion ? `v${node.bridgeVersion}` : null,
+      ].filter(Boolean).join(' · ') || 'Sin IP reportada';
+      titleWrap.appendChild(h3);
+      titleWrap.appendChild(sub);
+
+      const statusPill = document.createElement('span');
+      statusPill.className = node.online ? 'pill pill-success' : 'pill pill-neutral';
+      statusPill.textContent = node.online ? 'En línea' : 'Fuera de línea';
+      head.appendChild(titleWrap);
+      head.appendChild(statusPill);
+      card.appendChild(head);
+
+      const metricsRow = document.createElement('div');
+      metricsRow.className = 'art-tags-row';
+      for (const label of [
+        node.cpuPercent !== null ? `CPU ${node.cpuPercent}%` : null,
+        node.ramPercent !== null ? `RAM ${node.ramPercent}%` : null,
+        node.diskFreeGb !== null ? `Disco libre ${node.diskFreeGb} GB` : null,
+        node.updatedAt ? `Última señal ${formatTime(node.updatedAt)}` : null,
+      ].filter(Boolean)) {
+        const chip = document.createElement('span');
+        chip.className = 'art-tag-pill';
+        chip.textContent = label;
+        metricsRow.appendChild(chip);
+      }
+      card.appendChild(metricsRow);
+      frag.appendChild(card);
+    }
+    els.fleetTowerGrid.replaceChildren(frag);
+  }
+
+  function bindArtQueueAndFleetTowerEvents() {
+    els.artQueueRefreshBtn?.addEventListener('click', () => {
+      void refreshArtQueue({ scanNow: true });
+    });
+    els.artQueueWorkerToggle?.addEventListener('change', async () => {
+      const enabled = Boolean(els.artQueueWorkerToggle.checked);
+      const res = await window.letopBridge.saveArtQueueConfig({ artQueueWorkerEnabled: enabled });
+      if (res?.state) renderState(res.state);
+      if (res?.artQueue) renderArtQueueView(res.artQueue);
+      showToast(enabled ? 'Esta PC compartirá rendimiento para Cola de Artes.' : 'Worker local pausado.', 'info');
+    });
+    for (const ctrl of [
+      els.artQueueSearchInput,
+      els.artQueueSortSelect,
+      els.artQueueMaterialFilter,
+      els.artQueueAdvisorFilter,
+      els.artQueueDesignerFilter,
+    ]) {
+      ctrl?.addEventListener('input', () => {
+        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+      });
+      ctrl?.addEventListener('change', () => {
+        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+      });
+    }
+    els.artQueueOnlyTodayCheckbox?.addEventListener('change', () => {
+      void refreshArtQueue({ scanNow: true });
+    });
+    els.artQueuePickDirBtn?.addEventListener('click', async () => {
+      const picked = await window.letopBridge.pickFolder();
+      if (picked?.ok && picked.folderPath && els.artQueueDirInput) {
+        els.artQueueDirInput.value = picked.folderPath;
+      }
+    });
+    els.artAddPcMapBtn?.addEventListener('click', () => {
+      artQueueDraftMappings.push({
+        hostnamePattern: '',
+        designerName: '',
+        defaultAdvisorName: '',
+        assignmentMode: 'paired',
+        active: true,
+      });
+      renderArtPcMappings(artQueueDraftMappings);
+    });
+    els.artQueueConfigForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const res = await window.letopBridge.saveArtQueueConfig({
+        artQueueDirPath: els.artQueueDirInput?.value?.trim() || '',
+        artQueueDesignerName: els.artQueueDesignerInput?.value?.trim() || '',
+        artQueueDefaultAdvisor: els.artQueueAdvisorInput?.value?.trim() || '',
+        artQueuePcMappings: artQueueDraftMappings,
+      });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      if (res?.artQueue) renderArtQueueView(res.artQueue);
+      showToast(res?.ok ? 'Configuración de Cola de Artes guardada.' : (res?.message || 'Error guardando configuración.'), res?.ok ? 'success' : 'error');
+    });
+    els.closeArtPreviewModalBtn?.addEventListener('click', closeArtPreviewModal);
+    els.artPreviewModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.artPreviewModalOverlay) closeArtPreviewModal();
+    });
+    els.fleetTowerRefreshBtn?.addEventListener('click', () => {
+      void refreshFleetTower();
+    });
+    els.fleetPingSelectedBtn?.addEventListener('click', () => {
+      void sendSelectedFleetAction('ping', els.fleetPingSelectedBtn);
+    });
+    els.fleetAuditSelectedBtn?.addEventListener('click', () => {
+      void sendSelectedFleetAction('hardware_audit', els.fleetAuditSelectedBtn);
+    });
+    els.fleetFocusSelectedBtn?.addEventListener('click', () => {
+      void sendSelectedFleetAction('focus_app', els.fleetFocusSelectedBtn);
+    });
+    els.fleetHeroPauseBtn?.addEventListener('click', () => {
+      void sendSelectedFleetAction('pause_resume', els.fleetHeroPauseBtn);
+    });
+    els.fleetPlaySelectedBtn?.addEventListener('click', () => {
+      void sendSelectedFleetAction('play', els.fleetPlaySelectedBtn);
+    });
+    els.fleetCancelSelectedBtn?.addEventListener('click', () => {
+      void sendSelectedFleetAction('cancel');
+    });
   }
 
   init();

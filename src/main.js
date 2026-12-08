@@ -16,11 +16,13 @@ const http = require('http');
 const dgram = require('dgram');
 const { StringDecoder } = require('string_decoder');
 const { execFile, spawn } = require('child_process');
+const { pathToFileURL } = require('node:url');
 const WebSocket = require('ws');
 const { createClient } = require('@supabase/supabase-js');
 const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
+const { joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const {
@@ -40,6 +42,7 @@ const {
   getLiveSystemMetrics,
   getSystemDriveSpace,
   getTailscaleStatus,
+  getTailscaleEnrollmentStatus,
   runTailscaleUp,
   waitForTailscaleOnline,
   listActiveSmbMappings,
@@ -68,33 +71,87 @@ const {
   syncBackupFolderIncremental,
   listRecentShareFiles,
 } = require('./hotfolders');
+const {
+  MATERIAL_CODES,
+  getLocalQueueDateKey: getArtQueueDateKey,
+  parseArtFilename,
+  matchPcRoleMapping,
+  resolveOriginTags,
+  readTiffHeaderFromBuffer,
+  readTiffHeaderMeta,
+} = require('./art-nomenclature');
+const {
+  sanitizeGoogleProfile,
+  mapAccessToControlProfile,
+} = require('./role-profile-mapper');
+const {
+  scanArtQueueRoot,
+  ArtStabilityTracker,
+  computeArtFileKey,
+  purgeOldDailyCache,
+  generateWebpThumbnail,
+  createArtQueueService,
+} = require('./art-queue-worker');
+const {
+  PC_USAGE_ROLES,
+  sanitizeUsageRole,
+  normalizeHardwareLabel,
+  extractPhysicalHardwareParts,
+  computeHardwareFingerprint,
+  diffItemMultiset,
+  computeHardwareDiff,
+  evaluateHardwareAudit,
+} = require('./hardware-audit');
+const {
+  VALID_BUTTON_KEYS,
+  VALID_TILE_ICONS,
+  VALID_TILE_COLORS,
+  VALID_MACRO_TYPES,
+  VALID_SYSTEM_ACTIONS,
+  VALID_STEP_TYPES,
+  STEP_TYPES_WITHOUT_TARGET,
+  VALID_TRIGGER_TYPES,
+  ROUTINE_TEMPLATES,
+  sanitizePoint,
+  normalizeSafeFolderPath,
+  sanitizeCustomMacro,
+  sanitizeSequenceStep,
+  sanitizeMacroSequence,
+  getPublicMacrosSummary,
+  getPublicSequencesSummary,
+  buildRoutineTemplate,
+  applyRoutineTemplate,
+} = require('./macros-routines');
+const {
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+  LAN_DISCOVERY_PORT,
+  EXTERNAL_URL_WHITELIST,
+  isAllowedExternalUrl,
+  sanitizeDeviceName,
+  isRetryableAuthError,
+  isAuthFailureError,
+  computeReconnectDelayMs,
+  sleepSyncMs,
+  writeFileAtomicWithBackup,
+  isHeartbeatStale,
+  getNetworkInterfacesSignature,
+  normalizeMacAddress,
+  buildWakeOnLanPacket,
+  sendWakeOnLan,
+  getLanIpv4Addresses,
+  resolveSupabaseCredentials,
+  buildLanDiscoveryPayload,
+  generateQrSvgSync,
+} = require('./lan-utils');
 
 const WebSocketTransport = typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : WebSocket;
 
 const APP_USER_MODEL_ID = 'com.visualcorp.letopbridge';
-const APP_DISPLAY_NAME = 'Visual Corp Impresoras';
-const DEFAULT_SUPABASE_URL = 'https://iomdmclkimfmvlzcrkyz.supabase.co';
-const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_3NXz4lgwzTae9dC2S5NMLA_EOFQedMc';
+const APP_DISPLAY_NAME = 'Visual Corp Control';
 const SUITE_APP_BASE_URL = 'https://visualcorp-suite.vercel.app';
-const LAN_DISCOVERY_PORT = 47822;
 const QR_POLL_INTERVAL_MS = 2500;
 const GOOGLE_AUTH_TIMEOUT_MS = 300000;
-const VALID_BUTTON_KEYS = new Set(['play', 'pause_resume', 'cancel']);
-const VALID_TILE_ICONS = new Set([
-  'sparkles', 'droplets', 'play', 'pause', 'folder', 'wrench', 'zap',
-  'camera', 'sun', 'moon', 'printer', 'scissors', 'check', 'shield',
-]);
-const VALID_TILE_COLORS = new Set(['cyan', 'violet', 'emerald', 'amber', 'rose', 'blue']);
-const VALID_MACRO_TYPES = new Set(['click', 'hotkey', 'open_folder', 'system_action']);
-const VALID_SYSTEM_ACTIONS = new Set(['safe_cleanup', 'pause_and_capture', 'hardware_audit']);
-const VALID_STEP_TYPES = new Set([
-  'action', 'main', 'macro', 'hotkey', 'wait', 'launch_app',
-  'capture_screenshot', 'safe_cleanup', 'register_cleaning', 'focus_app',
-]);
-const STEP_TYPES_WITHOUT_TARGET = new Set([
-  'wait', 'launch_app', 'capture_screenshot', 'safe_cleanup', 'register_cleaning', 'focus_app',
-]);
-const VALID_TRIGGER_TYPES = new Set(['action', 'macro', 'sequence']);
 const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
   'focus_app', 'inspect_app', 'capture_screenshot', 'bridge_diagnostics', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
@@ -122,23 +179,6 @@ const PRINT_TICKET_POLL_INTERVAL_MS = 15000;
 const WATCHDOG_INTERVAL_MS = 8000;
 const DISK_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
-const PC_USAGE_ROLES = {
-  diseno_grafico: 'Diseño Gráfico y Vectorial',
-  diseno_3d_video: 'Diseño 3D / Video / Render',
-  impresion_rip: 'Impresión Gran Formato / RIP',
-  corte_cnc_laser: 'Corte Láser / CNC / Plotter',
-  ventas_atencion: 'Ventas / Atención al Cliente',
-  administracion: 'Administración / Contabilidad',
-  taller_produccion: 'Producción / Taller',
-  general: 'Oficina / Uso General',
-};
-const EXTERNAL_URL_WHITELIST = [
-  'https://vdo.ninja',
-  'https://estebanico.com',
-  'https://visualcorp-suite.vercel.app',
-  'https://login.tailscale.com',
-  'https://github.com/visualcorppublicidadmarketing-gif/',
-];
 const MAX_PROCESSED_COMMANDS = 250;
 const MAX_LOGS = 150;
 const MAX_AUDIT_LOG = 100;
@@ -708,8 +748,15 @@ const DEFAULT_CONFIG = {
   pendingLanSyncLogs: [],
   smbMounts: [],
   hotFolders: [],
+  artQueueDirPath: '',
+  artQueueEnabled: true,
+  artQueueWorkerEnabled: true,
+  artQueueDesignerName: '',
+  artQueueDefaultAdvisor: '',
+  artQueuePcMappings: [],
   viewMode: 'admin',
   corporateEmail: '',
+  googleProfile: null,
 };
 
 const VALID_VIEW_MODES = ['admin', 'impresor', 'taller', 'inventario', 'disenador', 'marketing'];
@@ -754,713 +801,6 @@ function validateDurableCommandSourceIdentity(row) {
     return { ok: false, message: 'El dispositivo de control o usuario solicitante no es válido.' };
   }
   return { ok: true };
-}
-
-function sanitizeUsageRole(role) {
-  const key = String(role || '').trim();
-  return Object.prototype.hasOwnProperty.call(PC_USAGE_ROLES, key) ? key : 'impresion_rip';
-}
-
-function isAllowedExternalUrl(rawUrl) {
-  try {
-    const parsed = new URL(String(rawUrl || '').trim());
-    if (parsed.protocol !== 'https:') return false;
-    return EXTERNAL_URL_WHITELIST.some((allowed) => {
-      if (allowed.endsWith('/')) {
-        return parsed.href.startsWith(allowed);
-      }
-      return parsed.origin === allowed;
-    });
-  } catch {
-    return false;
-  }
-}
-
-function normalizeHardwareLabel(val) {
-  return String(val || '').trim().replace(/\s+/g, ' ');
-}
-
-function extractPhysicalHardwareParts(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const cpu = src.cpu && typeof src.cpu === 'object' ? src.cpu : {};
-  const ram = src.ram && typeof src.ram === 'object' ? src.ram : {};
-  const mb = src.motherboard && typeof src.motherboard === 'object' ? src.motherboard : {};
-  const storage = src.storage && typeof src.storage === 'object' ? src.storage : {};
-  const network = src.network && typeof src.network === 'object' ? src.network : {};
-
-  const gpus = (Array.isArray(src.gpus) ? src.gpus : [])
-    .map((g) => ({
-      name: normalizeHardwareLabel(g?.name || ''),
-      vramGb: Math.round(Number(g?.vramGb || 0) * 10) / 10,
-    }))
-    .filter((g) => g.name.length > 0)
-    .sort((a, b) => a.name.localeCompare(b.name) || a.vramGb - b.vramGb);
-
-  const physicalDisks = (Array.isArray(storage.physicalDisks) ? storage.physicalDisks : [])
-    .map((d) => ({
-      friendlyName: normalizeHardwareLabel(d?.friendlyName || ''),
-      mediaType: normalizeHardwareLabel(d?.mediaType || ''),
-      sizeGb: Math.round(Number(d?.sizeGb || 0) * 10) / 10,
-    }))
-    .filter((d) => d.friendlyName.length > 0 || d.sizeGb > 0)
-    .sort((a, b) => a.friendlyName.localeCompare(b.friendlyName) || a.mediaType.localeCompare(b.mediaType) || a.sizeGb - b.sizeGb);
-
-  const networkAdapters = (Array.isArray(network.adapters) ? network.adapters : [])
-    .map((a) => ({
-      name: normalizeHardwareLabel(a?.name || ''),
-      linkSpeedMbps: Math.round(Number(a?.linkSpeedMbps || 0)),
-    }))
-    .filter((a) => a.name.length > 0)
-    .sort((a, b) => a.name.localeCompare(b.name) || a.linkSpeedMbps - b.linkSpeedMbps);
-
-  return {
-    cpu: {
-      name: normalizeHardwareLabel(cpu.name || ''),
-      cores: Math.round(Number(cpu.cores || 0)),
-      threads: Math.round(Number(cpu.logicalProcessors || cpu.threads || 0)),
-    },
-    ram: {
-      totalGb: Math.round(Number(ram.totalGb || 0) * 2) / 2,
-      memoryType: normalizeHardwareLabel(ram.memoryType || ''),
-      slotsUsed: Math.round(Number(ram.slotsUsed || 0)),
-    },
-    gpus,
-    motherboard: {
-      manufacturer: normalizeHardwareLabel(mb.manufacturer || ''),
-      product: normalizeHardwareLabel(mb.product || ''),
-    },
-    physicalDisks,
-    networkAdapters,
-  };
-}
-
-function computeHardwareFingerprint(raw) {
-  const parts = extractPhysicalHardwareParts(raw);
-  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-}
-
-function diffItemMultiset(prevItems, nextItems, keyFn) {
-  const prevCounts = new Map();
-  const prevSample = new Map();
-  for (const item of prevItems) {
-    const k = keyFn(item);
-    prevCounts.set(k, (prevCounts.get(k) || 0) + 1);
-    if (!prevSample.has(k)) prevSample.set(k, item);
-  }
-  const nextCounts = new Map();
-  const nextSample = new Map();
-  for (const item of nextItems) {
-    const k = keyFn(item);
-    nextCounts.set(k, (nextCounts.get(k) || 0) + 1);
-    if (!nextSample.has(k)) nextSample.set(k, item);
-  }
-
-  const added = [];
-  const removed = [];
-  for (const [k, count] of nextCounts.entries()) {
-    const delta = count - (prevCounts.get(k) || 0);
-    for (let i = 0; i < delta; i += 1) added.push(nextSample.get(k));
-  }
-  for (const [k, count] of prevCounts.entries()) {
-    const delta = count - (nextCounts.get(k) || 0);
-    for (let i = 0; i < delta; i += 1) removed.push(prevSample.get(k));
-  }
-  return { added, removed };
-}
-
-function computeHardwareDiff(prevRaw, nextRaw) {
-  if (!prevRaw || typeof prevRaw !== 'object') {
-    return ['Primer registro inicial de hardware'];
-  }
-  const prev = extractPhysicalHardwareParts(prevRaw);
-  const next = extractPhysicalHardwareParts(nextRaw);
-  const changes = [];
-
-  if (prev.cpu.name !== next.cpu.name || prev.cpu.cores !== next.cpu.cores || prev.cpu.threads !== next.cpu.threads) {
-    changes.push(
-      `CPU: ${prev.cpu.name || 'Desconocido'} (${prev.cpu.cores}C/${prev.cpu.threads}H) -> ${next.cpu.name || 'Desconocido'} (${next.cpu.cores}C/${next.cpu.threads}H)`
-    );
-  }
-
-  if (prev.ram.totalGb !== next.ram.totalGb) {
-    changes.push(`RAM: ${prev.ram.totalGb} GB -> ${next.ram.totalGb} GB`);
-  } else if (prev.ram.memoryType !== next.ram.memoryType || prev.ram.slotsUsed !== next.ram.slotsUsed) {
-    changes.push(
-      `RAM: ${prev.ram.totalGb} GB ${prev.ram.memoryType || 'Desconocido'} (${prev.ram.slotsUsed} slots) -> ${next.ram.totalGb} GB ${next.ram.memoryType || 'Desconocido'} (${next.ram.slotsUsed} slots)`
-    );
-  }
-
-  const prevMb = `${prev.motherboard.manufacturer} ${prev.motherboard.product}`.trim();
-  const nextMb = `${next.motherboard.manufacturer} ${next.motherboard.product}`.trim();
-  if (prevMb !== nextMb) {
-    changes.push(`Placa madre: ${prevMb || 'Desconocida'} -> ${nextMb || 'Desconocida'}`);
-  }
-
-  const gpuDiff = diffItemMultiset(prev.gpus, next.gpus, (g) => `${g.name}|${g.vramGb}`);
-  for (const g of gpuDiff.removed) {
-    changes.push(`GPU retirada: ${g.name}${g.vramGb ? ` (${g.vramGb} GB)` : ''}`);
-  }
-  for (const g of gpuDiff.added) {
-    changes.push(`Nueva GPU: ${g.name}${g.vramGb ? ` (${g.vramGb} GB)` : ''}`);
-  }
-
-  const diskDiff = diffItemMultiset(
-    prev.physicalDisks,
-    next.physicalDisks,
-    (d) => `${d.friendlyName}|${d.mediaType}|${d.sizeGb}`
-  );
-  for (const d of diskDiff.removed) {
-    const label = [d.friendlyName || 'Disco', d.mediaType, d.sizeGb ? `${d.sizeGb} GB` : ''].filter(Boolean).join(' ');
-    changes.push(`Disco retirado: ${label}`);
-  }
-  for (const d of diskDiff.added) {
-    const label = [d.friendlyName || 'Disco', d.mediaType, d.sizeGb ? `${d.sizeGb} GB` : ''].filter(Boolean).join(' ');
-    changes.push(`Nuevo disco: ${label}`);
-  }
-
-  const prevNetMap = new Map();
-  for (const a of prev.networkAdapters) {
-    if (!prevNetMap.has(a.name)) prevNetMap.set(a.name, a);
-  }
-  const nextNetMap = new Map();
-  for (const a of next.networkAdapters) {
-    if (!nextNetMap.has(a.name)) nextNetMap.set(a.name, a);
-  }
-  for (const [name, pNet] of prevNetMap.entries()) {
-    const nNet = nextNetMap.get(name);
-    if (!nNet) {
-      changes.push(`Adaptador de red retirado: ${name}`);
-    } else if (pNet.linkSpeedMbps !== nNet.linkSpeedMbps) {
-      changes.push(`Red ${name}: ${pNet.linkSpeedMbps} Mbps -> ${nNet.linkSpeedMbps} Mbps`);
-    }
-  }
-  for (const [name, nNet] of nextNetMap.entries()) {
-    if (!prevNetMap.has(name)) {
-      changes.push(`Nuevo adaptador de red: ${name}${nNet.linkSpeedMbps ? ` (${nNet.linkSpeedMbps} Mbps)` : ''}`);
-    }
-  }
-
-  return changes;
-}
-
-function evaluateHardwareAudit(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const cpu = src.cpu && typeof src.cpu === 'object' ? src.cpu : {};
-  const ram = src.ram && typeof src.ram === 'object' ? src.ram : {};
-  const gpus = Array.isArray(src.gpus) ? src.gpus : [];
-  const mb = src.motherboard && typeof src.motherboard === 'object' ? src.motherboard : {};
-  const storage = src.storage && typeof src.storage === 'object' ? src.storage : {};
-  const physicalDisks = Array.isArray(storage.physicalDisks) ? storage.physicalDisks : [];
-  const volumes = Array.isArray(storage.volumes) ? storage.volumes : [];
-  const network = src.network && typeof src.network === 'object' ? src.network : {};
-  const adapters = Array.isArray(network.adapters) ? network.adapters : [];
-  const osInfo = src.os && typeof src.os === 'object' ? src.os : {};
-  const collectedAt = src.collectedAt ? String(src.collectedAt) : new Date().toISOString();
-
-  const recommendations = [];
-  const pushRec = (component, severity, title, reason, suggestedPurchase) => {
-    recommendations.push({ component, severity, title, reason, suggestedPurchase });
-  };
-
-  // 1. CPU (20%)
-  const cpuCores = Number(cpu.cores || 0);
-  const cpuLogical = Number(cpu.logicalProcessors || 0);
-  const cpuClock = Number(cpu.maxClockMhz || 0);
-  const cpuName = String(cpu.name || 'Desconocido').trim();
-  const isVeryOldCpu = /(Core\(TM\)\s*2|Pentium|Celeron|Sempron|Athlon\s*(?:II|X2|64|XP)|FX-[468]\d{3}|i[357]-[23]\d{3})/i.test(cpuName);
-  const isOlderPlatformCpu = /(i[357]-[4567]\d{3}|A[468]-\d|A10-\d)/i.test(cpuName);
-  let cpuGrade = 'optimo';
-  let cpuScore = 96;
-  if (cpuCores <= 0) {
-    cpuGrade = 'atencion';
-    cpuScore = 50;
-  } else if (cpuCores < 4 && (isVeryOldCpu || cpuCores <= 2)) {
-    cpuGrade = 'critico';
-    cpuScore = 25;
-    pushRec(
-      'cpu',
-      'alta',
-      `Procesador limitado (${cpuCores} núcleos)`,
-      `${cpuName || 'CPU actual'} tiene pocos núcleos o arquitectura muy antigua para RIP e impresión continua.`,
-      'Actualizar plataforma a procesador de al menos 4-6 núcleos modernos (ej. Intel Core i5 12va+ o AMD Ryzen 5 5500+).'
-    );
-  } else if (isVeryOldCpu) {
-    cpuGrade = 'critico';
-    cpuScore = 30;
-    pushRec(
-      'cpu',
-      'alta',
-      'Plataforma de procesador obsoleta',
-      `${cpuName} pertenece a una generación antigua con menor eficiencia para tareas de RIP y diseño.`,
-      'Renovar kit placa madre + CPU moderno (Core i5 / Ryzen 5) + RAM DDR4/DDR5.'
-    );
-  } else if (cpuCores < 4 || isOlderPlatformCpu) {
-    cpuGrade = 'atencion';
-    cpuScore = 58;
-    pushRec(
-      'cpu',
-      'media',
-      cpuCores < 4 ? `CPU de ${cpuCores} núcleos` : 'Procesador de generación anterior',
-      `${cpuName} puede presentar cuellos de botella al procesar archivos pesados en paralelo.`,
-      'Considerar actualización a CPU de 6+ núcleos en próxima renovación del puesto.'
-    );
-  } else if (cpuCores < 6) {
-    cpuGrade = 'aceptable';
-    cpuScore = 80;
-  }
-
-  // 2. RAM (25%)
-  const ramGb = Number(ram.totalGb || 0);
-  const memType = String(ram.memoryType || 'Desconocido').trim();
-  const ramSpeed = Number(ram.speedMhz || 0);
-  const slotsUsed = Number(ram.slotsUsed || 0);
-  const slotsTotal = Number(ram.slotsTotal || 0);
-  const isOldDdr = /^(DDR|DDR2|DDR3|LPDDR2|LPDDR3)\b/i.test(memType);
-  let ramGrade = 'optimo';
-  let ramScore = 100;
-  if (ramGb > 0 && ramGb < 7.5) {
-    ramGrade = 'critico';
-    ramScore = 25;
-    pushRec(
-      'ram',
-      'alta',
-      `Memoria RAM insuficiente (${ramGb} GB)`,
-      'Menos de 8 GB obliga a usar archivo de paginación en disco y provoca lentitud o cierres del RIP.',
-      isOldDdr
-        ? `Kit de actualización a 16 GB DDR4/DDR5 (la plataforma actual usa ${memType}).`
-        : `Ampliar memoria RAM a mínimo 16 GB ${memType !== 'Desconocido' ? memType : 'DDR4'}.`
-    );
-  } else if (isOldDdr) {
-    ramGrade = 'atencion';
-    ramScore = 48;
-    pushRec(
-      'ram',
-      'alta',
-      `Memoria ${memType} obsoleta (${ramGb} GB)`,
-      `La tecnología ${memType} tiene bajo ancho de banda y limita la vida útil de la placa y procesador.`,
-      'Planificar renovación de placa madre, CPU y 16 GB+ de memoria DDR4/DDR5.'
-    );
-  } else if (ramGb > 0 && ramGb < 15.5) {
-    ramGrade = 'atencion';
-    ramScore = 62;
-    pushRec(
-      'ram',
-      'media',
-      `RAM justa para diseño y RIP (${ramGb} GB)`,
-      '8 GB son suficientes solo para tareas básicas; con Corel/Illustrator + RIP abiertos puede saturarse.',
-      `Agregar módulo compatible (${memType !== 'Desconocido' ? memType : 'DDR4'}${ramSpeed ? ` ${ramSpeed} MHz` : ''}) para llegar a 16 GB o 32 GB.`
-    );
-  } else if (ramGb < 31) {
-    ramGrade = 'aceptable';
-    ramScore = 85;
-  }
-
-  // 3. Storage (25%)
-  const unhealthyDisk = physicalDisks.find((d) => {
-    const h = String(d?.healthStatus || '').trim();
-    return h && !/^(healthy|ok)$/i.test(h);
-  });
-  const sysDisk = physicalDisks.find((d) => d?.isSystemDisk === true);
-  const hasAnySsd = physicalDisks.some((d) => /SSD|NVMe/i.test(`${d?.mediaType || ''} ${d?.busType || ''} ${d?.friendlyName || ''}`));
-  const systemOnHdd = sysDisk
-    ? /HDD/i.test(String(sysDisk.mediaType || ''))
-    : (physicalDisks.length > 0 && !hasAnySsd);
-  const sysVol = volumes.find((v) => v?.isSystemDrive) || volumes[0] || null;
-  const lowSysVol = sysVol && Number.isFinite(Number(sysVol.freePercent)) && Number(sysVol.freePercent) < 15;
-  const critSysVol = sysVol && Number.isFinite(Number(sysVol.freePercent)) && Number(sysVol.freePercent) < 10;
-  const lowOtherVols = volumes.filter(
-    (v) => !v?.isSystemDrive && Number.isFinite(Number(v?.freePercent)) && Number(v.freePercent) < 15
-  );
-
-  let storageGrade = 'optimo';
-  let storageScore = 96;
-  if (unhealthyDisk) {
-    storageGrade = 'critico';
-    storageScore = 15;
-    pushRec(
-      'storage',
-      'alta',
-      `Fallo o alerta SMART en disco (${unhealthyDisk.friendlyName || 'Disco'})`,
-      `Estado reportado: ${unhealthyDisk.healthStatus}. Riesgo alto de pérdida de trabajos y configuración.`,
-      'Respaldar de inmediato y comprar SSD NVMe/SATA de reemplazo (500 GB o 1 TB).'
-    );
-  }
-  if (systemOnHdd) {
-    storageGrade = 'critico';
-    storageScore = Math.min(storageScore, 30);
-    pushRec(
-      'storage',
-      'alta',
-      'Sistema operativo en disco mecánico (HDD)',
-      'Windows y el software RIP tardan mucho más en iniciar, hacer spooling y responder bajo carga.',
-      'Comprar SSD NVMe M.2 o SATA de 500 GB / 1 TB para migrar el sistema operativo y programas.'
-    );
-  }
-  if (critSysVol) {
-    storageGrade = 'critico';
-    storageScore = Math.min(storageScore, 35);
-    pushRec(
-      'storage',
-      'alta',
-      `Disco de sistema casi lleno (${sysVol.driveLetter} ${sysVol.freePercent}% libre)`,
-      `Solo quedan ${sysVol.freeGb} GB libres en ${sysVol.driveLetter}; el RIP necesita espacio temporal para archivos grandes.`,
-      'Liberar archivos antiguos o instalar SSD de mayor capacidad (1 TB).'
-    );
-  } else if (lowSysVol) {
-    if (storageGrade !== 'critico') storageGrade = 'atencion';
-    storageScore = Math.min(storageScore, 60);
-    pushRec(
-      'storage',
-      'media',
-      `Poco espacio libre en disco del sistema (${sysVol.driveLetter} ${sysVol.freePercent}%)`,
-      `Quedan ${sysVol.freeGb} GB libres; por debajo del 15% el rendimiento del SSD y del spooler cae.`,
-      'Depurar descargas/temporales o ampliar almacenamiento con SSD de 1 TB.'
-    );
-  } else if (lowOtherVols.length) {
-    if (storageGrade === 'optimo') storageGrade = 'aceptable';
-    storageScore = Math.min(storageScore, 78);
-    const vNames = lowOtherVols.map((v) => `${v.driveLetter} (${v.freePercent}%)`).join(', ');
-    pushRec(
-      'storage',
-      'media',
-      `Poco espacio libre en volumen de datos (${vNames})`,
-      'Los archivos de artes e impresión requieren espacio de respaldo continuo.',
-      'Archivar diseños antiguos o sumar disco adicional de 1-2 TB.'
-    );
-  } else if (!hasAnySsd && physicalDisks.length === 0) {
-    storageGrade = 'atencion';
-    storageScore = 60;
-  } else if (!physicalDisks.some((d) => /NVMe/i.test(`${d?.busType || ''} ${d?.friendlyName || ''}`))) {
-    if (storageGrade === 'optimo') storageScore = 88;
-  }
-
-  // 4. GPU (15%)
-  const physicalGpus = gpus.filter((g) => !/(Parsec|Virtual|Remote|Microsoft Basic)/i.test(String(g?.name || '')));
-  const effectiveGpus = physicalGpus.length ? physicalGpus : gpus;
-  const dedicatedGpu = effectiveGpus.find((g) => Boolean(g?.dedicated));
-  const primaryGpu = dedicatedGpu || effectiveGpus[0] || null;
-  const threeYearsMs = 3 * 365.25 * 24 * 3600 * 1000;
-  const staleDriver = Boolean(
-    primaryGpu?.driverDate && Number.isFinite(Date.parse(primaryGpu.driverDate)) &&
-    Date.now() - Date.parse(primaryGpu.driverDate) > threeYearsMs
-  );
-
-  let gpuGrade = 'optimo';
-  let gpuScore = 95;
-  if (!dedicatedGpu) {
-    gpuGrade = 'atencion';
-    gpuScore = 58;
-    pushRec(
-      'gpu',
-      'media',
-      'Sin tarjeta gráfica dedicada',
-      `${primaryGpu?.name || 'Gráficos integrados'} comparte RAM del sistema y limita previsualizaciones pesadas.`,
-      'Tarjeta de video dedicada de gama entrada/media (ej. NVIDIA GTX 1650 / RTX 3050) si el equipo también diseña.'
-    );
-  } else if (staleDriver) {
-    gpuGrade = 'aceptable';
-    gpuScore = 76;
-    pushRec(
-      'gpu',
-      'baja',
-      `Controlador de GPU antiguo (${primaryGpu.driverDate})`,
-      `El driver de ${primaryGpu.name} tiene más de 3 años.`,
-      'Actualizar controlador oficial de GPU (sin costo de hardware).'
-    );
-  }
-
-  // 5. Network (10%)
-  const upAdapters = adapters.filter((a) => /^up$/i.test(String(a?.status || '').trim()));
-  const sortedAdapters = [...(upAdapters.length ? upAdapters : adapters)].sort(
-    (a, b) => Number(b?.linkSpeedMbps || 0) - Number(a?.linkSpeedMbps || 0)
-  );
-  const primaryNet = sortedAdapters[0] || null;
-  const internetOk = network.internetReachable !== false;
-  const speedMbps = Number(primaryNet?.linkSpeedMbps || 0);
-  const isWifi = Boolean(primaryNet && /(wi-?fi|wireless|802\.11)/i.test(`${primaryNet.mediaType || ''} ${primaryNet.description || ''} ${primaryNet.name || ''}`));
-
-  let networkGrade = 'optimo';
-  let networkScore = 98;
-  if (!internetOk) {
-    networkGrade = 'critico';
-    networkScore = 25;
-    pushRec(
-      'network',
-      'alta',
-      'Sin conectividad DNS / Internet detectada',
-      'El puente requiere salida estable hacia Supabase para recibir órdenes web y móviles.',
-      'Revisar cableado, gateway o DNS del equipo antes de operar en producción.'
-    );
-  } else if (speedMbps > 0 && speedMbps <= 100) {
-    networkGrade = 'atencion';
-    networkScore = 58;
-    pushRec(
-      'network',
-      'media',
-      `Enlace de red limitado a ${speedMbps} Mbps`,
-      `El adaptador "${primaryNet?.name || 'Red'}" negocia a ${speedMbps} Mbps; transfiere artes pesados hasta 10× más lento que Gigabit.`,
-      'Cambiar a cable Cat6 certificado y verificar puerto/switch Gigabit (1000 Mbps).'
-    );
-  } else if (isWifi) {
-    networkGrade = 'aceptable';
-    networkScore = 78;
-    pushRec(
-      'network',
-      'baja',
-      'Conexión inalámbrica (Wi-Fi)',
-      'Wi-Fi es más susceptible a microcortes en taller cerca de motores e impresoras.',
-      'Cable de red Cat6 directo a switch para máxima estabilidad.'
-    );
-  }
-
-  // 6. Motherboard / BIOS (5%)
-  let mbGrade = 'aceptable';
-  let mbScore = 85;
-  if (isOldDdr) {
-    mbGrade = 'atencion';
-    mbScore = 50;
-  } else if (/DDR5/i.test(memType)) {
-    mbGrade = 'optimo';
-    mbScore = 98;
-  }
-
-  const rawWeighted =
-    cpuScore * 0.20 +
-    ramScore * 0.25 +
-    storageScore * 0.25 +
-    gpuScore * 0.15 +
-    networkScore * 0.10 +
-    mbScore * 0.05;
-  const overallScore = Math.max(0, Math.min(100, Math.round(rawWeighted)));
-
-  const componentGrades = {
-    cpu: {
-      grade: cpuGrade,
-      score: cpuScore,
-      label: 'Procesador',
-      detail: `${cpuName} (${cpuCores}C/${cpuLogical}H · ${cpuClock} MHz)`,
-    },
-    ram: {
-      grade: ramGrade,
-      score: ramScore,
-      label: 'Memoria RAM',
-      detail: `${ramGb} GB ${memType}${ramSpeed ? ` @ ${ramSpeed} MHz` : ''} (${slotsUsed}/${slotsTotal} slots)`,
-    },
-    storage: {
-      grade: storageGrade,
-      score: storageScore,
-      label: 'Almacenamiento',
-      detail: physicalDisks.length
-        ? physicalDisks.map((d) => `${d.friendlyName || 'Disco'} (${d.mediaType} ${d.sizeGb} GB)`).join(' · ')
-        : `${volumes.length} volumen(es) detectados`,
-    },
-    gpu: {
-      grade: gpuGrade,
-      score: gpuScore,
-      label: 'Gráficos (GPU)',
-      detail: primaryGpu ? `${primaryGpu.name}${primaryGpu.vramGb ? ` (${primaryGpu.vramGb} GB)` : ''}` : 'No detectada',
-    },
-    network: {
-      grade: networkGrade,
-      score: networkScore,
-      label: 'Red e Internet',
-      detail: primaryNet
-        ? `${primaryNet.name}: ${speedMbps || '?'} Mbps · DNS ${network.dnsLatencyMs ?? '--'} ms`
-        : `DNS ${network.dnsLatencyMs ?? '--'} ms`,
-    },
-    motherboard: {
-      grade: mbGrade,
-      score: mbScore,
-      label: 'Placa Base / BIOS',
-      detail: `${mb.manufacturer || ''} ${mb.product || ''}`.trim() + (mb.biosVersion ? ` (BIOS ${mb.biosVersion})` : ''),
-    },
-  };
-
-  const criticalCount = Object.values(componentGrades).filter((c) => c.grade === 'critico').length;
-  let healthGrade = 'bueno';
-  if (criticalCount >= 2 || overallScore < 45) {
-    healthGrade = 'obsoleto';
-  } else if (criticalCount >= 1 || overallScore < 65) {
-    healthGrade = 'requiere_mejora';
-  } else if (overallScore >= 80) {
-    healthGrade = 'optimo';
-  } else {
-    healthGrade = 'bueno';
-  }
-
-  const severityOrder = { alta: 0, media: 1, baja: 2 };
-  recommendations.sort((a, b) => (severityOrder[a.severity] ?? 9) - (severityOrder[b.severity] ?? 9));
-
-  const diskAlerts = [];
-  for (const d of physicalDisks) {
-    const h = String(d?.healthStatus || '').trim();
-    if (h && !/^(healthy|ok)$/i.test(h)) {
-      diskAlerts.push(`SMART no saludable en ${d.friendlyName || 'disco'}: ${h}`);
-    }
-  }
-  for (const v of volumes) {
-    if (Number.isFinite(Number(v?.freePercent)) && Number(v.freePercent) < 10) {
-      diskAlerts.push(`Volumen ${v.driveLetter || 'Sistema'} crítico (${v.freePercent}% libre · ${v.freeGb} GB)`);
-    }
-  }
-  const collectorsUsed = Array.isArray(src.collectorsUsed)
-    ? src.collectorsUsed.map((c) => String(c || '').trim()).filter(Boolean)
-    : [];
-
-  const needsUpgrade =
-    healthGrade === 'requiere_mejora' ||
-    healthGrade === 'obsoleto' ||
-    recommendations.some((r) => r.severity === 'alta');
-
-  const gradeLabels = {
-    optimo: 'Óptimo',
-    bueno: 'Bueno',
-    requiere_mejora: 'Requiere mejora',
-    obsoleto: 'Obsoleto',
-  };
-  const topRec = recommendations[0]?.title ? ` Prioridad: ${recommendations[0].title}.` : ' Sin cuellos de botella críticos.';
-  const summary = `${osInfo.hostname || 'PC'}: estado ${gradeLabels[healthGrade]} (${overallScore}/100).${topRec}`;
-
-  return {
-    ok: true,
-    collectedAt,
-    collectorsUsed,
-    overallScore,
-    healthGrade,
-    needsUpgrade,
-    summary,
-    componentGrades,
-    recommendations,
-    recommendationsCount: recommendations.length,
-    diskAlerts,
-    raw: src,
-  };
-}
-
-function sanitizeDeviceName(value) {
-  return String(value || '').trim().replace(/\s+/g, ' ').slice(0, 120);
-}
-
-function isRetryableAuthError(error) {
-  if (!error) return false;
-  const name = String(error?.name || '');
-  const status = Number(error?.status);
-  const message = String(error?.message || error || '');
-  if (
-    status === 400 ||
-    status === 401 ||
-    status === 403 ||
-    /invalid_grant|refresh_token_not_found|refresh_token_already_used|invalid refresh token|user_not_found|banned/i.test(message)
-  ) {
-    return false;
-  }
-  return (
-    name === 'AuthRetryableFetchError' ||
-    status === 0 ||
-    /fetch failed|network|timed out|timeout|econnrefused|econnreset|enotfound|eai_again|socket hang up|offline|failed to fetch/i.test(message)
-  );
-}
-
-function isAuthFailureError(error) {
-  if (!error) return false;
-  const status = Number(error?.status);
-  const code = String(error?.code || '');
-  const message = String(error?.message || error || '');
-  return (
-    status === 401 ||
-    status === 403 ||
-    code === 'PGRST301' ||
-    /jwt|unauthorized|invalid claim|token.*expired|permission denied|not authenticated/i.test(message)
-  );
-}
-
-function computeReconnectDelayMs(attempt) {
-  const safeAttempt = Math.max(0, Number(attempt) || 0);
-  return Math.min(60000, Math.round(3000 * Math.pow(2, safeAttempt)));
-}
-
-function sleepSyncMs(ms) {
-  const duration = Math.max(1, Number(ms) || 1);
-  try {
-    const sab = new SharedArrayBuffer(4);
-    const view = new Int32Array(sab);
-    Atomics.wait(view, 0, 0, duration);
-  } catch {
-    const deadline = Date.now() + duration;
-    while (Date.now() < deadline) {
-      // Fallback wait when SharedArrayBuffer is unavailable
-    }
-  }
-}
-
-function writeFileAtomicWithBackup(filePath, data, encoding = null) {
-  const dirPath = path.dirname(filePath);
-  fs.mkdirSync(dirPath, { recursive: true });
-  const uniqueSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString('hex')}.tmp`;
-  const tmpPath = `${filePath}.${uniqueSuffix}`;
-  const backupPath = `${filePath}.bak`;
-
-  try {
-    if (encoding) {
-      fs.writeFileSync(tmpPath, data, encoding);
-    } else {
-      fs.writeFileSync(tmpPath, data);
-    }
-    if (fs.existsSync(filePath)) {
-      try {
-        fs.copyFileSync(filePath, backupPath);
-      } catch {
-        // Backup copy is best-effort
-      }
-    }
-
-    const delays = [25, 50, 100, 150];
-    let lastError = null;
-    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-      try {
-        fs.renameSync(tmpPath, filePath);
-        return;
-      } catch (error) {
-        lastError = error;
-        const code = String(error?.code || '');
-        if ((code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') && attempt < delays.length) {
-          sleepSyncMs(delays[attempt]);
-          continue;
-        }
-        throw error;
-      }
-    }
-    throw lastError;
-  } catch (error) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // Ignore temp cleanup failure
-    }
-    throw error;
-  }
-}
-
-function isHeartbeatStale(lastOkAt, now = Date.now(), maxAgeMs = 180000) {
-  const ts = Number(lastOkAt || 0);
-  if (!Number.isFinite(ts) || ts <= 0) return false;
-  return now - ts >= maxAgeMs;
-}
-
-function getNetworkInterfacesSignature(interfacesObj = os.networkInterfaces()) {
-  const entries = [];
-  const src = interfacesObj && typeof interfacesObj === 'object' ? interfacesObj : {};
-  for (const [ifaceName, addrs] of Object.entries(src)) {
-    if (!Array.isArray(addrs)) continue;
-    for (const addr of addrs) {
-      if (!addr || addr.internal) continue;
-      if (addr.family === 'IPv4' || addr.family === 4) {
-        entries.push(`${ifaceName}:${String(addr.address || '')}`);
-      }
-    }
-  }
-  entries.sort();
-  return entries.join('|');
 }
 
 function sanitizeLoadedRoll(raw) {
@@ -1750,396 +1090,6 @@ function mergeFullBridgeBackup(currentCfg, rawBackup) {
   };
 }
 
-function normalizeMacAddress(mac) {
-  const raw = String(mac || '').trim();
-  if (!raw) {
-    throw new Error('Dirección MAC vacía.');
-  }
-  const cleaned = raw.replace(/[:-]/g, '');
-  if (!/^[0-9a-fA-F]{12}$/.test(cleaned)) {
-    throw new Error(`Dirección MAC inválida: "${raw}"`);
-  }
-  if (/[:-]/.test(raw) && !/^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$/.test(raw)) {
-    throw new Error(`Formato de dirección MAC inválido: "${raw}"`);
-  }
-  return cleaned.toUpperCase().match(/.{2}/g).join(':');
-}
-
-function buildWakeOnLanPacket(mac) {
-  const normalized = normalizeMacAddress(mac);
-  const macBytes = Buffer.from(normalized.replace(/:/g, ''), 'hex');
-  const packet = Buffer.alloc(102);
-  packet.fill(0xff, 0, 6);
-  for (let i = 0; i < 16; i += 1) {
-    macBytes.copy(packet, 6 + i * 6);
-  }
-  return packet;
-}
-
-function sendWakeOnLan(mac, broadcastIp = '255.255.255.255', port = 9) {
-  return new Promise((resolve, reject) => {
-    let normalizedMac;
-    let packet;
-    try {
-      normalizedMac = normalizeMacAddress(mac);
-      packet = buildWakeOnLanPacket(normalizedMac);
-    } catch (err) {
-      reject(err);
-      return;
-    }
-    const targetIp = String(broadcastIp || '255.255.255.255').trim() || '255.255.255.255';
-    const rawPort = Number(port);
-    const targetPort = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 9;
-    const socket = dgram.createSocket('udp4');
-    let settled = false;
-    const finish = (err) => {
-      if (settled) return;
-      settled = true;
-      try {
-        socket.close();
-      } catch {
-        // Ignore socket close error
-      }
-      if (err) {
-        reject(err);
-      } else {
-        resolve({
-          ok: true,
-          mac: normalizedMac,
-          broadcastIp: targetIp,
-          port: targetPort,
-          bytes: packet.length,
-          message: `Paquete Wake-on-LAN enviado a ${normalizedMac} (${targetIp}:${targetPort}).`,
-        });
-      }
-    };
-    socket.on('error', finish);
-    socket.bind(() => {
-      try {
-        socket.setBroadcast(true);
-        socket.send(packet, 0, packet.length, targetPort, targetIp, (err) => finish(err));
-      } catch (err) {
-        finish(err);
-      }
-    });
-  });
-}
-
-function getLanIpv4Addresses() {
-  try {
-    const ifaces = os.networkInterfaces();
-    const ips = [];
-    for (const entries of Object.values(ifaces || {})) {
-      for (const item of entries || []) {
-        if (!item || item.internal) continue;
-        if (item.family !== 'IPv4' && item.family !== 4) continue;
-        const addr = String(item.address || '').trim();
-        if (!addr || addr.startsWith('169.254.') || addr.startsWith('127.')) continue;
-        if (!ips.includes(addr)) ips.push(addr);
-      }
-    }
-    return ips;
-  } catch {
-    return [];
-  }
-}
-
-function resolveSupabaseCredentials(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const supabaseUrl = String(src.supabaseUrl || '').trim().replace(/\/+$/, '') || DEFAULT_SUPABASE_URL;
-  const supabaseKey = String(src.supabaseKey || '').trim() || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
-  return { supabaseUrl, supabaseKey };
-}
-
-function buildLanDiscoveryPayload({ hostname = os.hostname(), printerName = '', ips = [], lanPort = 47821, version = '' } = {}) {
-  const cleanIps = Array.isArray(ips) ? ips.map((ip) => String(ip || '').trim()).filter(Boolean) : [];
-  return {
-    type: 'VC_BRIDGE',
-    hostname: String(hostname || os.hostname()).trim(),
-    printerName: String(printerName || '').trim(),
-    ip: cleanIps[0] || '',
-    ips: cleanIps,
-    lanPort: Number(lanPort || 47821),
-    version: String(version || '').trim(),
-  };
-}
-
-function generateQrSvgSync(text, width = 220) {
-  const value = String(text || '').trim();
-  if (!value) return '';
-  let svg = '';
-  try {
-    QRCode.toString(
-      value,
-      {
-        type: 'svg',
-        margin: 2,
-        width,
-        errorCorrectionLevel: 'M',
-        color: { dark: '#0f172a', light: '#ffffff' },
-      },
-      (err, out) => {
-        if (!err && typeof out === 'string') {
-          svg = out.trim();
-        }
-      }
-    );
-  } catch {
-    return '';
-  }
-  return svg;
-}
-
-function sanitizePoint(rawPoint) {
-  if (!rawPoint || typeof rawPoint !== 'object') {
-    return null;
-  }
-  const relX = Number(rawPoint.relX);
-  const relY = Number(rawPoint.relY);
-  if (!Number.isFinite(relX) || !Number.isFinite(relY)) {
-    return null;
-  }
-  const clientWidth = Number.isFinite(Number(rawPoint.clientWidth))
-    ? Number(rawPoint.clientWidth)
-    : Number.isFinite(Number(rawPoint.width))
-      ? Number(rawPoint.width)
-      : null;
-  const clientHeight = Number.isFinite(Number(rawPoint.clientHeight))
-    ? Number(rawPoint.clientHeight)
-    : Number.isFinite(Number(rawPoint.height))
-      ? Number(rawPoint.height)
-      : null;
-
-  return {
-    relX: Number(relX.toFixed(6)),
-    relY: Number(relY.toFixed(6)),
-    offsetX: Number.isFinite(Number(rawPoint.offsetX)) ? Math.round(Number(rawPoint.offsetX)) : null,
-    offsetY: Number.isFinite(Number(rawPoint.offsetY)) ? Math.round(Number(rawPoint.offsetY)) : null,
-    clientWidth,
-    clientHeight,
-    width: clientWidth,
-    height: clientHeight,
-    anchor: rawPoint.anchor === 'relative' ? 'relative' : 'offset',
-    title: rawPoint.title ? String(rawPoint.title) : null,
-    childClassName: rawPoint.childClassName ? String(rawPoint.childClassName) : null,
-    childText: rawPoint.childText ? String(rawPoint.childText) : null,
-    capturedAt: rawPoint.capturedAt ? String(rawPoint.capturedAt) : null,
-  };
-}
-
-function normalizeSafeFolderPath(rawPath) {
-  const cleaned = String(rawPath || '').trim().slice(0, 260);
-  if (!cleaned) return '';
-  if (/(^|[\\/])\.\.([\\/]|$)/.test(cleaned)) {
-    return '';
-  }
-  const normalized = path.normalize(cleaned);
-  if (/(^|[\\/])\.\.([\\/]|$)/.test(normalized)) {
-    return '';
-  }
-  return normalized;
-}
-
-function sanitizeCustomMacro(raw) {
-  if (!raw || typeof raw !== 'object') {
-    return null;
-  }
-  const id = String(raw.id || '').trim() || `mac-${crypto.randomBytes(4).toString('hex')}`;
-  const label = String(raw.label || '').trim().slice(0, 40);
-  if (!label) {
-    return null;
-  }
-  const rawType = String(raw.type || '').trim().toLowerCase();
-  const type = VALID_MACRO_TYPES.has(rawType) ? rawType : 'click';
-  const rawIcon = String(raw.icon || '').trim().toLowerCase();
-  const icon = VALID_TILE_ICONS.has(rawIcon) ? rawIcon : 'zap';
-  const rawColor = String(raw.color || '').trim().toLowerCase();
-  const color = VALID_TILE_COLORS.has(rawColor) ? rawColor : 'cyan';
-  const pinned = raw.pinned === undefined ? true : Boolean(raw.pinned);
-  const rawSystemAction = String(raw.systemAction || '').trim().toLowerCase();
-  const systemAction = type === 'system_action' && VALID_SYSTEM_ACTIONS.has(rawSystemAction) ? rawSystemAction : '';
-
-  return {
-    id,
-    label,
-    type,
-    icon,
-    color,
-    pinned,
-    hotkey: type === 'hotkey' ? String(raw.hotkey || '').trim().slice(0, 40) : '',
-    point: type === 'click' ? sanitizePoint(raw.point) : null,
-    folderPath: type === 'open_folder' ? normalizeSafeFolderPath(raw.folderPath) : '',
-    systemAction,
-  };
-}
-
-function sanitizeSequenceStep(rawStep) {
-  if (!rawStep || typeof rawStep !== 'object') {
-    return null;
-  }
-  const type = String(rawStep.type || '').trim().toLowerCase();
-  if (!VALID_STEP_TYPES.has(type)) {
-    return null;
-  }
-  const target = String(rawStep.target || '').trim().slice(0, 80);
-  const delayMsRaw = Number(rawStep.delayMs);
-  const delayMs = Number.isFinite(delayMsRaw)
-    ? Math.max(0, Math.min(60000, Math.round(delayMsRaw)))
-    : type === 'wait'
-      ? 1000
-      : type === 'launch_app'
-        ? 0
-        : 350;
-  if (!STEP_TYPES_WITHOUT_TARGET.has(type) && !target) {
-    return null;
-  }
-  const waitMsRaw = Number(rawStep.waitMs);
-  const waitMs = Number.isFinite(waitMsRaw)
-    ? Math.max(1000, Math.min(60000, Math.round(waitMsRaw)))
-    : 15000;
-  return {
-    type,
-    target,
-    delayMs,
-    waitMs,
-  };
-}
-
-function sanitizeMacroSequence(rawSeq) {
-  if (!rawSeq || typeof rawSeq !== 'object') {
-    return null;
-  }
-  const id = String(rawSeq.id || '').trim() || `seq-${crypto.randomBytes(4).toString('hex')}`;
-  const label = String(rawSeq.label || '').trim().slice(0, 50);
-  if (!label) {
-    return null;
-  }
-  const rawSteps = Array.isArray(rawSeq.steps) ? rawSeq.steps : [];
-  const steps = rawSteps.map(sanitizeSequenceStep).filter(Boolean).slice(0, 20);
-  if (!steps.length) {
-    return null;
-  }
-  const rawIcon = String(rawSeq.icon || '').trim().toLowerCase();
-  const icon = VALID_TILE_ICONS.has(rawIcon) ? rawIcon : 'sparkles';
-  const rawColor = String(rawSeq.color || '').trim().toLowerCase();
-  const color = VALID_TILE_COLORS.has(rawColor) ? rawColor : 'violet';
-  const pinned = rawSeq.pinned === undefined ? true : Boolean(rawSeq.pinned);
-  return { id, label, icon, color, pinned, steps };
-}
-
-function getPublicMacrosSummary(profile) {
-  return (profile?.customMacros || []).map((m) => {
-    const type = VALID_MACRO_TYPES.has(m?.type) ? m.type : 'click';
-    const ready =
-      type === 'hotkey'
-        ? Boolean(m?.hotkey)
-        : type === 'open_folder'
-          ? Boolean(m?.folderPath)
-          : type === 'system_action'
-            ? VALID_SYSTEM_ACTIONS.has(m?.systemAction)
-            : Boolean(m?.point);
-    return {
-      id: m.id,
-      label: m.label,
-      type,
-      icon: VALID_TILE_ICONS.has(m?.icon) ? m.icon : 'zap',
-      color: VALID_TILE_COLORS.has(m?.color) ? m.color : 'cyan',
-      pinned: m?.pinned === undefined ? true : Boolean(m.pinned),
-      hotkey: m.hotkey || '',
-      systemAction: m.systemAction || '',
-      ready,
-    };
-  });
-}
-
-function getPublicSequencesSummary(profile) {
-  return (profile?.macroSequences || []).map((seq) => ({
-    id: seq.id,
-    label: seq.label,
-    icon: VALID_TILE_ICONS.has(seq?.icon) ? seq.icon : 'sparkles',
-    color: VALID_TILE_COLORS.has(seq?.color) ? seq.color : 'violet',
-    pinned: seq?.pinned === undefined ? true : Boolean(seq.pinned),
-    programProfileId: profile?.id || '',
-    stepsCount: Array.isArray(seq.steps) ? seq.steps.length : 0,
-  }));
-}
-
-const ROUTINE_TEMPLATES = {
-  inicio_turno: {
-    label: 'Inicio de Turno',
-    icon: 'sun',
-    color: 'amber',
-    pinned: true,
-    steps: [
-      { type: 'focus_app', target: '', delayMs: 400 },
-      { type: 'register_cleaning', target: '', delayMs: 400 },
-      { type: 'capture_screenshot', target: '', delayMs: 0 },
-    ],
-  },
-  pausar_y_revisar: {
-    label: 'Pausar y Revisar',
-    icon: 'camera',
-    color: 'cyan',
-    pinned: true,
-    steps: [
-      { type: 'action', target: 'pause_resume', delayMs: 350 },
-      { type: 'capture_screenshot', target: '', delayMs: 0 },
-    ],
-  },
-  fin_turno_seguro: {
-    label: 'Fin de Turno Seguro',
-    icon: 'moon',
-    color: 'violet',
-    pinned: true,
-    steps: [
-      { type: 'register_cleaning', target: '', delayMs: 400 },
-      { type: 'safe_cleanup', target: '', delayMs: 400 },
-      { type: 'capture_screenshot', target: '', delayMs: 0 },
-    ],
-  },
-};
-
-function buildRoutineTemplate(templateKey) {
-  const key = String(templateKey || '').trim().toLowerCase();
-  const tpl = ROUTINE_TEMPLATES[key];
-  if (!tpl) return null;
-  return sanitizeMacroSequence({
-    ...tpl,
-    steps: tpl.steps.map((s) => ({ ...s })),
-  });
-}
-
-function applyRoutineTemplate(existingSequences = [], templateKey, existingMacros = []) {
-  const created = buildRoutineTemplate(templateKey);
-  if (!created) {
-    return { ok: false, duplicate: false, sequence: null, sequences: existingSequences, message: `Plantilla de rutina desconocida: "${templateKey}".` };
-  }
-  const normalizedLabel = created.label.trim().toLowerCase();
-  const duplicateSeq = (Array.isArray(existingSequences) ? existingSequences : []).find(
-    (s) => String(s?.label || '').trim().toLowerCase() === normalizedLabel
-  );
-  const duplicateMacro = (Array.isArray(existingMacros) ? existingMacros : []).find(
-    (m) => String(m?.label || '').trim().toLowerCase() === normalizedLabel
-  );
-  if (duplicateSeq || duplicateMacro) {
-    return {
-      ok: false,
-      duplicate: true,
-      sequence: duplicateSeq || null,
-      sequences: existingSequences,
-      message: `Ya existe una rutina o botón llamado "${created.label}".`,
-    };
-  }
-  const nextSequences = [...(Array.isArray(existingSequences) ? existingSequences : []), created];
-  return {
-    ok: true,
-    duplicate: false,
-    sequence: created,
-    sequences: nextSequences,
-    message: `Rutina "${created.label}" agregada.`,
-  };
-}
-
 module.exports = {
   DEFAULT_SUPABASE_URL,
   DEFAULT_SUPABASE_PUBLISHABLE_KEY,
@@ -2223,6 +1173,15 @@ module.exports = {
   scanStaleRipFiles,
   cleanStaleRipFiles,
   syncBackupFolderIncremental,
+  MATERIAL_CODES,
+  parseArtFilename,
+  resolveOriginTags,
+  readTiffHeaderFromBuffer,
+  scanArtQueueRoot,
+  ArtStabilityTracker,
+  computeArtFileKey,
+  purgeOldDailyCache,
+  generateWebpThumbnail,
 };
 
 function bootstrap() {
@@ -2295,6 +1254,31 @@ function bootstrap() {
   let lastDiskCheckAt = 0;
   let lastActiveHoursTickAt = Date.now();
   let lastHardwareAudit = null;
+  let artQueueService = null;
+
+  function sanitizeArtPcMappings(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const row of rawList) {
+      if (!row || typeof row !== 'object') continue;
+      const hostnamePattern = String(row.hostnamePattern || row.hostname_pattern || '').trim().slice(0, 80);
+      if (!hostnamePattern) continue;
+      const key = hostnamePattern.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const mode = String(row.assignmentMode || row.assignment_mode || 'paired').trim();
+      out.push({
+        hostnamePattern,
+        designerName: String(row.designerName || row.designer_name || '').trim().slice(0, 60),
+        defaultAdvisorName: String(row.defaultAdvisorName || row.default_advisor_name || '').trim().slice(0, 60),
+        assignmentMode: mode === 'dynamic_pool' ? 'dynamic_pool' : 'paired',
+        active: row.active === undefined ? true : Boolean(row.active),
+      });
+      if (out.length >= 40) break;
+    }
+    return out;
+  }
 
   function writeCrashLog(kind, err) {
     try {
@@ -2940,8 +1924,15 @@ function bootstrap() {
         : [],
       smbMounts: sanitizeSmbMounts(src.smbMounts),
       hotFolders: sanitizeHotFolders(src.hotFolders),
+      artQueueDirPath: normalizeSafeFolderPath(src.artQueueDirPath),
+      artQueueEnabled: src.artQueueEnabled === undefined ? true : Boolean(src.artQueueEnabled),
+      artQueueWorkerEnabled: src.artQueueWorkerEnabled === undefined ? true : Boolean(src.artQueueWorkerEnabled),
+      artQueueDesignerName: String(src.artQueueDesignerName || '').trim().slice(0, 60),
+      artQueueDefaultAdvisor: String(src.artQueueDefaultAdvisor || '').trim().slice(0, 60),
+      artQueuePcMappings: sanitizeArtPcMappings(src.artQueuePcMappings),
       viewMode: normalizeViewMode(src.viewMode),
       corporateEmail: sanitizeCorporateEmail(src.corporateEmail),
+      googleProfile: sanitizeGoogleProfile(src.googleProfile),
     };
   }
 
@@ -3884,10 +2875,10 @@ function bootstrap() {
       let actionMsg = '';
 
       if (normalizedMode === 'shutdown') {
-        args = ['/s', '/t', String(delay), '/c', 'Visual Corp Impresoras: apagado programado'];
+        args = ['/s', '/t', String(delay), '/c', 'Visual Corp Control: apagado programado'];
         actionMsg = `Apagado programado en ${delay}s.`;
       } else if (normalizedMode === 'restart') {
-        args = ['/r', '/t', String(delay), '/c', 'Visual Corp Impresoras: reinicio programado'];
+        args = ['/r', '/t', String(delay), '/c', 'Visual Corp Control: reinicio programado'];
         actionMsg = `Reinicio programado en ${delay}s.`;
       } else if (normalizedMode === 'cancel_power') {
         args = ['/a'];
@@ -4927,6 +3918,7 @@ function bootstrap() {
       branchId: '',
       targetId: '',
       pairCode: '',
+      googleProfile: null,
     });
     supabaseState = 'unconfigured';
     supabaseMessage = reason;
@@ -5321,6 +4313,7 @@ function bootstrap() {
       let settled = false;
       let timeoutHandle = null;
       let pendingGoogleToken = '';
+      let pendingGoogleEmail = '';
       let cachedPickerHtml = '';
       let lastHandledAuthCode = '';
       let activeRedirectTo = '';
@@ -5329,6 +4322,7 @@ function bootstrap() {
         if (settled) return;
         settled = true;
         pendingGoogleToken = '';
+        pendingGoogleEmail = '';
         cachedPickerHtml = '';
         lastHandledAuthCode = '';
         if (timeoutHandle) {
@@ -5471,7 +4465,30 @@ function bootstrap() {
               throw new Error(String(enrollData?.message || enrollData?.error || `Autorización denegada (HTTP ${enrollResp.status}).`));
             }
 
+            let mappedProfile = null;
+            try {
+              const accessResp = await fetch(`${supabaseUrl}/rest/v1/rpc/get_my_visualcorp_access`, {
+                method: 'POST',
+                headers: {
+                  apikey: supabaseKey,
+                  Authorization: `Bearer ${googleAccessToken}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({}),
+                signal: AbortSignal.timeout(8000),
+              });
+              if (accessResp.ok) {
+                const accessData = await accessResp.json().catch(() => null);
+                if (accessData && typeof accessData === 'object') {
+                  mappedProfile = mapAccessToControlProfile(accessData, pendingGoogleEmail);
+                }
+              }
+            } catch (accessErr) {
+              appendLog('warn', `No se pudo leer el rol desde Google (se mantiene vista actual): ${accessErr?.message || accessErr}`);
+            }
+
             pendingGoogleToken = '';
+            pendingGoogleEmail = '';
             cachedPickerHtml = '';
             lastHandledAuthCode = '';
             const normalized = extractEnrollmentSessionFromResponse(enrollData);
@@ -5487,6 +4504,18 @@ function bootstrap() {
               refreshToken: normalized.refreshToken,
               sourceLabel: 'Google (1 clic)',
             });
+            if (mappedProfile) {
+              persistConfig({
+                ...config,
+                googleProfile: mappedProfile,
+                viewMode: mappedProfile.defaultViewMode,
+              });
+              appendLog(
+                'info',
+                `Perfil asignado automáticamente por Google (${mappedProfile.roleSummary}): vista «${mappedProfile.defaultViewMode}»`
+              );
+              emitState();
+            }
 
             const branchLabel = String(enrollData?.branchName || '').trim() || normalized.branchId;
             res.writeHead(200, noCacheHeaders('application/json; charset=utf-8'));
@@ -5640,6 +4669,7 @@ function bootstrap() {
           }
 
           pendingGoogleToken = googleAccessToken;
+          pendingGoogleEmail = signedInEmail;
           cachedPickerHtml = buildGoogleBranchPickerHtml({
             branches: listData.branches,
             printers: Array.isArray(listData.printers) ? listData.printers : [],
@@ -8836,6 +7866,12 @@ function bootstrap() {
         .on('broadcast', { event: 'command' }, (envelope) => {
           handleIncomingCommand(envelope, epoch);
         })
+        .on('presence', { event: 'sync' }, () => {
+          if (epoch !== connectionEpoch) return;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('bridge:fleet-presence-updated', extractLivePresencePrinters());
+          }
+        })
         .subscribe(async (status, err) => {
           if (epoch !== connectionEpoch) {
             return;
@@ -9433,9 +8469,74 @@ function bootstrap() {
   }
 
   let dailyPrintLog;
+  let remoteOfficeConnecting = false;
   function getDailyPrintLog() {
     if (!dailyPrintLog) dailyPrintLog = createDailyPrintLog(path.join(app.getPath('userData'), 'daily-print-log.json'));
     return dailyPrintLog;
+  }
+
+  async function connectRemoteOfficeWithPin(pin) {
+    const client = supabaseClient;
+    const epoch = connectionEpoch;
+    const { deviceId, organizationId, branchId, supabaseUrl, supabaseKey } = config;
+    const isCurrent = () => Boolean(!isQuitting && client && client === supabaseClient && epoch === connectionEpoch
+      && deviceId === config.deviceId && branchId === config.branchId && organizationId === config.organizationId
+      && supabaseUrl === config.supabaseUrl && supabaseKey === config.supabaseKey);
+    const denied = { ok: false, step: 'access_denied', message: 'Empareja esta PC con Visual Corp Suite para usar el PIN.' };
+    if (!hasPairingConfig() || supabaseUrl !== DEFAULT_SUPABASE_URL || !isCurrent()) return denied;
+
+    const { data, error } = await client.auth.getSession();
+    const token = data?.session?.access_token;
+    if (error || !token || !isCurrent()) return denied;
+    const result = await joinTailscaleWithPin(pin, {
+      request: (body) => isCurrent() ? requestTailscalePin({
+        projectUrl: DEFAULT_SUPABASE_URL, apikey: DEFAULT_SUPABASE_PUBLISHABLE_KEY, token,
+        body: { ...body, deviceId },
+      }) : denied,
+      getStatus: getTailscaleEnrollmentStatus,
+      install: () => installApprovedPackage('tailscale'),
+      start: runTailscaleUp,
+      waitForStatus: async (expected) => {
+        const deadline = Date.now() + 15_000;
+        let status;
+        do {
+          status = await getTailscaleEnrollmentStatus();
+          const actual = normalizeTailnetDnsSuffix(status?.tailnetDnsSuffix);
+          if (!isCurrent() || (actual && actual !== expected)
+            || ['Running', 'NeedsMachineAuth'].includes(status?.backendState)) break;
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        } while (Date.now() < deadline);
+        return status;
+      },
+      isCurrent,
+    });
+    if (!result.ok) return result;
+    if (!isCurrent()) return denied;
+    return finishRemoteOfficeConnection(result.status, {
+      isCurrent,
+      verifiedTailnet: result.tailnetDnsSuffix,
+    });
+  }
+
+  async function finishRemoteOfficeConnection(status, options = {}) {
+    if (!options.verifiedTailnet) await reconcileAutoMountShares('connect-remote-office');
+    const mountResult = await autoMountCloudShares({ includeManual: true, ...options }).catch(() => ({
+      ok: false,
+      mounted: 0,
+      message: 'No se pudo completar el montaje de los discos de red.',
+    }));
+    await syncFleetDeviceTelemetry(connectionEpoch).catch(() => {});
+
+    const message = `Tailscale conectado${status.ip ? ` (${status.ip})` : ''}. ${mountResult.message || ''}`.trim();
+    appendLog(mountResult.ok ? 'info' : 'warn', message);
+    emitState();
+    return {
+      ok: true,
+      step: 'ready',
+      mountResult,
+      message,
+      state: getSnapshot(),
+    };
   }
 
   function registerIpcHandlers() {
@@ -11000,9 +10101,19 @@ function bootstrap() {
       }
     });
 
-    ipcMain.handle('bridge:connect-remote-office', async (_event, payload = {}) => {
+    ipcMain.handle('bridge:connect-remote-office', async (event, payload = {}) => {
+      const trustedUrl = pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href;
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame
+        || event.senderFrame?.url.split('#')[0] !== trustedUrl) {
+        return { ok: false, step: 'access_denied', message: 'Abre Red, Discos y Paquetes desde el Bridge.' };
+      }
+      if (remoteOfficeConnecting) {
+        return { ok: false, step: 'busy', message: 'Ya se está conectando la oficina remota.' };
+      }
+      remoteOfficeConnecting = true;
       try {
         const src = payload && typeof payload === 'object' ? payload : {};
+        if (Object.hasOwn(src, 'pin')) return await connectRemoteOfficeWithPin(src.pin);
         if (typeof src.corporateEmail === 'string') {
           const cleanEmail = sanitizeCorporateEmail(src.corporateEmail);
           config = { ...config, corporateEmail: cleanEmail };
@@ -11068,38 +10179,37 @@ function bootstrap() {
           };
         }
 
-        await reconcileAutoMountShares('connect-remote-office');
-        const cloudMountRes = await autoMountCloudShares({ includeManual: true }).catch(() => ({
-          ok: false,
-          mounted: 0,
-          message: 'Tailscale conectado; sin sucursal emparejada para discos nube.',
-        }));
-        await syncFleetDeviceTelemetry(connectionEpoch).catch(() => {});
-
-        const finalMsg = `Oficina remota conectada (Tailscale ${tsStatus.ip || 'Online'}). ${cloudMountRes?.message || ''}`.trim();
-        appendLog('info', finalMsg);
-        emitState();
-        return {
-          ok: true,
-          step: 'ready',
-          tailscale: tsStatus,
-          mountResult: cloudMountRes,
-          message: finalMsg,
-          state: getSnapshot(),
-        };
-      } catch (error) {
-        appendLog('warn', `Asistente 1-Clic falló: ${error.message}`);
-        return { ok: false, step: 'error', message: error.message, state: getSnapshot() };
+        return await finishRemoteOfficeConnection(tsStatus);
+      } catch {
+        const message = 'No se pudo completar la conexión de oficina remota. Revisa Tailscale e inténtalo de nuevo.';
+        appendLog('warn', message);
+        return { ok: false, step: 'error', message, state: getSnapshot() };
+      } finally {
+        remoteOfficeConnecting = false;
       }
     });
 
     ipcMain.handle('bridge:set-view-mode', async (_event, rawMode) => {
-      const nextMode = normalizeViewMode(rawMode);
+      const requestedMode = normalizeViewMode(rawMode);
+      const allowedModes = Array.isArray(config.googleProfile?.allowedViewModes) && config.googleProfile.allowedViewModes.length
+        ? config.googleProfile.allowedViewModes
+        : null;
+      let nextMode = requestedMode;
+      let restricted = false;
+      if (allowedModes && !allowedModes.includes(requestedMode)) {
+        nextMode = normalizeViewMode(config.googleProfile?.defaultViewMode || allowedModes[0]);
+        restricted = true;
+      }
       config = { ...config, viewMode: nextMode };
       persistConfig(config);
-      appendLog('info', `Modo de vista cambiado a: ${nextMode}`);
+      appendLog(
+        'info',
+        restricted
+          ? `Vista «${requestedMode}» restringida por rol de Google; se mantiene «${nextMode}».`
+          : `Modo de vista cambiado a: ${nextMode}`
+      );
       emitState();
-      return { ok: true, viewMode: nextMode, state: getSnapshot() };
+      return { ok: true, viewMode: nextMode, restricted, state: getSnapshot() };
     });
 
     ipcMain.handle('bridge:open-shortcut-folder', async () => {
@@ -11561,6 +10671,356 @@ function bootstrap() {
         return { ok: false, message: error.message };
       }
     });
+
+    ipcMain.handle('bridge:get-art-queue', async (_event, options = {}) => {
+      try {
+        if (!artQueueService) return { ok: true, items: [], activeWorkers: [], pcRoleMappings: [] };
+        if (options?.includePreviousDays) {
+          return await artQueueService.scanAndProcessOnce({ includePreviousDays: true });
+        }
+        return await artQueueService.getSnapshot();
+      } catch (error) {
+        return { ok: false, message: error.message, items: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:scan-art-queue-now', async (_event, options = {}) => {
+      try {
+        if (!artQueueService) return { ok: false, message: 'Servicio de Cola de Artes no iniciado.', items: [] };
+        return await artQueueService.scanAndProcessOnce({
+          includePreviousDays: Boolean(options?.includePreviousDays),
+        });
+      } catch (error) {
+        return { ok: false, message: error.message, items: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:save-art-queue-config', async (_event, payload = {}) => {
+      try {
+        const nextDir = payload.artQueueDirPath !== undefined
+          ? normalizeSafeFolderPath(payload.artQueueDirPath)
+          : config.artQueueDirPath;
+        const nextMappings = payload.artQueuePcMappings !== undefined
+          ? sanitizeArtPcMappings(payload.artQueuePcMappings)
+          : config.artQueuePcMappings;
+
+        persistConfig({
+          ...config,
+          artQueueDirPath: nextDir,
+          artQueueEnabled: payload.artQueueEnabled !== undefined ? Boolean(payload.artQueueEnabled) : config.artQueueEnabled,
+          artQueueWorkerEnabled: payload.artQueueWorkerEnabled !== undefined ? Boolean(payload.artQueueWorkerEnabled) : config.artQueueWorkerEnabled,
+          artQueueDesignerName: payload.artQueueDesignerName !== undefined
+            ? String(payload.artQueueDesignerName || '').trim().slice(0, 60)
+            : config.artQueueDesignerName,
+          artQueueDefaultAdvisor: payload.artQueueDefaultAdvisor !== undefined
+            ? String(payload.artQueueDefaultAdvisor || '').trim().slice(0, 60)
+            : config.artQueueDefaultAdvisor,
+          artQueuePcMappings: nextMappings,
+        });
+
+        // Sync PC mappings to Supabase when authorized (manage role)
+        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId) && Array.isArray(payload.artQueuePcMappings)) {
+          for (const m of nextMappings) {
+            await supabaseClient
+              .from('fleet_pc_roles_map')
+              .upsert(
+                {
+                  organization_id: config.organizationId,
+                  branch_id: config.branchId,
+                  hostname_pattern: m.hostnamePattern,
+                  designer_name: m.designerName,
+                  default_advisor_name: m.defaultAdvisorName,
+                  assignment_mode: m.assignmentMode,
+                  active: m.active,
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: 'organization_id,branch_id,lower(hostname_pattern)' }
+              )
+              .catch(() => {});
+          }
+        }
+
+        const snapshot = artQueueService ? await artQueueService.scanAndProcessOnce() : null;
+        return { ok: true, state: getSnapshot(), artQueue: snapshot };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:open-art-file', async (_event, payload = {}) => {
+      try {
+        const baseDir = normalizeSafeFolderPath(config.artQueueDirPath);
+        if (!baseDir || !fs.existsSync(baseDir)) {
+          return { ok: false, message: 'Configura primero la carpeta New Artes Finales.' };
+        }
+        const rawFileName = String(payload?.fileName || '').trim();
+        if (!rawFileName || rawFileName.includes('..') || rawFileName.includes('/') || rawFileName.includes('\\')) {
+          return { ok: false, message: 'Nombre de archivo no válido.' };
+        }
+        const resolvedBase = path.resolve(baseDir);
+        const resolvedFile = path.resolve(resolvedBase, rawFileName);
+        if (!resolvedFile.startsWith(resolvedBase + path.sep) || !fs.existsSync(resolvedFile)) {
+          return { ok: false, message: 'El archivo ya no se encuentra en la raíz de New Artes Finales.' };
+        }
+        shell.showItemInFolder(resolvedFile);
+        return { ok: true, message: `Mostrando ${rawFileName}` };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    function extractLivePresencePrinters() {
+      if (!realtimeChannel || typeof realtimeChannel.presenceState !== 'function') return [];
+      const stateMap = realtimeChannel.presenceState() || {};
+      const byTargetId = new Map();
+      for (const [presenceKey, entries] of Object.entries(stateMap)) {
+        const list = Array.isArray(entries) ? entries : [];
+        for (const rawEntry of list) {
+          if (!rawEntry || typeof rawEntry !== 'object') continue;
+          if (rawEntry.role && rawEntry.role !== 'bridge') continue;
+          const deviceId = String(rawEntry.deviceId || presenceKey || '').trim();
+          const machineName = String(rawEntry.machineName || rawEntry.deviceName || '').trim();
+          const bridgeVersion = String(rawEntry.appVersion || '').trim();
+          const targetList = Array.isArray(rawEntry.targets) && rawEntry.targets.length
+            ? rawEntry.targets
+            : (rawEntry.targetId ? [rawEntry] : []);
+          for (const t of targetList) {
+            if (!t || !t.targetId) continue;
+            const tele = t.telemetry && typeof t.telemetry === 'object' ? t.telemetry : {};
+            byTargetId.set(String(t.targetId), {
+              targetId: String(t.targetId),
+              printerId: String(t.printerId || ''),
+              deviceId,
+              printerName: String(t.printerName || rawEntry.printerName || 'Impresora'),
+              machineName,
+              bridgeVersion,
+              targetProcessName: String(t.targetProcessName || t.processName || ''),
+              appRunning: Boolean(t.appRunning ?? t.letopRunning),
+              uipiBlocked: Boolean(t.uipiBlocked),
+              status: String(t.status || rawEntry.status || 'ready'),
+              activeJobTitle: String(tele.activeJobTitle || t.letopWindowTitle || t.letopTitle || ''),
+              progressPercent: typeof tele.progressPercent === 'number' ? tele.progressPercent : null,
+              detectedStatusText: String(tele.detectedStatusText || ''),
+              activeAlert: t.activeAlert || null,
+              updatedAt: String(t.updatedAt || rawEntry.updatedAt || new Date().toISOString()),
+              livePresence: true,
+            });
+          }
+        }
+      }
+      return Array.from(byTargetId.values());
+    }
+
+    ipcMain.handle('bridge:get-admin-fleet-overview', async () => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Empareja esta PC con una sucursal para ver la Torre de Control.', nodes: [], printers: [], warnings: [] };
+        }
+
+        const [devicesRes, targetsRes, telemetryRes] = await Promise.all([
+          supabaseClient
+            .from('printer_controller_devices')
+            .select('id,device_type,display_name,status,last_seen_at')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .eq('status', 'active'),
+          supabaseClient
+            .from('printer_control_targets')
+            .select('id,printer_asset_id,bridge_device_id,active')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .eq('active', true),
+          supabaseClient
+            .from('fleet_device_telemetry')
+            .select('*')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .order('updated_at', { ascending: false }),
+        ]);
+
+        const targets = Array.isArray(targetsRes.data) ? targetsRes.data : [];
+        const assetIds = [...new Set(targets.map((t) => t.printer_asset_id).filter(isUuid))];
+        let assetsMap = new Map();
+        if (assetIds.length) {
+          const { data: assets } = await supabaseClient
+            .from('equipment_assets')
+            .select('id,name,asset_code')
+            .in('id', assetIds);
+          assetsMap = new Map((assets || []).map((a) => [a.id, a]));
+        }
+
+        const devices = Array.isArray(devicesRes.data) ? devicesRes.data : [];
+        const telemetryByDevice = new Map((telemetryRes.data || []).map((t) => [t.device_id, t]));
+        const livePrinters = extractLivePresencePrinters();
+        const liveByTarget = new Map(livePrinters.map((p) => [p.targetId, p]));
+
+        const targetsByDevice = new Map();
+        const printers = [];
+        const warnings = [];
+        const now = Date.now();
+
+        for (const t of targets) {
+          const asset = assetsMap.get(t.printer_asset_id) || {};
+          const tel = t.bridge_device_id ? (telemetryByDevice.get(t.bridge_device_id) || {}) : {};
+          const live = liveByTarget.get(t.id) || null;
+          const mounted = Array.isArray(tel.mounted_drives) ? tel.mounted_drives : [];
+          const wDriveConnected = mounted.some((d) => String(d?.letter || '').toUpperCase().startsWith('W'));
+          const updatedAt = live?.updatedAt || tel.updated_at || null;
+          const ts = updatedAt ? Date.parse(updatedAt) : 0;
+          const online = Boolean(live) || Boolean(ts && now - ts < 3 * 60_000);
+          const printerName = live?.printerName || asset.name || asset.asset_code || `Impresora ${String(t.printer_asset_id).slice(0, 6)}`;
+          const machineName = live?.machineName || tel.hostname || '';
+          const targetProcessName = live?.targetProcessName || '';
+          const appRunning = Boolean(live?.appRunning);
+          const uipiBlocked = Boolean(live?.uipiBlocked);
+          const activeAlert = live?.activeAlert || null;
+
+          const pItem = {
+            targetId: t.id,
+            printerAssetId: t.printer_asset_id,
+            deviceId: t.bridge_device_id || live?.deviceId || '',
+            printerName,
+            machineName,
+            bridgeVersion: live?.bridgeVersion || tel.bridge_version || '',
+            targetProcessName,
+            appRunning,
+            uipiBlocked,
+            wDriveConnected,
+            online,
+            status: live?.status || (online ? 'ready' : 'offline'),
+            activeJobTitle: live?.activeJobTitle || '',
+            progressPercent: live?.progressPercent ?? null,
+            detectedStatusText: live?.detectedStatusText || '',
+            activeAlert,
+            updatedAt,
+            cpuPercent: tel.cpu_percent ?? null,
+            ramPercent: tel.ram_percent ?? null,
+            diskFreeGb: tel.disk_free_gb ?? null,
+          };
+          printers.push(pItem);
+
+          if (t.bridge_device_id) {
+            const list = targetsByDevice.get(t.bridge_device_id) || [];
+            list.push({
+              targetId: t.id,
+              printerAssetId: t.printer_asset_id,
+              printerName,
+            });
+            targetsByDevice.set(t.bridge_device_id, list);
+          }
+
+          if (online && !appRunning) {
+            warnings.push({
+              targetId: t.id,
+              printerName,
+              severity: 'warn',
+              title: `${targetProcessName || 'Programa RIP'} está cerrado en ${machineName || 'esta PC'}.`,
+              action: 'Abre el programa RIP en esa PC o pulsa «Enfocar» cuando vuelva a abrir.',
+            });
+          }
+          if (uipiBlocked) {
+            warnings.push({
+              targetId: t.id,
+              printerName,
+              severity: 'danger',
+              title: `El RIP corre como Administrador en ${machineName || 'esta PC'} y bloquea el control.`,
+              action: 'Reinicia Visual Corp Control como Administrador en esa PC.',
+            });
+          }
+          if (activeAlert && (activeAlert.title || activeAlert.message)) {
+            warnings.push({
+              targetId: t.id,
+              printerName,
+              severity: 'danger',
+              title: activeAlert.title || 'Alerta crítica Watchdog',
+              action: activeAlert.message || 'Revisa la máquina en taller.',
+            });
+          }
+        }
+
+        const bridgeDevices = devices.filter((d) => d.device_type === 'windows_bridge');
+        const nodes = bridgeDevices.map((dev) => {
+          const tel = telemetryByDevice.get(dev.id) || {};
+          const updatedAt = tel.updated_at || dev.last_seen_at || null;
+          const ts = updatedAt ? Date.parse(updatedAt) : 0;
+          const online = Boolean(ts && now - ts < 3 * 60_000);
+          return {
+            deviceId: dev.id,
+            displayName: dev.display_name || tel.hostname || 'PC Taller',
+            hostname: tel.hostname || dev.display_name || '',
+            lanIp: tel.lan_ip || '',
+            tailscaleIp: tel.tailscale_ip || '',
+            tailscaleOnline: Boolean(tel.tailscale_online),
+            cpuPercent: tel.cpu_percent ?? null,
+            ramPercent: tel.ram_percent ?? null,
+            diskFreeGb: tel.disk_free_gb ?? null,
+            diskFreePercent: tel.disk_free_percent ?? null,
+            bridgeVersion: tel.bridge_version || '',
+            updatedAt,
+            online,
+            printers: targetsByDevice.get(dev.id) || [],
+          };
+        });
+
+        return { ok: true, nodes, printers, warnings, totalNodes: nodes.length };
+      } catch (error) {
+        return { ok: false, message: error.message, nodes: [], printers: [], warnings: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:send-admin-fleet-command', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const allowed = new Set([
+          'play', 'pause_resume', 'cancel', 'focus_app', 'ping',
+          'capture_screenshot', 'hardware_audit', 'bridge_diagnostics',
+        ]);
+        const actionKey = String(payload?.actionKey || '').trim();
+        const targetId = String(payload?.targetId || '').trim();
+        const printerAssetId = String(payload?.printerAssetId || '').trim();
+        const deviceId = String(payload?.deviceId || '').trim();
+        if (!allowed.has(actionKey) || !isUuid(targetId) || !isUuid(printerAssetId) || !isUuid(deviceId)) {
+          return { ok: false, message: 'Parámetros de comando de flota inválidos.' };
+        }
+
+        const { data: userData } = await supabaseClient.auth.getUser();
+        const userId = userData?.user?.id || '';
+        if (!isUuid(userId)) {
+          return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar órdenes remotas.' };
+        }
+
+        const commandId = crypto.randomUUID();
+        const { error } = await supabaseClient.from('printer_remote_commands').insert({
+          id: commandId,
+          organization_id: config.organizationId,
+          branch_id: config.branchId,
+          target_id: targetId,
+          printer_asset_id: printerAssetId,
+          device_id: deviceId,
+          controller_device_id: null,
+          requested_by: userId,
+          source: 'web',
+          action_key: actionKey,
+          payload: { requestedFrom: 'visual-corp-control-admin-tower' },
+          status: 'queued',
+          expires_at: new Date(Date.now() + 60000).toISOString(),
+        });
+        if (error) {
+          return {
+            ok: false,
+            message: /policy|permission|rls/i.test(error.message || '')
+              ? 'Tu sesión actual no tiene permisos Admin para controlar otras PCs. Inicia sesión con Google Admin en Ajustes.'
+              : error.message,
+          };
+        }
+        appendLog('info', `Torre Admin: orden "${actionKey}" enviada a ${deviceId.slice(0, 8)}.`);
+        return { ok: true, commandId, message: `Orden "${actionKey}" enviada a la cola de ejecución.` };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
   }
 
   async function fetchFleetPeersTelemetry() {
@@ -11613,7 +11073,7 @@ function bootstrap() {
   }
 
   async function mountResolvedCloudShare(share, options = {}) {
-    const resolved = resolveShareUncPath(share, Boolean(options.preferTailscale));
+    const resolved = resolveShareUncPath(share, Boolean(options.preferTailscale), options);
     if (!resolved) {
       return { ok: false, message: 'Recurso compartido inválido o sin rutas LAN/Tailscale válidas.' };
     }
@@ -11657,7 +11117,7 @@ function bootstrap() {
     return res;
   }
 
-  async function autoMountCloudShares({ includeManual = false } = {}) {
+  async function autoMountCloudShares({ includeManual = false, verifiedTailnet = null, isCurrent = () => true } = {}) {
     if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
       return { ok: false, mounted: 0, message: 'Sin conexión activa a Visual Corp Suite.' };
     }
@@ -11669,15 +11129,28 @@ function bootstrap() {
     ]);
     const candidates = shares.filter((share) => includeManual || share.auto_mount);
     const hasLan = Array.isArray(network?.lanIps) && network.lanIps.length > 0;
-    const preferTailscale = !hasLan && Boolean(tailscale?.online);
+    const preferTailscale = Boolean(verifiedTailnet) || (!hasLan && Boolean(tailscale?.online));
+
+    if (verifiedTailnet) {
+      const verifiedStatus = await getTailscaleEnrollmentStatus();
+      if (!isCurrent() || verifiedStatus.backendState !== 'Running'
+        || normalizeTailnetDnsSuffix(verifiedStatus.tailnetDnsSuffix) !== verifiedTailnet) {
+        return { ok: false, mounted: 0, message: 'El montaje se detuvo porque cambió la red o la sesión de la sucursal.' };
+      }
+    }
 
     let mounted = 0;
     let skipped = 0;
     let failed = 0;
     for (const share of candidates) {
-      if (isQuitting) break;
-      const resolved = resolveShareUncPath(share, preferTailscale);
-      if (!resolved) continue;
+      if (isQuitting || !isCurrent()) {
+        return { ok: false, mounted, skipped, failed, message: 'El montaje se detuvo porque cambió la sesión de la sucursal.' };
+      }
+      const resolved = resolveShareUncPath(share, preferTailscale, { verifiedTailnet });
+      if (!resolved) {
+        if (verifiedTailnet) failed += 1;
+        continue;
+      }
       const already = findExistingMappingForShare({
         targetUncs: [resolved.lanUnc, resolved.tailscaleUnc, resolved.primaryUnc].filter(Boolean),
         activeMappings,
@@ -11686,7 +11159,7 @@ function bootstrap() {
         skipped += 1;
         continue;
       }
-      const res = await mountResolvedCloudShare(share, { preferTailscale });
+      const res = await mountResolvedCloudShare(share, { preferTailscale, verifiedTailnet });
       if (res.ok) {
         if (res.alreadyMounted) skipped += 1;
         else mounted += 1;
@@ -12385,15 +11858,18 @@ function bootstrap() {
       // Ignore shortcut cleanup errors
     }
     stopWin32Worker({ immediate: true });
+    if (artQueueService) artQueueService.stop();
   });
 
   process.on('exit', () => {
     stopWin32Worker({ immediate: true });
+    if (artQueueService) artQueueService.stop();
   });
 
   app.on('window-all-closed', () => {
     if (isQuitting) {
       stopWin32Worker({ immediate: true });
+      if (artQueueService) artQueueService.stop();
     }
     // Otherwise kept running in system tray on Windows until user clicks "Salir".
   });
@@ -12403,6 +11879,25 @@ function bootstrap() {
     applyAutoLaunch(config.autoLaunch);
     applyHandsFreeShortcuts();
     hotFolderWatcher.configure(config.hotFolders);
+    artQueueService = createArtQueueService({
+      getConfig: () => config,
+      getSupabaseClient: () => supabaseClient,
+      getDeviceIds: () => ({
+        organizationId: config.organizationId,
+        branchId: config.branchId,
+        deviceId: config.deviceId,
+      }),
+      getSystemMetrics: () => getLiveSystemMetrics(),
+      isPrinterBusy: () => Boolean(appStatus.found && telemetryData.statusHint === 'printing'),
+      cacheRootDir: path.join(app.getPath('userData'), 'art-cache'),
+      appendLog,
+      onQueueUpdated: (snap) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bridge:art-queue-updated', snap);
+        }
+      },
+    });
+    artQueueService.start();
 
     setupTray();
     registerIpcHandlers();

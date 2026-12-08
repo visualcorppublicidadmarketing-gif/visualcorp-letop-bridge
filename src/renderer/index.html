@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self';"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://iomdmclkimfmvlzcrkyz.supabase.co; connect-src 'none'; object-src 'none'; base-uri 'self';"
     />
-    <title>Visual Corp Impresoras</title>
+    <title>Visual Corp Control</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -25,7 +25,7 @@
             height="37"
           />
           <div class="brand-sub-row">
-            <span id="sidebarPrinterName" class="brand-sub">Impresoras</span>
+            <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <span id="versionPill" class="pill pill-mono">v2.5.0</span>
           </div>
         </div>
@@ -40,6 +40,7 @@
             <option value="disenador">Diseñador Gráfico</option>
             <option value="marketing">Marketing y Video (VDO.Ninja)</option>
           </select>
+          <div id="sidebarGoogleRoleHint" class="meta-muted hidden" style="margin-top: 4px; font-size: 11px;"></div>
         </div>
 
         <div id="sidebarPrinterSwitchWrap" class="sidebar-printer-box">
@@ -48,82 +49,110 @@
         </div>
 
         <nav class="sidebar-nav" role="tablist" aria-label="Vistas">
-          <button type="button" class="nav-item active" data-view="control" role="tab" aria-selected="true">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="3" width="7" height="7" rx="2" />
-              <rect x="14" y="3" width="7" height="7" rx="2" />
-              <rect x="3" y="14" width="7" height="7" rx="2" />
-              <rect x="14" y="14" width="7" height="7" rx="2" />
-            </svg>
-            <span>Control</span>
-            <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
-          </button>
+          <div class="nav-group" data-nav-group="operacion">
+            <div class="nav-group-label">Operación e Impresión</div>
+            <button type="button" class="nav-item active" data-view="control" role="tab" aria-selected="true">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="2" />
+                <rect x="14" y="3" width="7" height="7" rx="2" />
+                <rect x="3" y="14" width="7" height="7" rx="2" />
+                <rect x="14" y="14" width="7" height="7" rx="2" />
+              </svg>
+              <span>Control</span>
+              <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="marketing" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
-            <span>Marketing y video</span>
-          </button>
+            <button type="button" class="nav-item" data-view="art-queue" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <circle cx="8.5" cy="9.5" r="1.5" />
+                <path d="m21 15-4.5-4.5L7 20" />
+              </svg>
+              <span>Cola de Artes</span>
+              <span id="navArtQueueBadge" class="pill pill-mono hidden">0</span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="daily-print" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /></svg>
-            <span>Cola de impresión diaria</span>
-          </button>
+            <button type="button" class="nav-item" data-view="fleet-tower" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="7" rx="2" />
+                <rect x="2" y="14" width="20" height="7" rx="2" />
+                <path d="M6 6.5h.01M6 17.5h.01M10 6.5h8M10 17.5h8" />
+              </svg>
+              <span>Torre de Control</span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="macros" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-            </svg>
-            <span>Macros y Secuencias</span>
-          </button>
+            <button type="button" class="nav-item" data-view="daily-print" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /></svg>
+              <span>Cola de impresión diaria</span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="telemetry" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-            </svg>
-            <span>Telemetría y Watchdog</span>
-          </button>
+            <button type="button" class="nav-item" data-view="macros" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              <span>Macros y Secuencias</span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="maintenance" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-            </svg>
-            <span>Mantenimiento</span>
-            <span id="navMaintDot" class="nav-dot dot-amber hidden" aria-hidden="true"></span>
-          </button>
+            <button type="button" class="nav-item" data-view="telemetry" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+              <span>Telemetría y Watchdog</span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="hardware" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="4" y="4" width="16" height="16" rx="2" />
-              <rect x="9" y="9" width="6" height="6" />
-              <line x1="9" y1="1" x2="9" y2="4" />
-              <line x1="15" y1="1" x2="15" y2="4" />
-              <line x1="9" y1="20" x2="9" y2="23" />
-              <line x1="15" y1="20" x2="15" y2="23" />
-              <line x1="20" y1="9" x2="23" y2="9" />
-              <line x1="20" y1="14" x2="23" y2="14" />
-              <line x1="1" y1="9" x2="4" y2="9" />
-              <line x1="1" y1="14" x2="4" y2="14" />
-            </svg>
-            <span>Diagnóstico PC</span>
-          </button>
+            <button type="button" class="nav-item" data-view="maintenance" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+              </svg>
+              <span>Mantenimiento</span>
+              <span id="navMaintDot" class="nav-dot dot-amber hidden" aria-hidden="true"></span>
+            </button>
+          </div>
 
-          <button type="button" class="nav-item" data-view="network" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
-              <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
-              <line x1="6" y1="6" x2="6.01" y2="6" />
-              <line x1="6" y1="18" x2="6.01" y2="18" />
-            </svg>
-            <span>Red y Paquetes</span>
-          </button>
+          <div class="nav-group" data-nav-group="equipo-red">
+            <div class="nav-group-label">Equipo y Red</div>
+            <button type="button" class="nav-item" data-view="hardware" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="4" y="4" width="16" height="16" rx="2" />
+                <rect x="9" y="9" width="6" height="6" />
+                <line x1="9" y1="1" x2="9" y2="4" />
+                <line x1="15" y1="1" x2="15" y2="4" />
+                <line x1="9" y1="20" x2="9" y2="23" />
+                <line x1="15" y1="20" x2="15" y2="23" />
+                <line x1="20" y1="9" x2="23" y2="9" />
+                <line x1="20" y1="14" x2="23" y2="14" />
+                <line x1="1" y1="9" x2="4" y2="9" />
+                <line x1="1" y1="14" x2="4" y2="14" />
+              </svg>
+              <span>Diagnóstico PC</span>
+            </button>
 
-          <button type="button" class="nav-item" data-view="settings" role="tab" aria-selected="false">
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            <span>Ajustes</span>
-          </button>
+            <button type="button" class="nav-item" data-view="network" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
+                <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
+                <line x1="6" y1="6" x2="6.01" y2="6" />
+                <line x1="6" y1="18" x2="6.01" y2="18" />
+              </svg>
+              <span>Red y Paquetes</span>
+            </button>
+
+            <button type="button" class="nav-item" data-view="marketing" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+              <span>Marketing y video</span>
+            </button>
+          </div>
+
+          <div class="nav-group" data-nav-group="sistema">
+            <div class="nav-group-label">Sistema</div>
+            <button type="button" class="nav-item" data-view="settings" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <span>Ajustes</span>
+            </button>
+          </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -228,6 +257,209 @@
           </div>
         </section>
 
+        <!-- VIEW: ART QUEUE (NEW ARTES FINALES + DISTRIBUTED WORKER POOL) -->
+        <section id="view-art-queue" class="view-pane" role="tabpanel" aria-label="Cola de Artes Finales">
+          <header class="view-header">
+            <div>
+              <h1>Cola de Artes Finales</h1>
+              <p class="view-subtitle">Archivos actuales en la raíz de New Artes Finales con etiquetas automáticas y miniaturas WebP</p>
+            </div>
+            <div class="header-actions">
+              <button id="artQueueRefreshBtn" type="button" class="btn btn-primary btn-sm">Escanear ahora</button>
+            </div>
+          </header>
+
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Rendimiento compartido (Worker Pool)</h2>
+                <p id="artQueueWorkerSummary" class="card-desc">Esperando configuración de carpeta...</p>
+              </div>
+              <div class="header-actions">
+                <span id="artQueueCountPill" class="pill pill-cyan">0 artes hoy</span>
+                <label class="toggle-inline">
+                  <input id="artQueueWorkerToggle" type="checkbox" checked />
+                  <span>Compartir rendimiento de esta PC</span>
+                </label>
+              </div>
+            </div>
+            <div id="artQueueWorkersBar" class="art-workers-bar"></div>
+          </div>
+
+          <div class="glass-card">
+            <div class="art-queue-toolbar">
+              <input id="artQueueSearchInput" type="search" class="input input-compact" placeholder="Buscar por trabajo, asesor, diseñador o PC..." aria-label="Buscar arte" />
+              <select id="artQueueSortSelect" class="input select-input input-compact" aria-label="Ordenar cola">
+                <option value="newest">Llegada: más reciente primero</option>
+                <option value="oldest">Llegada: más antiguo primero</option>
+                <option value="size_desc">Peso: mayor a menor</option>
+                <option value="sqm_desc">Área (m²): mayor a menor</option>
+                <option value="advisor">Asesor (A-Z)</option>
+                <option value="designer">Diseñador (A-Z)</option>
+              </select>
+              <select id="artQueueMaterialFilter" class="input select-input input-compact" aria-label="Filtrar por material">
+                <option value="">Todos los materiales</option>
+                <option value="vn">VN · Vinil adhesivo</option>
+                <option value="ec">EC · Lona económica</option>
+                <option value="lc">LC · Lona de campaña</option>
+                <option value="bl">BL · Backlight</option>
+                <option value="tl">TL · Traslúcida</option>
+              </select>
+              <select id="artQueueAdvisorFilter" class="input select-input input-compact" aria-label="Filtrar por asesor">
+                <option value="">Todos los asesores</option>
+              </select>
+              <select id="artQueueDesignerFilter" class="input select-input input-compact" aria-label="Filtrar por diseñador">
+                <option value="">Todos los diseñadores</option>
+              </select>
+              <label class="toggle-inline">
+                <input id="artQueueOnlyTodayCheckbox" type="checkbox" checked />
+                <span>Solo hoy</span>
+              </label>
+            </div>
+
+            <div id="artQueueGrid" class="art-queue-grid">
+              <div class="empty-box">Configura la carpeta de New Artes Finales abajo para ver los trabajos en tiempo real.</div>
+            </div>
+          </div>
+
+          <details class="glass-card art-config-details">
+            <summary class="card-head art-config-summary">
+              <div>
+                <h2>Configuración de carpeta y detección automática (Diseñador / Asesor)</h2>
+                <p class="card-desc">Solo se escanean archivos en la raíz; las subcarpetas de trabajos ya impresos se ignoran.</p>
+              </div>
+              <span class="pill pill-neutral">Configurar ▾</span>
+            </summary>
+
+            <form id="artQueueConfigForm" class="form-grid">
+              <div class="field span-2">
+                <label class="field-label" for="artQueueDirInput">Carpeta raíz (ej. W:\New Artes Finales)</label>
+                <div class="input-with-btn">
+                  <input id="artQueueDirInput" type="text" class="input" placeholder="W:\New Artes Finales" />
+                  <button id="artQueuePickDirBtn" type="button" class="btn btn-ghost btn-sm">Elegir carpeta</button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="artQueueDesignerInput">Diseñador de esta PC (respaldo)</label>
+                <input id="artQueueDesignerInput" type="text" class="input" placeholder="Ej. Carlos" maxlength="60" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="artQueueAdvisorInput">Asesor por defecto de esta PC</label>
+                <input id="artQueueAdvisorInput" type="text" class="input" placeholder="Ej. Jessy" maxlength="60" />
+              </div>
+              <div class="field span-2">
+                <div class="card-head">
+                  <span class="field-label">Mapeo automático PC → Diseñador y Asesor (preparado para pool dinámico futuro)</span>
+                  <button id="artAddPcMapBtn" type="button" class="btn btn-ghost btn-sm">+ Agregar PC</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="audit-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">PC / Usuario origen</th>
+                        <th scope="col">Diseñador</th>
+                        <th scope="col">Asesor por defecto</th>
+                        <th scope="col">Modo asignación</th>
+                        <th scope="col">Quitar</th>
+                      </tr>
+                    </thead>
+                    <tbody id="artPcMapRows"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="form-actions span-2">
+                <button id="artQueueSaveBtn" type="submit" class="btn btn-blue btn-sm">Guardar y escanear</button>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <!-- VIEW: ADMIN FLEET CONTROL TOWER (MANDO ESTILO WEB) -->
+        <section id="view-fleet-tower" class="view-pane" role="tabpanel" aria-label="Torre de Control Admin">
+          <header class="view-header">
+            <div>
+              <h1>Torre de Control · Mando de Impresoras</h1>
+              <p class="view-subtitle">Control remoto en vivo de todas las impresoras y estaciones de la sucursal</p>
+            </div>
+            <div class="header-actions">
+              <span id="fleetTowerOnlinePill" class="pill pill-neutral">0 en línea</span>
+              <span id="fleetTowerPrintersPill" class="pill pill-neutral">0 impresoras</span>
+              <button id="fleetTowerRefreshBtn" type="button" class="btn btn-primary btn-sm">Actualizar flota</button>
+            </div>
+          </header>
+
+          <!-- Impresoras conectadas (tarjetas seleccionables estilo Web) -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Impresoras conectadas</h2>
+                <p id="fleetTowerSubtitle" class="card-desc">Controlando: selecciona una impresora</p>
+              </div>
+              <div class="header-actions">
+                <button id="fleetPingSelectedBtn" type="button" class="btn btn-ghost btn-sm">Ping seleccionada</button>
+                <button id="fleetAuditSelectedBtn" type="button" class="btn btn-ghost btn-sm">Auditar PC</button>
+              </div>
+            </div>
+
+            <div id="fleetPrintersGrid" class="fleet-printers-grid">
+              <div class="empty-box">Cargando impresoras conectadas de la sucursal...</div>
+            </div>
+
+            <div id="fleetWarningsPanel" class="fleet-warnings-panel hidden" role="region" aria-label="Avisos del taller">
+              <div class="fleet-warnings-head">
+                <strong id="fleetWarningsTitle">⚠ Avisos del taller (0)</strong>
+                <span class="meta-muted">Qué pasó y qué hacer en cada equipo</span>
+              </div>
+              <div id="fleetWarningsList" class="fleet-warnings-list"></div>
+            </div>
+          </div>
+
+          <div id="fleetSelectedUipiBanner" class="alert-banner alert-amber hidden" role="alert">
+            <div class="alert-copy">
+              <strong id="fleetSelectedUipiTitle">Permisos de Windows requeridos</strong>
+              <p>El programa de impresión corre como Administrador — reinicia Visual Corp Control como Administrador en esa PC.</p>
+            </div>
+          </div>
+
+          <!-- Trabajo en curso + Mando principal remoto -->
+          <div id="fleetActiveControlCard" class="glass-card hidden">
+            <div class="fleet-active-job-bar">
+              <div>
+                <div id="fleetActiveJobKicker" class="fleet-active-job-kicker">TRABAJO EN CURSO</div>
+                <div id="fleetActiveJobName" class="fleet-active-job-name">--</div>
+              </div>
+              <button id="fleetFocusSelectedBtn" type="button" class="btn btn-ghost btn-sm">Enfocar</button>
+            </div>
+
+            <button id="fleetHeroPauseBtn" type="button" class="fleet-hero-pause-btn">
+              <span class="fleet-hero-icon" aria-hidden="true">⏸</span>
+              <span class="fleet-hero-copy">
+                <span id="fleetHeroPauseKicker" class="fleet-hero-kicker">ACCIÓN PRINCIPAL</span>
+                <strong class="fleet-hero-title">Pausar / Continuar</strong>
+                <span class="fleet-hero-sub">Pausa o reanuda el trabajo activo al instante</span>
+              </span>
+              <span class="fleet-hero-cta">TOCAR</span>
+            </button>
+
+            <div class="fleet-secondary-actions">
+              <button id="fleetPlaySelectedBtn" type="button" class="btn btn-success">Play / Imprimir</button>
+              <button id="fleetCancelSelectedBtn" type="button" class="btn btn-danger">Cancelar impresión</button>
+            </div>
+          </div>
+
+          <!-- Estaciones de diseño / oficina (resumen PCs) -->
+          <details class="glass-card art-config-details">
+            <summary class="card-head art-config-summary">
+              <div>
+                <h2>Estaciones PC de la sucursal (CPU / RAM / IP)</h2>
+                <p class="card-desc">Incluye estaciones de diseño sin impresora física conectada.</p>
+              </div>
+              <span class="pill pill-neutral">Ver PCs ▾</span>
+            </summary>
+            <div id="fleetTowerGrid" class="fleet-tower-grid"></div>
+          </details>
+        </section>
+
         <!-- VIEW 1: CONTROL -->
         <section id="view-control" class="view-pane active" role="tabpanel">
           <header class="view-header">
@@ -238,8 +470,6 @@
             <div class="header-actions">
               <button id="quickNewTileBtn" type="button" class="btn btn-primary btn-sm">+ Botón</button>
               <button id="quickQrModalBtn" type="button" class="btn btn-ghost btn-sm">QR Rápido</button>
-              <button id="quickTtsToggleBtn" type="button" class="btn btn-ghost btn-sm" aria-pressed="false">Voz: OFF</button>
-              <button id="quickCleanupBtn" type="button" class="btn btn-ghost btn-sm">Limpieza PC</button>
               <button id="operatorLockBtn" type="button" class="btn btn-ghost btn-sm btn-lock" aria-pressed="false" title="Bloquear botones destructivos y calibración accidental">
                 <svg class="btn-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="11" width="18" height="11" rx="2" />
@@ -247,10 +477,17 @@
                 </svg>
                 <span id="operatorLockLabel">Modo Operador</span>
               </button>
-              <button id="quickE2eBtn" type="button" class="btn btn-ghost btn-sm">Probar E2E</button>
               <button id="refreshStatusBtn" type="button" class="btn btn-ghost btn-sm">Verificar estado</button>
-              <button id="focusAppBtn" type="button" class="btn btn-ghost btn-sm">Enfocar ventana</button>
               <button id="launchRipBtn" type="button" class="btn btn-blue btn-sm hidden">Relanzar RIP</button>
+              <details id="controlMoreMenu" class="header-more-menu">
+                <summary class="btn btn-ghost btn-sm">Más acciones ▾</summary>
+                <div class="header-more-panel">
+                  <button id="quickTtsToggleBtn" type="button" class="btn btn-ghost btn-sm" aria-pressed="false">Voz: OFF</button>
+                  <button id="quickCleanupBtn" type="button" class="btn btn-ghost btn-sm">Limpieza PC</button>
+                  <button id="quickE2eBtn" type="button" class="btn btn-ghost btn-sm">Probar E2E</button>
+                  <button id="focusAppBtn" type="button" class="btn btn-ghost btn-sm">Enfocar ventana</button>
+                </div>
+              </details>
             </div>
           </header>
 
@@ -295,7 +532,7 @@
             <div class="alert-copy">
               <strong>Permisos requeridos (Windows UIPI)</strong>
               <p>
-                El programa de impresión corre como Administrador. Reinicia Visual Corp Impresoras como Administrador para permitir clics remotos.
+                El programa de impresión corre como Administrador. Reinicia Visual Corp Control como Administrador para permitir clics remotos.
               </p>
             </div>
             <button id="restartAdminBtn" type="button" class="btn btn-amber btn-sm">Reiniciar como Admin</button>
@@ -1311,27 +1548,40 @@
           <div class="glass-card">
             <div class="card-head">
               <div>
-                <h2>Conectar Oficina Remota (1 Clic · Tailscale + W:)</h2>
-                <p class="card-desc">Instala Tailscale si falta, conecta con tu correo corporativo de referencia o Auth Key temporal y monta W: automáticamente (sin guardar contraseñas).</p>
+                <h2>Conectar oficina remota</h2>
+                <p class="card-desc">Conecta esta PC a Tailscale y monta los discos de red de su sucursal.</p>
               </div>
               <span id="remoteOfficeStatusPill" class="pill pill-neutral">Listo</span>
             </div>
 
-            <form id="remoteOfficeForm" class="smb-form-grid" novalidate>
-              <div class="smb-span-2">
-                <label for="remoteCorpEmailInput" class="field-label">Correo Visual Corp de referencia (sin contraseña · se copia al abrir Tailscale)</label>
-                <input id="remoteCorpEmailInput" type="email" class="input" maxlength="120" placeholder="Ej: taller@visualcorp..." autocomplete="off" />
+            <form id="remoteOfficePinForm" class="remote-office-form" novalidate>
+              <div>
+                <label for="remoteOfficePinInput" class="field-label">PIN de oficina remota</label>
+                <input id="remoteOfficePinInput" type="password" class="input" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" aria-describedby="remoteOfficePinHelp" required />
+                <p id="remoteOfficePinHelp" class="card-desc">Pide el PIN de 6 dígitos a la administración de Visual Corp.</p>
               </div>
-              <div class="smb-span-2">
-                <label for="remoteAuthKeyInput" class="field-label">Auth Key temporal de Tailscale (opcional · 0 clics de login, no se guarda)</label>
-                <input id="remoteAuthKeyInput" type="password" class="input" maxlength="200" placeholder="Opcional: tskey-auth-..." autocomplete="off" />
-              </div>
-              <div class="smb-form-actions">
-                <button id="copyCorpEmailBtn" type="button" class="btn btn-small">Copiar correo</button>
-                <button id="connectRemoteOfficeBtn" type="submit" class="btn btn-cyan">Instalar Tailscale, Conectar y Montar W: (1 Clic)</button>
+              <div class="remote-office-actions">
+                <button id="connectRemoteOfficePinBtn" type="submit" class="btn btn-cyan">Conectar con PIN</button>
               </div>
             </form>
             <p id="remoteOfficeFeedback" class="card-desc" role="status" aria-live="polite"></p>
+            <details class="remote-office-alternatives">
+              <summary>Otras formas de conexión</summary>
+              <form id="remoteOfficeForm" class="remote-office-form" novalidate>
+                <div>
+                  <label for="remoteCorpEmailInput" class="field-label">Correo Visual Corp de referencia</label>
+                  <input id="remoteCorpEmailInput" type="email" class="input" maxlength="120" autocomplete="off" />
+                </div>
+                <div>
+                  <label for="remoteAuthKeyInput" class="field-label">Auth Key de Tailscale (opcional)</label>
+                  <input id="remoteAuthKeyInput" type="password" class="input" maxlength="200" placeholder="tskey-auth-…" autocomplete="off" />
+                </div>
+                <div class="remote-office-actions">
+                  <button id="copyCorpEmailBtn" type="button" class="btn btn-small">Copiar correo</button>
+                  <button id="connectRemoteOfficeBtn" type="submit" class="btn btn-cyan">Conectar con Google o Auth Key</button>
+                </div>
+              </form>
+            </details>
           </div>
 
           <!-- Live Network, Tailscale & System Metrics -->
@@ -1796,7 +2046,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Impresoras <span id="settingsVersionLabel">v2.5.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.16.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -1958,8 +2208,8 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Impresoras <span id="aboutVersionLabel" class="pill pill-mono">v2.5.0</span></h2>
-                  <p class="card-desc">Puente Windows multi-impresora · Arquitectura de taller Visual Corp</p>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.16.0</span></h2>
+                  <p class="card-desc">Centro de control Windows · Impresoras, red y operación Visual Corp</p>
                 </div>
               </div>
             </div>
@@ -2158,6 +2408,24 @@
       </div>
     </div>
 
+    <!-- Art Preview Lightbox Modal -->
+    <div id="artPreviewModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="artPreviewModalTitle">
+      <div class="modal-card modal-card-wide glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="artPreviewModalTitle">Vista previa de arte</h2>
+            <p id="artPreviewModalMeta" class="card-desc">--</p>
+          </div>
+          <button id="closeArtPreviewModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <div class="art-preview-stage">
+          <img id="artPreviewModalImg" class="art-preview-img" alt="Vista previa del arte" />
+        </div>
+      </div>
+    </div>
+
+    <script src="view-modes.js"></script>
+    <script src="renderer-utils.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

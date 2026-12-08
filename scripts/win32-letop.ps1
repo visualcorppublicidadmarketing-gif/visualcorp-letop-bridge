@@ -512,7 +512,8 @@ public static class Win32PrinterEngine {
       return true;
     }
     if (!string.IsNullOrEmpty(title)) {
-      if (title.IndexOf("Visual Corp Impresoras", StringComparison.OrdinalIgnoreCase) >= 0) {
+      if (title.IndexOf("Visual Corp Control", StringComparison.OrdinalIgnoreCase) >= 0 ||
+          title.IndexOf("Visual Corp Impresoras", StringComparison.OrdinalIgnoreCase) >= 0) {
         return true;
       }
       if (title.IndexOf("LETOP Bridge", StringComparison.OrdinalIgnoreCase) >= 0) {
@@ -521,6 +522,7 @@ public static class Win32PrinterEngine {
     }
     if (!string.IsNullOrEmpty(processName)) {
       if (processName.Equals("visualcorp-letop-bridge", StringComparison.OrdinalIgnoreCase) ||
+          processName.Equals("Visual Corp Control", StringComparison.OrdinalIgnoreCase) ||
           processName.Equals("Visual Corp Impresoras", StringComparison.OrdinalIgnoreCase)) {
         return true;
       }
@@ -988,7 +990,7 @@ public static class Win32PrinterEngine {
       res.Ok = false;
       res.UipiBlocked = true;
       res.Win32Error = err;
-      res.Message = "SendInput (mover cursor) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Impresoras como Administrador.";
+      res.Message = "SendInput (mover cursor) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Control como Administrador.";
       return res;
     }
 
@@ -1021,7 +1023,7 @@ public static class Win32PrinterEngine {
       res.Ok = false;
       res.UipiBlocked = true;
       res.Win32Error = err;
-      res.Message = "SendInput (clic izquierdo abajo) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Impresoras como Administrador.";
+      res.Message = "SendInput (clic izquierdo abajo) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Control como Administrador.";
       return res;
     }
 
@@ -1036,7 +1038,7 @@ public static class Win32PrinterEngine {
       res.Ok = false;
       res.UipiBlocked = true;
       res.Win32Error = err;
-      res.Message = "SendInput (clic izquierdo arriba) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Impresoras como Administrador.";
+      res.Message = "SendInput (clic izquierdo arriba) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Control como Administrador.";
       return res;
     }
 
@@ -1167,7 +1169,7 @@ public static class Win32PrinterEngine {
     if (sentDown == 0) {
       int err = Marshal.GetLastWin32Error();
       uipiBlocked = true;
-      errorMessage = "SendInput (atajo de teclado) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Impresoras como Administrador.";
+      errorMessage = "SendInput (atajo de teclado) bloqueado por Windows UIPI/Win32 (código " + err + "). Ejecuta Visual Corp Control como Administrador.";
       return false;
     }
 
@@ -2068,7 +2070,7 @@ function Invoke-EngineAction {
         return @{
           ok = $false
           found = $false
-          message = "No se encontró el programa de impresión objetivo. Ábrelo o selecciona su ventana en Visual Corp Impresoras."
+          message = "No se encontró el programa de impresión objetivo. Ábrelo o selecciona su ventana en Visual Corp Control."
         }
       }
 
@@ -2081,7 +2083,7 @@ function Invoke-EngineAction {
           appElevated = $true
           bridgeElevated = $false
           title = [string]$win.Title
-          message = "Bloqueado por Windows (UIPI): '$($win.Title)' corre como Administrador. Reinicia Visual Corp Impresoras como Administrador."
+          message = "Bloqueado por Windows (UIPI): '$($win.Title)' corre como Administrador. Reinicia Visual Corp Control como Administrador."
         }
       }
 
@@ -2121,7 +2123,7 @@ function Invoke-EngineAction {
           appElevated = $true
           bridgeElevated = $false
           title = [string]$win.Title
-          message = "Bloqueado por Windows (UIPI): '$($win.Title)' corre como Administrador. Reinicia Visual Corp Impresoras como Administrador."
+          message = "Bloqueado por Windows (UIPI): '$($win.Title)' corre como Administrador. Reinicia Visual Corp Control como Administrador."
         }
       }
 

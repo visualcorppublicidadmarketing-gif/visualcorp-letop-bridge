@@ -1,11 +1,11 @@
 {
   "name": "visualcorp-letop-bridge",
-  "version": "2.15.0",
-  "description": "Puente Windows multi-impresora para controlar programas de impresión desde Visual Corp Suite y celular Android",
+  "version": "2.16.0",
+  "description": "Centro de control Windows de Visual Corp para impresoras, equipos, red/oficina remota y operación",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node scripts/test-bridge.mjs && node --test scripts/test-daily-print-log.mjs scripts/test-printexp-parser.mjs scripts/test-remote-evidence.mjs",
+    "test": "node scripts/test-bridge.mjs && node --test scripts/test-daily-print-log.mjs scripts/test-printexp-parser.mjs scripts/test-remote-evidence.mjs scripts/test-tailscale-pin.mjs scripts/test-art-queue.mjs scripts/test-role-profile-mapper.mjs",
     "dist": "electron-builder --win",
     "publish": "electron-builder --win --publish always"
   },
@@ -13,6 +13,7 @@
     "@supabase/supabase-js": "^2.49.1",
     "electron-updater": "^6.3.9",
     "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "ws": "^8.18.0"
   },
   "devDependencies": {
@@ -21,8 +22,8 @@
   },
   "build": {
     "appId": "com.visualcorp.letopbridge",
-    "productName": "Visual Corp Impresoras",
-    "artifactName": "Visual-Corp-Impresoras-Setup-${version}.${ext}",
+    "productName": "Visual Corp Control",
+    "artifactName": "Visual-Corp-Control-Setup-${version}.${ext}",
     "publish": [
       {
         "provider": "github",
@@ -37,6 +38,10 @@
       "!**/*.map",
       "!node_modules/**/*.map",
       "!node_modules/**/test/**"
+    ],
+    "asarUnpack": [
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*"
     ],
     "extraResources": [
       "scripts/win32-letop.ps1",

@@ -1,4 +1,4 @@
-name: Publish Visual Corp Impresoras
+name: Publish Visual Corp Control
 
 on:
   push:
@@ -52,11 +52,11 @@ jobs:
       - name: Upload Windows release files
         uses: actions/upload-artifact@v4
         with:
-          name: visual-corp-impresoras-windows
+          name: visual-corp-control-windows
           if-no-files-found: error
           path: |
-            dist/Visual-Corp-Impresoras-Setup-*.exe
-            dist/Visual-Corp-Impresoras-Setup-*.exe.blockmap
+            dist/Visual-Corp-Control-Setup-*.exe
+            dist/Visual-Corp-Control-Setup-*.exe.blockmap
             dist/latest.yml
 
   check-android-signing:
@@ -179,7 +179,7 @@ jobs:
       - name: Download Windows files
         uses: actions/download-artifact@v4
         with:
-          name: visual-corp-impresoras-windows
+          name: visual-corp-control-windows
           path: release-files
 
       - name: Create or update GitHub Release
@@ -190,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Visual Corp Impresoras $TAG_NAME" --notes "Actualización de Visual Corp Impresoras para Windows y Android."
+            gh release create "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Visual Corp Control $TAG_NAME" --notes "Actualización de Visual Corp Control para Windows y Android."
           fi
           gh release upload "$TAG_NAME" release-files/* --repo "$GITHUB_REPOSITORY" --clobber
 

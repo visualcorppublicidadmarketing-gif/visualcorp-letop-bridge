@@ -528,7 +528,7 @@ class ConfigStore(context: Context) {
     }
 
     /**
-     * Decodes a setup link (`vc-impresoras://setup?d=<base64url>` or `vc-letop://setup?d=<base64url>`)
+     * Decodes a setup link (`vc-control://setup?d=<base64url>`, `vc-impresoras://setup?d=<base64url>`, or `vc-letop://setup?d=<base64url>`)
      * containing UTF-8 JSON with `code`, `url`, `key` (and optional `webUrl`), validates it, and stages it for one-time enrollment.
      */
     fun importSetupPayload(raw: String): Boolean {
@@ -539,7 +539,8 @@ class ConfigStore(context: Context) {
 
         val jsonText = try {
             when {
-                cleaned.startsWith("vc-letop://", ignoreCase = true) ||
+                cleaned.startsWith("vc-control://", ignoreCase = true) ||
+                    cleaned.startsWith("vc-letop://", ignoreCase = true) ||
                     cleaned.startsWith("vc-impresoras://", ignoreCase = true) -> {
                     val uri = Uri.parse(cleaned)
                     val hostPath = "${uri.host.orEmpty()}${uri.path.orEmpty()}".lowercase()

@@ -27,16 +27,24 @@ async function runTest(name, fn) {
   }
 }
 
-console.log('=== Visual Corp Impresoras (LETOP Bridge) — Suite de Pruebas ===\n');
+console.log('=== Visual Corp Control (LETOP Bridge) — Suite de Pruebas ===\n');
 
 // 1. JS Syntax & Auto-Update Invariants
 await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
   const files = [
     path.join(ROOT, 'src', 'main.js'),
     path.join(ROOT, 'src', 'preload.js'),
+    path.join(ROOT, 'src', 'renderer', 'view-modes.js'),
+    path.join(ROOT, 'src', 'renderer', 'renderer-utils.js'),
     path.join(ROOT, 'src', 'renderer', 'app.js'),
     path.join(ROOT, 'src', 'network-drives.js'),
     path.join(ROOT, 'src', 'approved-packages.js'),
+    path.join(ROOT, 'src', 'hardware-audit.js'),
+    path.join(ROOT, 'src', 'macros-routines.js'),
+    path.join(ROOT, 'src', 'lan-utils.js'),
+    path.join(ROOT, 'src', 'art-nomenclature.js'),
+    path.join(ROOT, 'src', 'art-queue-worker.js'),
+    path.join(ROOT, 'src', 'role-profile-mapper.js'),
   ];
   for (const f of files) {
     execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
@@ -46,7 +54,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.15.0', 'version debe ser 2.15.0');
+  assert.equal(pkg.version, '2.16.0', 'version debe ser 2.16.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1063,9 +1071,9 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.15.0', 'package.json debe marcar version 2.15.0');
+  assert.equal(pkgJson.version, '2.16.0', 'package.json debe marcar version 2.16.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
-  assert.equal(pkgJson.build?.productName, 'Visual Corp Impresoras');
+  assert.equal(pkgJson.build?.productName, 'Visual Corp Control');
 
   const sampleShare = {
     id: 'share-1',

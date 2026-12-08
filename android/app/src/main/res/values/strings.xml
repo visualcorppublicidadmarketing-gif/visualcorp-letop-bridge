@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Impresoras</string>
+    <string name="app_name">Visual Corp Control</string>
     <string name="app_subtitle">Visual Corp · Control de Taller</string>
 
     <!-- Navegación inferior (4 pestañas) -->
@@ -55,7 +55,7 @@
 
     <!-- Pestaña 3: Taller -->
     <string name="section_printers_title">Computadoras del taller</string>
-    <string name="section_printers_empty">No hay computadoras conectadas en vivo todavía. Verifica que Visual Corp Impresoras esté abierto en la PC.</string>
+    <string name="section_printers_empty">No hay computadoras conectadas en vivo todavía. Verifica que Visual Corp Control esté abierto en la PC.</string>
     <string name="btn_ping_printers">Actualizar</string>
     <string name="section_telemetry_title">Producción y telemetría</string>
     <string name="section_maintenance_title">Mantenimiento preventivo</string>
@@ -81,7 +81,7 @@
     <string name="btn_google_sign_in">Continuar con Google</string>
     <string name="unpaired_quick_title">Conecta este teléfono al taller</string>
     <string name="unpaired_quick_desc">Inicia sesión con Google en 1 toque para controlar impresoras sin copiar códigos.</string>
-    <string name="hint_setup_payload">vc-impresoras://setup?d=... o vc-lan://...</string>
+    <string name="hint_setup_payload">vc-control://setup?d=... o vc-impresoras://...</string>
     <string name="btn_apply_setup">Aplicar clave</string>
     <string name="hint_org_id">ID Organización (auto-descubierto)</string>
     <string name="hint_branch_id">ID Sucursal (auto-descubierto)</string>
@@ -113,11 +113,11 @@
     <string name="status_service_active">Botón de volumen activo (%1$s).</string>
 
     <!-- Notificaciones -->
-    <string name="notification_channel_name">Control remoto Impresoras</string>
+    <string name="notification_channel_name">Visual Corp Control</string>
     <string name="notification_channel_desc">Mantiene activo el disparo por botón de volumen con pantalla bloqueada.</string>
     <string name="notification_alert_channel_name">Alertas críticas Watchdog</string>
     <string name="notification_alert_channel_desc">Avisos inmediatos cuando el Watchdog detecta un error o atasco en una impresora.</string>
-    <string name="notification_title">Visual Corp Impresoras</string>
+    <string name="notification_title">Visual Corp Control</string>
     <string name="notification_text">Objetivo: %1$s · Acciones de volumen configurables</string>
 
     <!-- Widget de escritorio -->

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { withWindowsAuthKeyPipe } = require('./tailscale-key-pipe');
 
 const execFileAsync = promisify(execFile);
 
@@ -198,14 +199,22 @@ async function getSystemDriveSpace() {
   }
 }
 
-function resolveShareUncPath(share, preferTailscale = false) {
+function resolveShareUncPath(share, preferTailscale = false, { verifiedTailnet = null } = {}) {
   if (!share || typeof share !== 'object') return null;
   const letter = validateDriveLetter(share.default_letter ?? share.letter);
   const rawShare = String(share.share_name ?? share.shareName ?? '').trim().replace(/^\\+/, '');
   if (!letter || !rawShare) return null;
 
-  const cleanLanHost = String(share.lan_host ?? share.lanHost ?? '').trim();
-  const cleanTsHost = String(share.tailscale_host ?? share.tailscaleHost ?? '').trim();
+  const cleanLanHost = verifiedTailnet ? '' : String(share.lan_host ?? share.lanHost ?? '').trim();
+  let cleanTsHost = String(share.tailscale_host ?? share.tailscaleHost ?? '').trim();
+  if (verifiedTailnet && cleanTsHost && !isTailscaleIp(cleanTsHost)) {
+    cleanTsHost = cleanTsHost.toLowerCase().replace(/\.$/, '');
+    if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(cleanTsHost)) {
+      cleanTsHost = `${cleanTsHost}.${verifiedTailnet}`;
+    } else if (!cleanTsHost.endsWith(`.${verifiedTailnet}`)) {
+      return null;
+    }
+  }
 
   const lanUnc = cleanLanHost ? validateUncPath(`\\\\${cleanLanHost}\\${rawShare}`) : null;
   const tailscaleUnc = cleanTsHost ? validateUncPath(`\\\\${cleanTsHost}\\${rawShare}`) : null;
@@ -321,6 +330,43 @@ function invalidateTailscaleCache() {
   tailscaleCache = { at: 0, value: null };
 }
 
+function getTailscaleCliPath() {
+  const programFiles = process.env.ProgramW6432 || process.env.ProgramFiles || 'C:\\Program Files';
+  const executable = path.join(programFiles, 'Tailscale', 'tailscale.exe');
+  return fs.existsSync(executable) ? executable : null;
+}
+
+async function getTailscaleEnrollmentStatus() {
+  const executable = process.platform === 'win32' && getTailscaleCliPath();
+  if (!executable) return { installed: false };
+  const options = { timeout: 5000, windowsHide: true, maxBuffer: 256 * 1024 };
+  try {
+    const { stdout } = await execFileAsync(executable, ['status', '--json', '--peers=false'], options);
+    const status = JSON.parse(stdout);
+    const backendState = typeof status.BackendState === 'string' ? status.BackendState : '';
+    const tailnetDnsSuffix = status.CurrentTailnet?.MagicDNSSuffix || status.MagicDNSSuffix || null;
+    const ip = status.Self?.TailscaleIPs?.find((value) => isTailscaleIp(value)) || null;
+    let canEnroll = false;
+    if (tailnetDnsSuffix || backendState === 'NeedsLogin') {
+      const prefs = await execFileAsync(executable, ['debug', 'prefs'], options);
+      const controlUrl = JSON.parse(prefs.stdout)?.ControlURL;
+      const officialControlUrls = ['', 'https://controlplane.tailscale.com', 'https://login.tailscale.com'];
+      if (typeof controlUrl !== 'string' || !officialControlUrls.includes(controlUrl.replace(/\/$/, ''))) {
+        return { installed: true, backendState: 'CustomControl', canEnroll: false };
+      }
+    }
+    if (!tailnetDnsSuffix && backendState === 'NeedsLogin' && !ip) {
+      const profiles = await execFileAsync(executable, ['switch', '--list', '--json'], options);
+      const accounts = JSON.parse(profiles.stdout);
+      canEnroll = Array.isArray(accounts) && accounts.every((account) => account?.selected === false);
+    }
+    return { installed: true, backendState, tailnetDnsSuffix, ip, canEnroll };
+  } catch {
+    // A missing or unresponsive service cannot establish the network identity.
+    return { installed: true, backendState: 'Unavailable', canEnroll: false };
+  }
+}
+
 async function runTailscaleUp({ authKey = '' } = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'Tailscale CLI automático solo está disponible en Windows.' };
@@ -329,20 +375,26 @@ async function runTailscaleUp({ authKey = '' } = {}) {
   if (authKey && !cleanKey) {
     return { ok: false, message: 'Auth Key inválida. Debe iniciar con tskey-auth-...' };
   }
-  const args = cleanKey
-    ? ['up', `--authkey=${cleanKey}`, '--unattended']
-    : ['up'];
   try {
-    await execFileAsync('tailscale', args, {
-      timeout: 25_000,
-      windowsHide: true,
-    });
-    invalidateTailscaleCache();
+    const options = { timeout: 27_000, windowsHide: true };
+    const executable = getTailscaleCliPath();
+    if (cleanKey) {
+      if (!executable) throw new Error('Tailscale no está instalado en la ubicación de Windows.');
+      // Tailscale reads file: paths with os.ReadFile, including Windows named pipes.
+      await withWindowsAuthKeyPipe(cleanKey, (pipePath) => execFileAsync(executable,
+        ['up', `--auth-key=file:${pipePath}`, '--unattended', '--timeout=25s'], options));
+    } else {
+      await execFileAsync(executable || 'tailscale', ['up'], options);
+    }
     return { ok: true, usedAuthKey: Boolean(cleanKey) };
-  } catch (err) {
+  } catch {
+    return {
+      ok: false,
+      usedAuthKey: Boolean(cleanKey),
+      message: 'Tailscale no pudo iniciar la conexión. Revisa el estado de la aplicación de Tailscale e inténtalo de nuevo.',
+    };
+  } finally {
     invalidateTailscaleCache();
-    const rawMsg = String(err?.stderr || err?.message || 'No se pudo iniciar tailscale up.').trim();
-    return { ok: false, usedAuthKey: Boolean(cleanKey), message: rawMsg.slice(0, 220) };
   }
 }
 
@@ -763,6 +815,7 @@ module.exports = {
   getLiveSystemMetrics,
   getSystemDriveSpace,
   getTailscaleStatus,
+  getTailscaleEnrollmentStatus,
   invalidateTailscaleCache,
   runTailscaleUp,
   waitForTailscaleOnline,
