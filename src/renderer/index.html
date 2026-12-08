@@ -29,6 +29,7 @@
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
             <span id="versionPill" class="pill pill-mono">v2.5.0</span>
           </div>
+          <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
         </div>
 
         <div id="sidebarViewModeWrap" class="sidebar-printer-box">
@@ -80,6 +81,11 @@
                 <path d="M6 6.5h.01M6 17.5h.01M10 6.5h8M10 17.5h8" />
               </svg>
               <span>Torre de Control</span>
+            </button>
+
+            <button id="togglePrinterToolsBtn" type="button" class="nav-printer-collapse-btn hidden" aria-expanded="false">
+              <span>Impresión / RIP (opcional)</span>
+              <span id="togglePrinterToolsChevron" aria-hidden="true">▸</span>
             </button>
 
             <button type="button" class="nav-item" data-view="daily-print" role="tab" aria-selected="false">
@@ -1006,6 +1012,15 @@
 
             <div id="telemetrySummary" class="mono-box">Sin datos de telemetría todavía.</div>
 
+            <div class="rip-quick-bar">
+              <div class="field-grow">
+                <label for="teleRipPresetSelect" class="field-label">Software RIP configurado</label>
+                <select id="teleRipPresetSelect" class="input select-input input-compact"></select>
+              </div>
+              <button id="detectRipWindowsBtn" type="button" class="btn btn-blue btn-sm align-end">Detectar RIP abierto</button>
+            </div>
+            <div id="detectRipResultsBox" class="rip-detect-list hidden"></div>
+
             <div class="divider"></div>
 
             <div class="form-stack">
@@ -1532,6 +1547,19 @@
               <div class="empty-box">Aún no se ha ejecutado el diagnóstico de hardware.</div>
             </div>
           </div>
+
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Historial de escaneos guardados</h2>
+                <p class="card-desc">Últimos análisis locales de esta PC para comparar cambios de salud o hardware.</p>
+              </div>
+              <span id="hwHistoryCountPill" class="pill pill-neutral">0 guardados</span>
+            </div>
+            <div id="hwHistoryList" class="item-list">
+              <div class="empty-box">Aún no hay escaneos guardados.</div>
+            </div>
+          </div>
         </section>
 
         <!-- VIEW 5.5: RED, DISCOS SMB Y PAQUETES APROBADOS -->
@@ -1546,29 +1574,33 @@
             </div>
           </header>
 
-          <!-- 1-Click Remote Office Setup (Tailscale + W:) -->
+          <!-- 1-Click Remote Office Setup (Auto-Tailscale + W:) -->
           <div class="glass-card">
             <div class="card-head">
               <div>
                 <h2>Conectar oficina remota</h2>
-                <p class="card-desc">Conecta esta PC a Tailscale y monta los discos de red de su sucursal.</p>
+                <p class="card-desc">Las PCs de Visual Corp se conectan automáticamente a Tailscale sin pedir PIN y montan los discos de red.</p>
               </div>
               <span id="remoteOfficeStatusPill" class="pill pill-neutral">Listo</span>
             </div>
 
-            <form id="remoteOfficePinForm" class="remote-office-form" novalidate>
-              <div>
-                <label for="remoteOfficePinInput" class="field-label">PIN de oficina remota</label>
-                <input id="remoteOfficePinInput" type="password" class="input" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" aria-describedby="remoteOfficePinHelp" required />
-                <p id="remoteOfficePinHelp" class="card-desc">Pide el PIN de 6 dígitos a la administración de Visual Corp.</p>
-              </div>
-              <div class="remote-office-actions">
-                <button id="connectRemoteOfficePinBtn" type="submit" class="btn btn-cyan">Conectar con PIN</button>
-              </div>
-            </form>
+            <div class="remote-office-auto-row">
+              <button id="autoConnectTailscaleBtn" type="button" class="btn btn-cyan">Conectar automáticamente (sin PIN)</button>
+              <p class="card-desc">Se ejecuta en automático al emparejar esta PC. Usa el botón solo si acabas de instalar Tailscale o necesitas forzar reconexión.</p>
+            </div>
             <p id="remoteOfficeFeedback" class="card-desc" role="status" aria-live="polite"></p>
             <details class="remote-office-alternatives">
-              <summary>Otras formas de conexión</summary>
+              <summary>Otras formas de conexión (PIN manual, correo o Auth Key)</summary>
+              <form id="remoteOfficePinForm" class="remote-office-form" novalidate style="margin-bottom: 12px;">
+                <div>
+                  <label for="remoteOfficePinInput" class="field-label">PIN de oficina remota</label>
+                  <input id="remoteOfficePinInput" type="password" class="input" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" aria-describedby="remoteOfficePinHelp" required />
+                  <p id="remoteOfficePinHelp" class="card-desc">Usa el PIN de 6 dígitos solo si la administración desactivó la conexión automática.</p>
+                </div>
+                <div class="remote-office-actions">
+                  <button id="connectRemoteOfficePinBtn" type="submit" class="btn btn-blue">Conectar con PIN</button>
+                </div>
+              </form>
               <form id="remoteOfficeForm" class="remote-office-form" novalidate>
                 <div>
                   <label for="remoteCorpEmailInput" class="field-label">Correo Visual Corp de referencia</label>
@@ -2486,20 +2518,30 @@
         </div>
         <form id="pcIdentityForm" class="stack-form" novalidate>
           <div>
-            <label for="idOperatorNameInput" class="field-label">¿Quién usa esta computadora? (Tu nombre)</label>
-            <input id="idOperatorNameInput" type="text" class="input" maxlength="60" placeholder="Ej: Vicky, Carlos, Esteban..." required />
+            <label for="idTeamMemberSelect" class="field-label">Seleccionar del equipo Visual Corp (opcional)</label>
+            <select id="idTeamMemberSelect" class="input select-input">
+              <option value="">-- Elegir persona del equipo --</option>
+            </select>
+          </div>
+          <div>
+            <label for="idOperatorNameInput" class="field-label">¿Quién usa esta computadora? (Persona asignada)</label>
+            <input id="idOperatorNameInput" type="text" class="input" maxlength="60" placeholder="Ej: Karla, Vicky, Jonathan, Billy..." required />
           </div>
           <div>
             <label for="idDeviceNameInput" class="field-label">Nombre de esta computadora</label>
-            <input id="idDeviceNameInput" type="text" class="input" maxlength="80" placeholder="Ej: PC Ventas 1, PC Diseño Galaxy..." required />
+            <input id="idDeviceNameInput" type="text" class="input" maxlength="80" placeholder="Ej: PC Ventas 2 - Karla, PC Impresión 1 - Billy..." required />
           </div>
           <div>
             <label for="idUsageRoleSelect" class="field-label">Área / función principal</label>
             <select id="idUsageRoleSelect" class="input select-input">
-              <option value="impresion_rip">Impresión Gran Formato / RIP</option>
+              <option value="ventas_atencion">Ventas / Asesoría al Cliente</option>
               <option value="diseno_grafico">Diseño Gráfico</option>
-              <option value="atencion_ventas">Ventas / Asesoría</option>
-              <option value="oficina_admin">Administración / Inventario</option>
+              <option value="diseno_3d_video">Marketing / 3D / Video</option>
+              <option value="impresion_rip">Impresión Gran Formato / RIP</option>
+              <option value="taller_produccion">Taller / Sublimación / Inventario</option>
+              <option value="corte_cnc_laser">Corte Láser / CNC / Plotter</option>
+              <option value="administracion">Administración / Contabilidad</option>
+              <option value="general">Oficina / Uso General</option>
             </select>
           </div>
           <div class="form-actions">

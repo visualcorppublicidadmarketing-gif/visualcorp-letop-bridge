@@ -21,7 +21,10 @@
     // Sidebar & navigation
     versionPill: document.getElementById('versionPill'),
     sidebarPrinterName: document.getElementById('sidebarPrinterName'),
+    sidebarAssignedPersonBadge: document.getElementById('sidebarAssignedPersonBadge'),
     editPcIdentityBtn: document.getElementById('editPcIdentityBtn'),
+    togglePrinterToolsBtn: document.getElementById('togglePrinterToolsBtn'),
+    togglePrinterToolsChevron: document.getElementById('togglePrinterToolsChevron'),
     sidebarPrinterSwitchWrap: document.getElementById('sidebarPrinterSwitchWrap'),
     sidebarPrinterSelect: document.getElementById('sidebarPrinterSelect'),
     navGroups: Array.from(document.querySelectorAll('.nav-group')),
@@ -203,6 +206,9 @@
     teleProgressBar: document.getElementById('teleProgressBar'),
     inkBreakdownGrid: document.getElementById('inkBreakdownGrid'),
     telemetrySummary: document.getElementById('telemetrySummary'),
+    teleRipPresetSelect: document.getElementById('teleRipPresetSelect'),
+    detectRipWindowsBtn: document.getElementById('detectRipWindowsBtn'),
+    detectRipResultsBox: document.getElementById('detectRipResultsBox'),
     telemetryEnabledCheckbox: document.getElementById('telemetryEnabledCheckbox'),
     logFolderInput: document.getElementById('logFolderInput'),
     pickLogFolderBtn: document.getElementById('pickLogFolderBtn'),
@@ -300,6 +306,8 @@
     hwComponentsGrid: document.getElementById('hwComponentsGrid'),
     hwRecsCountPill: document.getElementById('hwRecsCountPill'),
     hwRecommendationsList: document.getElementById('hwRecommendationsList'),
+    hwHistoryCountPill: document.getElementById('hwHistoryCountPill'),
+    hwHistoryList: document.getElementById('hwHistoryList'),
 
     // View 5.5: Network, SMB Drives & Approved Packages
     viewModeSelect: document.getElementById('viewModeSelect'),
@@ -346,6 +354,7 @@
     closePcIdentityModalBtn: document.getElementById('closePcIdentityModalBtn'),
     cancelPcIdentityBtn: document.getElementById('cancelPcIdentityBtn'),
     pcIdentityForm: document.getElementById('pcIdentityForm'),
+    idTeamMemberSelect: document.getElementById('idTeamMemberSelect'),
     idOperatorNameInput: document.getElementById('idOperatorNameInput'),
     idDeviceNameInput: document.getElementById('idDeviceNameInput'),
     idUsageRoleSelect: document.getElementById('idUsageRoleSelect'),
@@ -388,6 +397,7 @@
     approvedPackagesGrid: document.getElementById('approvedPackagesGrid'),
     pkgInstallOutput: document.getElementById('pkgInstallOutput'),
     remoteOfficeForm: document.getElementById('remoteOfficeForm'),
+    autoConnectTailscaleBtn: document.getElementById('autoConnectTailscaleBtn'),
     remoteOfficePinForm: document.getElementById('remoteOfficePinForm'),
     remoteOfficePinInput: document.getElementById('remoteOfficePinInput'),
     connectRemoteOfficePinBtn: document.getElementById('connectRemoteOfficePinBtn'),
@@ -550,6 +560,12 @@
 
   let appState = null;
   let activeView = 'control';
+  let printerToolsExpanded = false;
+  let initialPrinterRoleChecked = false;
+  const PRINTER_ONLY_VIEWS = new Set(['control', 'daily-print', 'macros', 'telemetry', 'maintenance']);
+  function isPrinterStationUsageRole(role) {
+    return role === 'impresion_rip' || role === 'corte_cnc_laser';
+  }
   let activeViewMode = (() => {
     try {
       const saved = String(localStorage.getItem('vc_view_mode') || '').trim().toLowerCase();
@@ -654,12 +670,24 @@
     }
     const modeCfg = VIEW_MODES[clean];
     const allowed = new Set(modeCfg.views);
+    const usageRole = appState?.config?.pcUsageRole || 'impresion_rip';
+    const isPrinterStation = isPrinterStationUsageRole(usageRole);
+    const hasPrinterViews = modeCfg.views.some((v) => PRINTER_ONLY_VIEWS.has(v));
     if (els.viewModeSelect && els.viewModeSelect.value !== clean) {
       els.viewModeSelect.value = clean;
     }
+    if (els.togglePrinterToolsBtn) {
+      const showCollapseBtn = !isPrinterStation && hasPrinterViews;
+      els.togglePrinterToolsBtn.classList.toggle('hidden', !showCollapseBtn);
+      els.togglePrinterToolsBtn.setAttribute('aria-expanded', String(printerToolsExpanded));
+      if (els.togglePrinterToolsChevron) {
+        els.togglePrinterToolsChevron.textContent = printerToolsExpanded ? '▾' : '▸';
+      }
+    }
     for (const btn of els.navItems) {
       const v = btn.dataset.view;
-      const visible = allowed.has(v);
+      const collapsedOut = !isPrinterStation && PRINTER_ONLY_VIEWS.has(v) && !printerToolsExpanded;
+      const visible = allowed.has(v) && !collapsedOut;
       btn.classList.toggle('hidden', !visible);
       btn.setAttribute('aria-hidden', String(!visible));
     }
@@ -670,7 +698,10 @@
       groupEl.classList.toggle('hidden', !hasVisible);
     }
     if (switchToDefault || !allowed.has(activeView)) {
-      setActiveView(modeCfg.defaultView);
+      const fallbackView = !isPrinterStation && modeCfg.defaultView === 'control' && allowed.has('art-queue')
+        ? 'art-queue'
+        : modeCfg.defaultView;
+      setActiveView(fallbackView);
     }
   }
 
@@ -730,6 +761,31 @@
     els.machineSubtitle.textContent = state.config?.operatorName
       ? `${state.config.operatorName} · ${state.machineName || 'PC local'}`
       : (state.config?.deviceName || state.machineName || 'PC local');
+    if (els.sidebarAssignedPersonBadge) {
+      const person = String(state.config?.operatorName || '').trim();
+      const roleKey = String(state.config?.pcUsageRole || '').trim();
+      const teamMatch = Array.isArray(state.teamDirectory)
+        ? state.teamDirectory.find((m) => m.name.toLowerCase() === person.toLowerCase())
+        : null;
+      const roleText = teamMatch?.roleTitle || state.pcUsageRoles?.[roleKey] || '';
+      if (person) {
+        els.sidebarAssignedPersonBadge.textContent = roleText ? `${person} · ${roleText}` : `Usuario: ${person}`;
+        els.sidebarAssignedPersonBadge.classList.remove('hidden');
+      } else {
+        els.sidebarAssignedPersonBadge.textContent = 'Sin persona asignada · Pulsa ✎ para asignar';
+        els.sidebarAssignedPersonBadge.classList.remove('hidden');
+      }
+    }
+    if (!initialPrinterRoleChecked && state.config?.pcUsageRole) {
+      initialPrinterRoleChecked = true;
+      if (!isPrinterStationUsageRole(state.config.pcUsageRole) && activeView === 'control') {
+        applyViewMode(activeViewMode, { switchToDefault: true });
+      } else {
+        applyViewMode(activeViewMode, { switchToDefault: false });
+      }
+    } else {
+      applyViewMode(activeViewMode, { switchToDefault: false });
+    }
     maybeAutoPromptPcIdentity(state);
     els.printerIdPill.textContent = `ID: ${state.config?.printerId || '--'}`;
 
@@ -1921,6 +1977,7 @@
       renderLogs(state.logs);
     } else if (activeView === 'hardware') {
       renderHardwareAudit(state.lastHardwareAudit);
+      renderHardwareHistory(state.hardwareAuditHistory);
     } else if (activeView === 'network') {
       void refreshNetworkOverview();
     } else if (activeView === 'settings') {
@@ -1955,8 +2012,14 @@
         frag.appendChild(opt);
       }
       els.ripPresetSelect.replaceChildren(frag);
+      if (els.teleRipPresetSelect) {
+        els.teleRipPresetSelect.replaceChildren(frag.cloneNode(true));
+      }
     }
     els.ripPresetSelect.value = activeId;
+    if (els.teleRipPresetSelect) {
+      els.teleRipPresetSelect.value = activeId;
+    }
   }
 
   function renderSvgIntoContainer(container, svgText) {
@@ -2378,6 +2441,53 @@
       recFrag.appendChild(box);
     }
     els.hwRecommendationsList.replaceChildren(recFrag);
+  }
+
+  function renderHardwareHistory(historyList) {
+    if (!els.hwHistoryList) return;
+    const list = Array.isArray(historyList) ? historyList : [];
+    const selectedAt = appState?.lastHardwareAudit?.collectedAt || '';
+    const sig = `${selectedAt}::${list.map((h) => `${h.collectedAt || ''}|${h.overallScore}|${h.uploadedAt || ''}`).join('|') || 'empty'}`;
+    if (!hasRenderChanged('hardwareHistory', sig)) return;
+    if (els.hwHistoryCountPill) {
+      els.hwHistoryCountPill.textContent = `${list.length} guardado${list.length === 1 ? '' : 's'}`;
+    }
+    if (!list.length) {
+      els.hwHistoryList.innerHTML = '<div class="empty-box">Aún no hay escaneos guardados. Pulsa «Escanear esta PC» arriba para guardar el primero.</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const item of list) {
+      const row = document.createElement('div');
+      row.className = 'item-row';
+      const info = document.createElement('div');
+      info.className = 'item-info';
+      const title = document.createElement('strong');
+      const roleText = (appState?.pcUsageRoles && item.usageRole && appState.pcUsageRoles[item.usageRole]) || item.usageRole || '';
+      title.textContent = `${item.overallScore ?? '--'}/100 (${item.healthGrade || 'bueno'}) · ${formatDateTime(item.collectedAt)}`;
+      const meta = document.createElement('div');
+      meta.className = 'meta-muted';
+      const changes = Array.isArray(item.changeSummary) && item.changeSummary.length
+        ? item.changeSummary.slice(0, 2).join(' · ')
+        : (item.summary || '');
+      meta.textContent = `${roleText ? `${roleText} · ` : ''}${item.uploadedAt ? 'Subido a Suite · ' : 'Local · '}${changes}`.slice(0, 180);
+      info.append(title, meta);
+
+      const viewBtn = document.createElement('button');
+      viewBtn.type = 'button';
+      viewBtn.className = 'btn btn-ghost btn-sm';
+      viewBtn.textContent = appState?.lastHardwareAudit?.collectedAt === item.collectedAt ? 'Viendo' : 'Ver';
+      viewBtn.disabled = appState?.lastHardwareAudit?.collectedAt === item.collectedAt;
+      viewBtn.addEventListener('click', async () => {
+        if (!window.letopBridge?.selectHardwareAudit) return;
+        const res = await window.letopBridge.selectHardwareAudit(item.collectedAt);
+        if (res?.state) renderState(res.state);
+      });
+
+      row.append(info, viewBtn);
+      frag.appendChild(row);
+    }
+    els.hwHistoryList.replaceChildren(frag);
   }
 
   async function runE2eConnectionTest(targetOutputEl, triggerBtn) {
@@ -4336,11 +4446,12 @@
     async function runRemoteOfficeConnection(connect) {
       if (remoteOfficeBusy) return;
       remoteOfficeBusy = true;
-      els.connectRemoteOfficeBtn.disabled = true;
-      els.connectRemoteOfficePinBtn.disabled = true;
+      if (els.autoConnectTailscaleBtn) els.autoConnectTailscaleBtn.disabled = true;
+      if (els.connectRemoteOfficeBtn) els.connectRemoteOfficeBtn.disabled = true;
+      if (els.connectRemoteOfficePinBtn) els.connectRemoteOfficePinBtn.disabled = true;
       els.remoteOfficeStatusPill.className = 'pill pill-amber';
       els.remoteOfficeStatusPill.textContent = 'Conectando…';
-      els.remoteOfficeFeedback.textContent = 'Verificando la red y la conexión a Tailscale…';
+      els.remoteOfficeFeedback.textContent = 'Verificando la red y la conexión automática a Tailscale…';
       try {
         const res = await connect();
         if (res?.state) renderState(res.state);
@@ -4354,10 +4465,16 @@
         els.remoteOfficeFeedback.textContent = 'No se pudo completar la conexión. Inténtalo de nuevo.';
       } finally {
         remoteOfficeBusy = false;
-        els.connectRemoteOfficeBtn.disabled = false;
-        els.connectRemoteOfficePinBtn.disabled = false;
+        if (els.autoConnectTailscaleBtn) els.autoConnectTailscaleBtn.disabled = false;
+        if (els.connectRemoteOfficeBtn) els.connectRemoteOfficeBtn.disabled = false;
+        if (els.connectRemoteOfficePinBtn) els.connectRemoteOfficePinBtn.disabled = false;
       }
     }
+
+    els.autoConnectTailscaleBtn?.addEventListener('click', () => {
+      if (remoteOfficeBusy || !window.letopBridge?.autoConnectTailscale) return;
+      void runRemoteOfficeConnection(() => window.letopBridge.autoConnectTailscale());
+    });
 
     els.remoteOfficePinInput?.addEventListener('input', () => els.remoteOfficePinInput.removeAttribute('aria-invalid'));
     els.remoteOfficePinForm?.addEventListener('submit', (event) => {
@@ -5570,6 +5687,24 @@
   function openPcIdentityModal(state = appState) {
     if (!els.pcIdentityModalOverlay) return;
     const cfg = state?.config || {};
+    const team = Array.isArray(state?.teamDirectory) ? state.teamDirectory : [];
+    if (els.idTeamMemberSelect) {
+      const frag = document.createDocumentFragment();
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = '-- Elegir persona del equipo --';
+      frag.appendChild(emptyOpt);
+      for (const m of team) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = `${m.name} · ${m.roleTitle}`;
+        frag.appendChild(opt);
+      }
+      els.idTeamMemberSelect.replaceChildren(frag);
+      const currentPerson = String(cfg.operatorName || '').trim().toLowerCase();
+      const hit = team.find((m) => m.name.toLowerCase() === currentPerson);
+      els.idTeamMemberSelect.value = hit ? hit.id : '';
+    }
     if (els.idOperatorNameInput) {
       els.idOperatorNameInput.value = cfg.operatorName || '';
     }
@@ -6109,6 +6244,83 @@
       if (res?.artQueue) renderArtQueueView(res.artQueue);
       showToast(res?.ok ? 'Configuración de Cola de Artes guardada.' : (res?.message || 'Error guardando configuración.'), res?.ok ? 'success' : 'error');
     });
+    els.togglePrinterToolsBtn?.addEventListener('click', () => {
+      printerToolsExpanded = !printerToolsExpanded;
+      applyViewMode(activeViewMode, { switchToDefault: false });
+    });
+
+    els.teleRipPresetSelect?.addEventListener('change', async () => {
+      const presetId = els.teleRipPresetSelect.value;
+      if (!presetId || !window.letopBridge?.applyRipPreset) return;
+      const res = await window.letopBridge.applyRipPreset(presetId);
+      if (res?.state) renderState(res.state, { forceForms: true });
+      showToast(res?.message || 'Software RIP actualizado.', res?.ok ? 'success' : 'error');
+    });
+
+    els.detectRipWindowsBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.detectRipWindows || !els.detectRipResultsBox) return;
+      els.detectRipWindowsBtn.disabled = true;
+      els.detectRipResultsBox.classList.remove('hidden');
+      els.detectRipResultsBox.innerHTML = '<div class="empty-box">Buscando programas RIP abiertos en Windows...</div>';
+      try {
+        const res = await window.letopBridge.detectRipWindows();
+        const list = Array.isArray(res?.candidates) ? res.candidates : [];
+        if (!res?.ok || !list.length) {
+          els.detectRipResultsBox.innerHTML = `<div class="empty-box">${res?.message || 'No se detectaron ventanas RIP abiertas. Abre PrintExp, LETOP o Maintop y vuelve a intentar.'}</div>`;
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const win of list) {
+          const row = document.createElement('div');
+          row.className = 'rip-detect-row';
+          const info = document.createElement('div');
+          info.className = 'item-info';
+          const title = document.createElement('strong');
+          title.textContent = `${win.title || win.processName || 'Ventana'}`;
+          const meta = document.createElement('div');
+          meta.className = 'meta-muted';
+          meta.textContent = `${win.processName || '--'}.exe · ${win.suggestedLabel || 'Ventana abierta'}`;
+          info.append(title, meta);
+
+          const useBtn = document.createElement('button');
+          useBtn.type = 'button';
+          useBtn.className = `btn btn-sm ${win.isLikelyRip ? 'btn-cyan' : 'btn-ghost'}`;
+          useBtn.textContent = 'Usar este RIP';
+          useBtn.addEventListener('click', async () => {
+            if (win.suggestedPresetId && win.suggestedPresetId !== 'custom' && window.letopBridge?.applyRipPreset) {
+              await window.letopBridge.applyRipPreset(win.suggestedPresetId);
+            }
+            const selRes = await window.letopBridge.selectTargetWindow(win);
+            if (selRes?.state) renderState(selRes.state, { forceForms: true });
+            const telRes = await window.letopBridge.refreshTelemetry().catch(() => null);
+            if (telRes?.state) renderState(telRes.state);
+            showToast(`Ventana objetivo fijada en ${win.processName || win.title}.`, 'success');
+          });
+          row.append(info, useBtn);
+          frag.appendChild(row);
+        }
+        els.detectRipResultsBox.replaceChildren(frag);
+      } finally {
+        els.detectRipWindowsBtn.disabled = false;
+      }
+    });
+
+    els.idTeamMemberSelect?.addEventListener('change', () => {
+      const selectedId = els.idTeamMemberSelect.value;
+      const member = Array.isArray(appState?.teamDirectory)
+        ? appState.teamDirectory.find((m) => m.id === selectedId)
+        : null;
+      if (!member) return;
+      if (els.idOperatorNameInput) els.idOperatorNameInput.value = member.name;
+      if (els.idUsageRoleSelect && member.usageRole) els.idUsageRoleSelect.value = member.usageRole;
+      if (els.idDeviceNameInput) {
+        const cur = els.idDeviceNameInput.value.trim();
+        if (!cur || /^(DESKTOP|LAPTOP|WIN|PC)-/i.test(cur)) {
+          els.idDeviceNameInput.value = `PC ${member.name} (${member.roleTitle.split('·')[0].trim()})`.slice(0, 75);
+        }
+      }
+    });
+
     els.editPcIdentityBtn?.addEventListener('click', () => openPcIdentityModal(appState));
     els.closePcIdentityModalBtn?.addEventListener('click', closePcIdentityModal);
     els.cancelPcIdentityBtn?.addEventListener('click', closePcIdentityModal);
@@ -6121,13 +6333,21 @@
       const operatorName = els.idOperatorNameInput?.value?.trim() || '';
       const deviceName = els.idDeviceNameInput?.value?.trim() || '';
       const pcUsageRole = els.idUsageRoleSelect?.value || '';
+      const teamHit = Array.isArray(appState?.teamDirectory)
+        ? appState.teamDirectory.find((m) => m.id === els.idTeamMemberSelect?.value || m.name.toLowerCase() === operatorName.toLowerCase())
+        : null;
       if (!deviceName) {
         showToast('Escribe el nombre de la computadora.', 'error');
         return;
       }
       if (els.savePcIdentityBtn) els.savePcIdentityBtn.disabled = true;
       try {
-        const res = await window.letopBridge.savePcIdentity({ operatorName, deviceName, pcUsageRole });
+        const res = await window.letopBridge.savePcIdentity({
+          operatorName,
+          deviceName,
+          pcUsageRole,
+          assignedArea: teamHit?.area || '',
+        });
         if (res?.state) renderState(res.state, { forceForms: true });
         showToast(res?.message || 'Identidad guardada.', res?.ok ? 'success' : 'error');
         if (res?.ok) closePcIdentityModal();

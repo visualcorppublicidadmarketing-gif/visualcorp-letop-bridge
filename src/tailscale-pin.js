@@ -37,7 +37,13 @@ async function requestTailscalePin({ projectUrl, apikey, token, body, request = 
     const payload = await response.json();
     const tailnetDnsSuffix = normalizeTailnetDnsSuffix(payload?.tailnetDnsSuffix);
     if (!tailnetDnsSuffix) return unavailable;
-    if (body.action === 'status') return { ok: true, tailnetDnsSuffix };
+    if (body.action === 'status') {
+      return {
+        ok: true,
+        tailnetDnsSuffix,
+        autoEnrollEnabled: payload?.autoEnrollEnabled === undefined ? true : Boolean(payload.autoEnrollEnabled),
+      };
+    }
     const expiresAt = Date.parse(payload?.expiresAt);
     const authKey = payload?.authKey;
     if (typeof authKey !== 'string' || !/^tskey-auth-[A-Za-z0-9_-]{8,180}$/.test(authKey) || !(expiresAt > Date.now())) {
@@ -61,11 +67,8 @@ function checkLocalTailnet(status, expected) {
   return fail('tailnet_unverified', 'No se pudo verificar la red de esta PC. Revisa la sesión y el estado en Tailscale antes de continuar.');
 }
 
-async function joinTailscaleWithPin(rawPin, { request, getStatus, install, start, waitForStatus, isCurrent }) {
-  const pin = typeof rawPin === 'string' ? rawPin.trim() : '';
-  if (!/^\d{6}$/.test(pin)) return fail('invalid_pin', 'Escribe el PIN de 6 dígitos.');
-
-  const configured = await request({ action: 'status' });
+async function executeTailscaleJoin(redeemBodyFn, { request, getStatus, install, start, waitForStatus, isCurrent }, configuredStatus) {
+  const configured = configuredStatus || await request({ action: 'status' });
   if (!configured.ok) return configured;
   const expected = configured.tailnetDnsSuffix;
   let status = await getStatus();
@@ -83,7 +86,7 @@ async function joinTailscaleWithPin(rawPin, { request, getStatus, install, start
   if (local.alreadyRegistered) {
     await start();
   } else {
-    const redeemed = await request({ action: 'redeem', pin, currentTailnetDnsSuffix: null });
+    const redeemed = await request(redeemBodyFn());
     if (!redeemed.ok) return redeemed;
     if (redeemed.tailnetDnsSuffix !== expected) return fail(...HTTP_ERRORS[409]);
     // Recheck after redemption in case someone signed into Tailscale while the request was in flight.
@@ -107,4 +110,19 @@ async function joinTailscaleWithPin(rawPin, { request, getStatus, install, start
   return { ok: true, status, tailnetDnsSuffix: expected };
 }
 
-module.exports = { joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin };
+async function joinTailscaleWithPin(rawPin, deps) {
+  const pin = typeof rawPin === 'string' ? rawPin.trim() : '';
+  if (!/^\d{6}$/.test(pin)) return fail('invalid_pin', 'Escribe el PIN de 6 dígitos.');
+  return executeTailscaleJoin(() => ({ action: 'redeem', pin, currentTailnetDnsSuffix: null }), deps);
+}
+
+async function autoJoinTailscale(deps) {
+  const configured = await deps.request({ action: 'status' });
+  if (!configured.ok) return configured;
+  if (configured.autoEnrollEnabled === false) {
+    return fail('auto_enroll_disabled', 'La conexión automática está desactivada por administración; usa el PIN de 6 dígitos.');
+  }
+  return executeTailscaleJoin(() => ({ action: 'auto_enroll', currentTailnetDnsSuffix: null }), deps, configured);
+}
+
+module.exports = { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin };

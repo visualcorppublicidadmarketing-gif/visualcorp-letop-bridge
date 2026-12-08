@@ -90,6 +90,9 @@ contextBridge.exposeInMainWorld('letopBridge', {
 
   // v2.8.0 Network, Tailscale, SMB Drives, Metrics & Approved Packages
   getNetworkOverview: () => ipcRenderer.invoke('bridge:get-network-overview'),
+  autoConnectTailscale: () => ipcRenderer.invoke('bridge:auto-connect-tailscale'),
+  detectRipWindows: () => ipcRenderer.invoke('bridge:detect-rip-windows'),
+  selectHardwareAudit: (collectedAt) => ipcRenderer.invoke('bridge:select-hardware-audit', collectedAt),
   connectRemoteOfficeWithPin: (pin) => ipcRenderer.invoke('bridge:connect-remote-office', { pin }),
   connectRemoteOffice: (payload) => ipcRenderer.invoke('bridge:connect-remote-office', payload),
   setViewMode: (mode) => ipcRenderer.invoke('bridge:set-view-mode', mode),

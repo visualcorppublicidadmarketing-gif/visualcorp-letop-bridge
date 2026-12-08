@@ -1,11 +1,11 @@
 {
   "name": "visualcorp-letop-bridge",
-  "version": "2.18.0",
+  "version": "2.19.0",
   "description": "Centro de control Windows de Visual Corp para impresoras, equipos, red/oficina remota y operación",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node scripts/test-bridge.mjs && node --test scripts/test-daily-print-log.mjs scripts/test-printexp-parser.mjs scripts/test-remote-evidence.mjs scripts/test-tailscale-pin.mjs scripts/test-art-queue.mjs scripts/test-role-profile-mapper.mjs scripts/test-resilience-v217.mjs",
+    "test": "node scripts/test-bridge.mjs && node --test scripts/test-daily-print-log.mjs scripts/test-printexp-parser.mjs scripts/test-remote-evidence.mjs scripts/test-tailscale-pin.mjs scripts/test-art-queue.mjs scripts/test-role-profile-mapper.mjs scripts/test-resilience-v217.mjs scripts/test-v219.mjs",
     "dist": "electron-builder --win",
     "publish": "electron-builder --win --publish always"
   },

@@ -22,7 +22,9 @@ const { createClient } = require('@supabase/supabase-js');
 const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
-const { joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
+const { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
+const { VISUAL_CORP_TEAM, isPrinterStationRole, findTeamMemberByName } = require('./team-directory');
+const { executeRemoteScript } = require('./remote-script-runner');
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const {
@@ -181,6 +183,11 @@ const PRESENCE_HEARTBEAT_MS = 25000;
 const DEVICE_HEARTBEAT_INTERVAL_MS = 60000;
 const STATUS_POLL_INTERVAL_MS = 10000;
 const PACKAGE_POLL_INTERVAL_MS = 30000;
+const REMOTE_SCRIPT_POLL_INTERVAL_MS = 10000;
+const NON_RIP_GENERIC_PROCESSES = new Set([
+  'filepilot', 'explorer', 'chrome', 'msedge', 'firefox', 'brave', 'opera', 'code',
+  'visual corp control', 'electron', 'cmd', 'powershell', 'pwsh', 'windowsterminal', 'taskmgr',
+]);
 const FLEET_MESSAGE_POLL_INTERVAL_MS = 20000;
 const PRINT_TICKET_POLL_INTERVAL_MS = 15000;
 const WATCHDOG_INTERVAL_MS = 8000;
@@ -675,6 +682,7 @@ const DEFAULT_CONFIG = {
   deviceId: '',
   deviceName: '',
   operatorName: '',
+  assignedArea: '',
   identityConfirmed: false,
   organizationId: '',
   branchId: '',
@@ -1220,6 +1228,9 @@ function bootstrap() {
   let statusPollTimer = null;
   let packagePollTimer = null;
   let isProcessingPackageRequest = false;
+  let remoteScriptPollTimer = null;
+  let isRunningRemoteScript = false;
+  let lastAutoTailscaleAttemptAt = 0;
   let fleetMessagePollTimer = null;
   let isPollingFleetMessages = false;
   let lastSeenFleetMessageAt = '';
@@ -1268,7 +1279,51 @@ function bootstrap() {
   let lastDiskCheckAt = 0;
   let lastActiveHoursTickAt = Date.now();
   let lastHardwareAudit = null;
+  let hardwareAuditHistory = [];
   let artQueueService = null;
+
+  function getHardwareAuditHistoryPath() {
+    return path.join(app.getPath('userData'), 'hardware-audit-history.json');
+  }
+
+  function loadHardwareAuditHistory() {
+    try {
+      const filePath = getHardwareAuditHistoryPath();
+      if (!fs.existsSync(filePath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const list = Array.isArray(parsed) ? parsed.filter((item) => item && item.ok && item.collectedAt) : [];
+      hardwareAuditHistory = list.slice(0, 30);
+      if (!lastHardwareAudit && hardwareAuditHistory.length) {
+        lastHardwareAudit = hardwareAuditHistory[0];
+      }
+      return hardwareAuditHistory;
+    } catch {
+      return [];
+    }
+  }
+
+  function saveHardwareAuditHistory(entry) {
+    if (!entry || !entry.ok || !entry.collectedAt) return;
+    try {
+      const filtered = hardwareAuditHistory.filter((item) => item.collectedAt !== entry.collectedAt);
+      const compactEntry = structuredCloneSafe({
+        ...entry,
+        raw: entry.raw ? { os: entry.raw.os, cpu: entry.raw.cpu, ram: entry.raw.ram, storage: entry.raw.storage } : null,
+      });
+      hardwareAuditHistory = [compactEntry, ...filtered].slice(0, 30);
+      fs.writeFileSync(getHardwareAuditHistoryPath(), JSON.stringify(hardwareAuditHistory, null, 2), 'utf8');
+    } catch {
+      // Non-fatal: keep in-memory history even if disk write fails
+    }
+  }
+
+  function isNonRipGenericProcess(processName, configuredProcessName = '') {
+    const clean = String(processName || '').trim().toLowerCase().replace(/\.exe$/, '');
+    if (!clean) return false;
+    const configured = String(configuredProcessName || '').trim().toLowerCase().replace(/\.exe$/, '');
+    if (configured && configured === clean) return false;
+    return NON_RIP_GENERIC_PROCESSES.has(clean);
+  }
 
   function sanitizeArtPcMappings(rawList) {
     if (!Array.isArray(rawList)) return [];
@@ -1744,6 +1799,7 @@ function bootstrap() {
     const deviceId = String(src.deviceId || '').trim() || crypto.randomUUID();
     const deviceName = sanitizeDeviceName(src.deviceName);
     const operatorName = String(src.operatorName || '').trim().slice(0, 60);
+    const assignedArea = String(src.assignedArea || '').trim().slice(0, 100);
     const identityConfirmed = Boolean(src.identityConfirmed);
     const legacyProfile = {
       id: 'legacy-default',
@@ -1878,6 +1934,7 @@ function bootstrap() {
       deviceId,
       deviceName,
       operatorName,
+      assignedArea,
       identityConfirmed,
       organizationId: String(src.organizationId || '').trim(),
       branchId: String(src.branchId || '').trim(),
@@ -2312,6 +2369,8 @@ function bootstrap() {
       auditLog: Array.isArray(config.auditLog) ? structuredCloneSafe(config.auditLog) : [],
       lastAction: lastAction ? structuredCloneSafe(lastAction) : null,
       lastHardwareAudit: lastHardwareAudit ? structuredCloneSafe(lastHardwareAudit) : null,
+      hardwareAuditHistory: Array.isArray(hardwareAuditHistory) ? structuredCloneSafe(hardwareAuditHistory.slice(0, 30)) : [],
+      teamDirectory: VISUAL_CORP_TEAM,
       updateStatus: structuredCloneSafe(updateStatus),
       ripPresets: RIP_PRESETS,
       pcUsageRoles: PC_USAGE_ROLES,
@@ -2540,6 +2599,7 @@ function bootstrap() {
               aiReviewPending: false,
             };
             lastHardwareAudit = enriched;
+            saveHardwareAuditHistory(enriched);
             if (diskAlerts.length) {
               appendLog('warn', `Alerta preventiva de disco: ${diskAlerts.join(' · ')}`);
             }
@@ -2719,6 +2779,7 @@ function bootstrap() {
           hardwareChanged,
           aiReviewPending,
         };
+        saveHardwareAuditHistory(lastHardwareAudit);
       }
       emitState();
 
@@ -5241,17 +5302,18 @@ function bootstrap() {
     const result = await callWin32({ mode: 'status' }, 10000);
 
     if (typeof result?.found === 'boolean') {
-      const nowFound = Boolean(result.found);
+      const genericBlocked = isNonRipGenericProcess(result.processName, config.targetProfile?.processName);
+      const nowFound = Boolean(result.found) && !genericBlocked;
       const justClosedUnexpectedly = wasAppRunningBefore && !nowFound && !isQuitting;
       wasAppRunningBefore = nowFound;
       appStatus = {
         found: nowFound,
-        minimized: Boolean(result.minimized),
-        title: result.title || null,
-        processName: result.processName || null,
-        className: result.className || null,
-        exePath: result.exePath || null,
-        pid: Number(result.pid || 0),
+        minimized: nowFound ? Boolean(result.minimized) : false,
+        title: nowFound ? (result.title || null) : null,
+        processName: nowFound ? (result.processName || null) : null,
+        className: nowFound ? (result.className || null) : null,
+        exePath: nowFound ? (result.exePath || null) : null,
+        pid: nowFound ? Number(result.pid || 0) : 0,
         isElevated: Boolean(result.isElevated),
         bridgeElevated:
           typeof result.bridgeElevated === 'boolean' ? result.bridgeElevated : appStatus.bridgeElevated,
@@ -5335,60 +5397,84 @@ function bootstrap() {
         10000
       );
       if (res && res.ok) {
-        const isPrintExp = config.ripPresetId === 'printexp_hoson';
-        const printExpDetails = isPrintExp && res.found ? parsePrintExpTelemetry((res.visibleControlTexts || []).join('\n')) : null;
-        if (!isPrintExp && res.found && observationTarget.printerId && observationTarget.printerId === String(config.activePrinterTargetId || config.targetId || config.printerId || '') && observationTarget.profileId === String(config.activeProgramProfileId || '')) {
-          try {
-            getDailyPrintLog().observe({ ...observationTarget, captureState: 'captured', telemetry: res });
-          } catch (error) {
-            appendLog('warn', `No se pudo guardar la observación de impresión: ${error.message}`);
-          }
-        }
-        const progressPercent = !isPrintExp && typeof res.progressPercent === 'number' ? res.progressPercent : null;
-        let etaMinutes = null;
-        if (progressPercent !== null && progressPercent > 0 && progressPercent < 100) {
-          const nowMs = Date.now();
+        const genericTelemetry = isNonRipGenericProcess(res.processName, config.targetProfile?.processName);
+        if (!genericTelemetry && res.found) {
+          const isPrintExp = config.ripPresetId === 'printexp_hoson';
+          const printExpDetails = isPrintExp ? parsePrintExpTelemetry((res.visibleControlTexts || []).join('\n')) : null;
           if (
-            lastProgressSample &&
-            progressPercent > lastProgressSample.percent &&
-            nowMs - lastProgressSample.atMs >= 3000
+            observationTarget.printerId
+            && observationTarget.printerId === String(config.activePrinterTargetId || config.targetId || config.printerId || '')
+            && observationTarget.profileId === String(config.activeProgramProfileId || '')
           ) {
-            const deltaPct = progressPercent - lastProgressSample.percent;
-            const deltaMin = (nowMs - lastProgressSample.atMs) / 60000;
-            const ratePerMin = deltaPct / deltaMin;
-            if (ratePerMin > 0.05) {
-              etaMinutes = Math.max(1, Math.round((100 - progressPercent) / ratePerMin));
+            try {
+              const observedPayload = isPrintExp && printExpDetails
+                ? {
+                    ...res,
+                    progressPercent: typeof printExpDetails.printProgress?.value === 'number'
+                      ? printExpDetails.printProgress.value
+                      : res.progressPercent,
+                    printExpDetails,
+                  }
+                : res;
+              getDailyPrintLog().observe({ ...observationTarget, captureState: 'captured', telemetry: observedPayload });
+            } catch (error) {
+              appendLog('warn', `No se pudo guardar la observación de impresión: ${error.message}`);
             }
           }
-          if (!lastProgressSample || progressPercent < lastProgressSample.percent) {
-            lastProgressSample = { percent: progressPercent, atMs: nowMs };
+          const progressPercent = isPrintExp && typeof printExpDetails?.printProgress?.value === 'number'
+            ? printExpDetails.printProgress.value
+            : (typeof res.progressPercent === 'number' ? res.progressPercent : null);
+          let etaMinutes = null;
+          if (progressPercent !== null && progressPercent > 0 && progressPercent < 100) {
+            const nowMs = Date.now();
+            if (
+              lastProgressSample &&
+              progressPercent > lastProgressSample.percent &&
+              nowMs - lastProgressSample.atMs >= 3000
+            ) {
+              const deltaPct = progressPercent - lastProgressSample.percent;
+              const deltaMin = (nowMs - lastProgressSample.atMs) / 60000;
+              const ratePerMin = deltaPct / deltaMin;
+              if (ratePerMin > 0.05) {
+                etaMinutes = Math.max(1, Math.round((100 - progressPercent) / ratePerMin));
+              }
+            }
+            if (!lastProgressSample || progressPercent < lastProgressSample.percent) {
+              lastProgressSample = { percent: progressPercent, atMs: nowMs };
+            }
+          } else {
+            lastProgressSample = null;
           }
-        } else {
-          lastProgressSample = null;
-        }
 
-        const rawInk = res.inkBreakdown && typeof res.inkBreakdown === 'object' ? res.inkBreakdown : {};
-        winTele = {
-          windowTitle: res.windowTitle || null,
-          processName: res.processName || null,
-          printExpDetails,
-          activeJobTitle: res.activeJobTitle || res.windowTitle || null,
-          detectedStatusText: res.detectedStatusText || (res.found ? 'Listo' : 'Sin señal'),
-          progressPercent,
-          etaMinutes,
-          statusHint: res.statusHint || 'idle',
-          inkBreakdown: {
-            C: typeof rawInk.C === 'number' ? rawInk.C : null,
-            M: typeof rawInk.M === 'number' ? rawInk.M : null,
-            Y: typeof rawInk.Y === 'number' ? rawInk.Y : null,
-            K: typeof rawInk.K === 'number' ? rawInk.K : null,
-            W: typeof rawInk.W === 'number' ? rawInk.W : null,
-          },
-          inkReadings: Array.isArray(res.inkReadings) ? res.inkReadings.slice(0, 10) : [],
-          metersReadings: Array.isArray(res.metersReadings) ? res.metersReadings.slice(0, 10) : [],
-          metrics: Array.isArray(res.metrics) ? res.metrics.slice(0, 20) : [],
-          capturedAt: res.capturedAt || new Date().toISOString(),
-        };
+          const rawInk = res.inkBreakdown && typeof res.inkBreakdown === 'object' ? res.inkBreakdown : {};
+          const resolvedStatusHint = progressPercent !== null && progressPercent > 0 && progressPercent < 100
+            ? 'printing'
+            : (res.statusHint || 'idle');
+          const resolvedStatusText = resolvedStatusHint === 'printing' && (!res.detectedStatusText || res.detectedStatusText === 'Listo')
+            ? `Imprimiendo ${progressPercent}%`
+            : (res.detectedStatusText || 'Listo');
+          winTele = {
+            windowTitle: res.windowTitle || null,
+            processName: res.processName || null,
+            printExpDetails,
+            activeJobTitle: res.activeJobTitle || res.windowTitle || null,
+            detectedStatusText: resolvedStatusText,
+            progressPercent,
+            etaMinutes,
+            statusHint: resolvedStatusHint,
+            inkBreakdown: {
+              C: typeof rawInk.C === 'number' ? rawInk.C : null,
+              M: typeof rawInk.M === 'number' ? rawInk.M : null,
+              Y: typeof rawInk.Y === 'number' ? rawInk.Y : null,
+              K: typeof rawInk.K === 'number' ? rawInk.K : null,
+              W: typeof rawInk.W === 'number' ? rawInk.W : null,
+            },
+            inkReadings: Array.isArray(res.inkReadings) ? res.inkReadings.slice(0, 10) : [],
+            metersReadings: Array.isArray(res.metersReadings) ? res.metersReadings.slice(0, 10) : [],
+            metrics: Array.isArray(res.metrics) ? res.metrics.slice(0, 20) : [],
+            capturedAt: res.capturedAt || new Date().toISOString(),
+          };
+        }
       }
     }
 
@@ -7139,6 +7225,10 @@ function bootstrap() {
       clearTimeout(packagePollTimer);
       packagePollTimer = null;
     }
+    if (remoteScriptPollTimer) {
+      clearTimeout(remoteScriptPollTimer);
+      remoteScriptPollTimer = null;
+    }
     if (fleetMessagePollTimer) {
       clearTimeout(fleetMessagePollTimer);
       fleetMessagePollTimer = null;
@@ -7763,22 +7853,29 @@ function bootstrap() {
       return { ok: false, skipped: true, message: 'Puente sin conexión activa a Supabase.' };
     }
     try {
-      const { error } = await supabaseClient.rpc('update_printer_device_display_name', {
+      const assignedPerson = String(config.operatorName || '').trim().slice(0, 80) || null;
+      const member = assignedPerson ? findTeamMemberByName(assignedPerson) : null;
+      const assignedArea = String(config.assignedArea || member?.area || '').trim().slice(0, 100) || null;
+      const stationRole = sanitizeUsageRole(config.pcUsageRole);
+      const { error } = await supabaseClient.rpc('rename_self_printer_device', {
         p_display_name: cleanName,
+        p_assigned_person: assignedPerson,
+        p_assigned_area: assignedArea,
+        p_station_role: stationRole,
       });
       if (error) {
-        const { error: fallbackErr } = await supabaseClient.rpc('rename_self_printer_device', {
+        const { error: fallbackErr } = await supabaseClient.rpc('update_printer_device_display_name', {
           p_display_name: cleanName,
         });
         if (fallbackErr) {
-          appendLog('warn', `No se pudo sincronizar el nombre personalizado de la PC en la Suite: ${error.message}`);
+          appendLog('warn', `No se pudo sincronizar la identidad de la PC en la Suite: ${error.message}`);
           return { ok: false, message: error.message };
         }
       }
-      appendLog('info', `Nombre personalizado de la PC sincronizado en la Suite: "${cleanName}".`);
+      appendLog('info', `Identidad de PC sincronizada en la Suite: "${cleanName}"${assignedPerson ? ` · ${assignedPerson}` : ''}.`);
       return { ok: true };
     } catch (error) {
-      appendLog('warn', `No se pudo sincronizar el nombre personalizado de la PC en la Suite: ${error.message}`);
+      appendLog('warn', `No se pudo sincronizar la identidad de la PC en la Suite: ${error.message}`);
       return { ok: false, message: error.message };
     }
   }
@@ -7918,7 +8015,10 @@ function bootstrap() {
             scheduleDeviceHeartbeatLoop(epoch);
             void pollFleetPackageRequests(epoch);
             schedulePackagePollLoop(epoch);
+            void pollFleetRemoteScripts(epoch);
+            scheduleRemoteScriptPollLoop(epoch);
             void autoMountCloudShares();
+            void autoEnrollTailscaleInBackground(epoch);
             void pollFleetMessages(epoch);
             scheduleFleetMessagePollLoop(epoch);
             void pollFleetPrintTickets(epoch);
@@ -8487,20 +8587,25 @@ function bootstrap() {
     return dailyPrintLog;
   }
 
-  async function connectRemoteOfficeWithPin(pin) {
+  function buildRemoteTailscaleContext() {
     const client = supabaseClient;
     const epoch = connectionEpoch;
     const { deviceId, organizationId, branchId, supabaseUrl, supabaseKey } = config;
     const isCurrent = () => Boolean(!isQuitting && client && client === supabaseClient && epoch === connectionEpoch
       && deviceId === config.deviceId && branchId === config.branchId && organizationId === config.organizationId
       && supabaseUrl === config.supabaseUrl && supabaseKey === config.supabaseKey);
-    const denied = { ok: false, step: 'access_denied', message: 'Empareja esta PC con Visual Corp Suite para usar el PIN.' };
+    const denied = { ok: false, step: 'access_denied', message: 'Empareja esta PC con Visual Corp Suite para conectar Tailscale.' };
+    return { client, deviceId, supabaseUrl, isCurrent, denied };
+  }
+
+  async function runTailscalePinFlow(runner) {
+    const { client, deviceId, supabaseUrl, isCurrent, denied } = buildRemoteTailscaleContext();
     if (!hasPairingConfig() || supabaseUrl !== DEFAULT_SUPABASE_URL || !isCurrent()) return denied;
 
     const { data, error } = await client.auth.getSession();
     const token = data?.session?.access_token;
     if (error || !token || !isCurrent()) return denied;
-    const result = await joinTailscaleWithPin(pin, {
+    const result = await runner({
       request: (body) => isCurrent() ? requestTailscalePin({
         projectUrl: DEFAULT_SUPABASE_URL, apikey: DEFAULT_SUPABASE_PUBLISHABLE_KEY, token,
         body: { ...body, deviceId },
@@ -8528,6 +8633,39 @@ function bootstrap() {
       isCurrent,
       verifiedTailnet: result.tailnetDnsSuffix,
     });
+  }
+
+  function connectRemoteOfficeWithPin(pin) {
+    return runTailscalePinFlow((deps) => joinTailscaleWithPin(pin, deps));
+  }
+
+  function connectRemoteOfficeAuto() {
+    return runTailscalePinFlow((deps) => autoJoinTailscale(deps));
+  }
+
+  async function autoEnrollTailscaleInBackground(epoch = connectionEpoch) {
+    if (isQuitting || epoch !== connectionEpoch || remoteOfficeConnecting) return;
+    const now = Date.now();
+    if (now - lastAutoTailscaleAttemptAt < 10 * 60 * 1000) return;
+    lastAutoTailscaleAttemptAt = now;
+    try {
+      const currentStatus = await getTailscaleEnrollmentStatus().catch(() => null);
+      if (currentStatus?.installed && currentStatus?.backendState === 'Running' && currentStatus?.tailnetDnsSuffix) {
+        return;
+      }
+      remoteOfficeConnecting = true;
+      appendLog('info', 'Verificando conexión automática de oficina remota (Tailscale)...');
+      const res = await connectRemoteOfficeAuto();
+      if (res?.ok) {
+        appendLog('success', res.message || 'Tailscale conectado automáticamente.');
+      } else if (res?.step && res.step !== 'unavailable' && res.step !== 'auto_enroll_disabled') {
+        appendLog('info', `Auto-Tailscale en espera (${res.step}): ${res.message || ''}`);
+      }
+    } catch {
+      // Non-fatal background check
+    } finally {
+      remoteOfficeConnecting = false;
+    }
   }
 
   async function finishRemoteOfficeConnection(status, options = {}) {
@@ -9860,13 +9998,28 @@ function bootstrap() {
       return { ...res, state: getSnapshot() };
     });
 
+    ipcMain.handle('bridge:select-hardware-audit', async (_event, collectedAt) => {
+      const key = String(collectedAt || '').trim();
+      const found = hardwareAuditHistory.find((item) => item.collectedAt === key);
+      if (!found) {
+        return { ok: false, message: 'No se encontró ese escaneo en el historial.' };
+      }
+      lastHardwareAudit = found;
+      emitState();
+      return { ok: true, audit: found, state: getSnapshot() };
+    });
+
     ipcMain.handle('bridge:save-pc-identity', async (_event, payload = {}) => {
       try {
         const src = payload && typeof payload === 'object' ? payload : {};
         const operatorName = String(src.operatorName || '').trim().slice(0, 60);
+        const member = operatorName ? findTeamMemberByName(operatorName) : null;
         const pcFriendlyName = sanitizeDeviceName(src.deviceName ?? src.pcFriendlyName);
-        const usageRole = src.pcUsageRole ? sanitizeUsageRole(src.pcUsageRole) : config.pcUsageRole;
-        const combinedDisplayName = operatorName && pcFriendlyName
+        const usageRole = src.pcUsageRole
+          ? sanitizeUsageRole(src.pcUsageRole)
+          : (member?.usageRole ? sanitizeUsageRole(member.usageRole) : config.pcUsageRole);
+        const assignedArea = String(src.assignedArea || member?.area || config.assignedArea || '').trim().slice(0, 100);
+        const combinedDisplayName = operatorName && pcFriendlyName && !pcFriendlyName.includes(operatorName)
           ? `${pcFriendlyName} (${operatorName})`.slice(0, 80)
           : (pcFriendlyName || operatorName || config.deviceName || os.hostname());
 
@@ -9874,6 +10027,7 @@ function bootstrap() {
           ...config,
           deviceName: combinedDisplayName,
           operatorName,
+          assignedArea,
           pcUsageRole: usageRole,
           identityConfirmed: true,
         });
@@ -10833,11 +10987,63 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:auto-connect-tailscale', async (event) => {
+      const trustedUrl = pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href;
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame
+        || event.senderFrame?.url.split('#')[0] !== trustedUrl) {
+        return { ok: false, step: 'access_denied', message: 'Abre Red, Discos y Paquetes desde el Bridge.' };
+      }
+      if (remoteOfficeConnecting) {
+        return { ok: false, step: 'busy', message: 'Ya se está conectando Tailscale en segundo plano.' };
+      }
+      remoteOfficeConnecting = true;
+      try {
+        return await connectRemoteOfficeAuto();
+      } finally {
+        remoteOfficeConnecting = false;
+      }
+    });
+
+    ipcMain.handle('bridge:detect-rip-windows', async () => {
+      const res = await enqueueWin32Action(() => callWin32({ mode: 'list_windows' }, 12000));
+      if (!res?.ok) {
+        return { ok: false, candidates: [], message: res?.message || 'No se pudieron inspeccionar ventanas.' };
+      }
+      const ripHints = [
+        { pattern: /printexp/i, presetId: 'printexp_hoson', label: 'PrintExp / Hoson' },
+        { pattern: /letop/i, presetId: 'letop_galaxy', label: 'LETOP / Galaxy' },
+        { pattern: /maintop/i, presetId: 'maintop', label: 'Maintop' },
+        { pattern: /photoprint|production\s*manager|flexi/i, presetId: 'photoprint_flexi', label: 'PhotoPrint / Flexi' },
+        { pattern: /ultraprint/i, presetId: 'ultraprint', label: 'UltraPrint' },
+        { pattern: /riin/i, presetId: 'riin_byhx', label: 'Riin / BYHX' },
+        { pattern: /versaworks/i, presetId: 'versaworks', label: 'Roland VersaWorks' },
+        { pattern: /onyx|wasatch|caldera|cadlink|signlab|coreldraw/i, presetId: 'custom', label: 'Software de diseño / RIP' },
+      ];
+      const windows = Array.isArray(res.windows) ? res.windows : [];
+      const candidates = [];
+      for (const w of windows) {
+        const proc = String(w?.processName || '');
+        const title = String(w?.title || '');
+        if (!proc && !title) continue;
+        if (isNonRipGenericProcess(proc, '__strict__')) continue;
+        const haystack = `${proc} ${title}`;
+        const hit = ripHints.find((h) => h.pattern.test(haystack));
+        candidates.push({
+          ...w,
+          suggestedPresetId: hit?.presetId || 'custom',
+          suggestedLabel: hit?.label || 'Programa detectado',
+          isLikelyRip: Boolean(hit),
+        });
+      }
+      candidates.sort((a, b) => Number(b.isLikelyRip) - Number(a.isLikelyRip));
+      return { ok: true, candidates: candidates.slice(0, 15) };
+    });
+
     ipcMain.handle('bridge:generate-qr-svg', async (_event, text) => {
       try {
         const clean = String(text || '').trim().slice(0, 500);
         if (!clean) return { ok: false, message: 'Texto vacío para QR.' };
-        const svg = generateQrSvgSync(clean);
+        const svg = generateQrSvgSync(clean, 144);
         return { ok: Boolean(svg), svg };
       } catch (error) {
         return { ok: false, message: error.message };
@@ -11968,6 +12174,77 @@ function bootstrap() {
     }, PACKAGE_POLL_INTERVAL_MS);
   }
 
+  async function pollFleetRemoteScripts(epoch = connectionEpoch) {
+    if (
+      isQuitting
+      || isRunningRemoteScript
+      || epoch !== connectionEpoch
+      || !supabaseClient
+      || !isUuid(config.deviceId)
+    ) {
+      return;
+    }
+
+    isRunningRemoteScript = true;
+    try {
+      const { data: claimRes, error: claimErr } = await supabaseClient.rpc('claim_next_fleet_remote_script');
+      if (claimErr || !claimRes?.ok || !claimRes?.script || epoch !== connectionEpoch) {
+        return;
+      }
+      const script = claimRes.script;
+      appendLog(
+        'info',
+        `Script remoto (${script.shell}${script.runAsAdmin ? ' · Admin' : ''}): ejecutando "${script.title}"...`
+      );
+      const execRes = await executeRemoteScript({
+        shell: script.shell,
+        scriptBody: script.scriptBody,
+        runAsAdmin: Boolean(script.runAsAdmin),
+        timeoutSeconds: Number(script.timeoutSeconds || 120),
+        isAlreadyElevated: Boolean(appStatus.bridgeElevated),
+      });
+
+      if (supabaseClient) {
+        await supabaseClient.rpc('complete_fleet_remote_script', {
+          p_script_id: script.id,
+          p_status: execRes.status,
+          p_exit_code: execRes.exitCode,
+          p_stdout: execRes.stdout || '',
+          p_stderr: execRes.stderr || '',
+        });
+      }
+      recordAuditEntry({
+        action: 'remote_script',
+        source: `supabase-${script.shell}`,
+        ok: execRes.status === 'completed',
+        message: `${script.title} (exit ${execRes.exitCode})`,
+      });
+      appendLog(
+        execRes.status === 'completed' ? 'success' : 'warn',
+        `Script "${script.title}" finalizado (${execRes.status}, código ${execRes.exitCode}).`
+      );
+      emitState();
+    } catch (error) {
+      appendLog('warn', `Error ejecutando script remoto Supabase: ${error.message}`);
+    } finally {
+      isRunningRemoteScript = false;
+    }
+  }
+
+  function scheduleRemoteScriptPollLoop(epoch = connectionEpoch) {
+    if (remoteScriptPollTimer) {
+      clearTimeout(remoteScriptPollTimer);
+      remoteScriptPollTimer = null;
+    }
+    if (isQuitting || epoch !== connectionEpoch) return;
+    remoteScriptPollTimer = setTimeout(async () => {
+      remoteScriptPollTimer = null;
+      if (isQuitting || epoch !== connectionEpoch) return;
+      await pollFleetRemoteScripts(epoch);
+      scheduleRemoteScriptPollLoop(epoch);
+    }, REMOTE_SCRIPT_POLL_INTERVAL_MS);
+  }
+
   function scheduleStatusPollLoop() {
     if (statusPollTimer) {
       clearTimeout(statusPollTimer);
@@ -12069,6 +12346,10 @@ function bootstrap() {
       clearTimeout(packagePollTimer);
       packagePollTimer = null;
     }
+    if (remoteScriptPollTimer) {
+      clearTimeout(remoteScriptPollTimer);
+      remoteScriptPollTimer = null;
+    }
     if (fleetMessagePollTimer) {
       clearTimeout(fleetMessagePollTimer);
       fleetMessagePollTimer = null;
@@ -12139,6 +12420,7 @@ function bootstrap() {
 
   app.whenReady().then(async () => {
     loadConfig();
+    loadHardwareAuditHistory();
     applyAutoLaunch(config.autoLaunch);
     applyHandsFreeShortcuts();
     hotFolderWatcher.configure(config.hotFolders);
