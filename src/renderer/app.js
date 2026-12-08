@@ -21,6 +21,7 @@
     // Sidebar & navigation
     versionPill: document.getElementById('versionPill'),
     sidebarPrinterName: document.getElementById('sidebarPrinterName'),
+    editPcIdentityBtn: document.getElementById('editPcIdentityBtn'),
     sidebarPrinterSwitchWrap: document.getElementById('sidebarPrinterSwitchWrap'),
     sidebarPrinterSelect: document.getElementById('sidebarPrinterSelect'),
     navGroups: Array.from(document.querySelectorAll('.nav-group')),
@@ -331,8 +332,33 @@
     saveSmbMountBtn: document.getElementById('saveSmbMountBtn'),
     smbMountsList: document.getElementById('smbMountsList'),
     cloudSharesCountPill: document.getElementById('cloudSharesCountPill'),
+    shareLocalFolderBtn: document.getElementById('shareLocalFolderBtn'),
+    shareLocalFolderPanel: document.getElementById('shareLocalFolderPanel'),
+    shareLocalFolderInput: document.getElementById('shareLocalFolderInput'),
+    pickShareLocalFolderBtn: document.getElementById('pickShareLocalFolderBtn'),
+    shareLocalNameInput: document.getElementById('shareLocalNameInput'),
+    shareLocalLetterSelect: document.getElementById('shareLocalLetterSelect'),
+    cancelShareLocalFolderBtn: document.getElementById('cancelShareLocalFolderBtn'),
+    submitShareLocalFolderBtn: document.getElementById('submitShareLocalFolderBtn'),
     mountAllCloudSharesBtn: document.getElementById('mountAllCloudSharesBtn'),
     cloudSharesList: document.getElementById('cloudSharesList'),
+    pcIdentityModalOverlay: document.getElementById('pcIdentityModalOverlay'),
+    closePcIdentityModalBtn: document.getElementById('closePcIdentityModalBtn'),
+    cancelPcIdentityBtn: document.getElementById('cancelPcIdentityBtn'),
+    pcIdentityForm: document.getElementById('pcIdentityForm'),
+    idOperatorNameInput: document.getElementById('idOperatorNameInput'),
+    idDeviceNameInput: document.getElementById('idDeviceNameInput'),
+    idUsageRoleSelect: document.getElementById('idUsageRoleSelect'),
+    savePcIdentityBtn: document.getElementById('savePcIdentityBtn'),
+    fleetEvidenceModalOverlay: document.getElementById('fleetEvidenceModalOverlay'),
+    fleetEvidenceModalTitle: document.getElementById('fleetEvidenceModalTitle'),
+    fleetEvidenceModalMeta: document.getElementById('fleetEvidenceModalMeta'),
+    fleetEvidenceStatusPill: document.getElementById('fleetEvidenceStatusPill'),
+    fleetEvidenceRetryBtn: document.getElementById('fleetEvidenceRetryBtn'),
+    closeFleetEvidenceModalBtn: document.getElementById('closeFleetEvidenceModalBtn'),
+    fleetEvidenceEmpty: document.getElementById('fleetEvidenceEmpty'),
+    fleetEvidenceImg: document.getElementById('fleetEvidenceImg'),
+    fleetEvidenceDiagBox: document.getElementById('fleetEvidenceDiagBox'),
     runDiskPreflightBtn: document.getElementById('runDiskPreflightBtn'),
     repairDisksBtn: document.getElementById('repairDisksBtn'),
     diskPreflightGrid: document.getElementById('diskPreflightGrid'),
@@ -699,9 +725,12 @@
     if (els.aboutVersionLabel) {
       els.aboutVersionLabel.textContent = verText;
     }
-    const printerName = state.config?.printerName || state.machineName || 'Impresora local';
+    const printerName = state.config?.deviceName || state.config?.printerName || state.machineName || 'Impresora local';
     els.sidebarPrinterName.textContent = printerName;
-    els.machineSubtitle.textContent = state.config?.deviceName || state.machineName || 'PC local';
+    els.machineSubtitle.textContent = state.config?.operatorName
+      ? `${state.config.operatorName} · ${state.machineName || 'PC local'}`
+      : (state.config?.deviceName || state.machineName || 'PC local');
+    maybeAutoPromptPcIdentity(state);
     els.printerIdPill.textContent = `ID: ${state.config?.printerId || '--'}`;
 
     if (els.viewModeSelect) {
@@ -1397,7 +1426,20 @@
       const fragment = document.createDocumentFragment();
       for (const entry of result.entries) {
         const row = document.createElement('tr');
-        for (const value of [observedDate(entry.observedAt), entry.printerName || 'No disponible', observedFile(entry.jobFile), observedProgress(entry.progressPercent), 'Sin confirmar']) {
+        for (const value of [observedDate(entry.observedAt), entry.printerName || 'No disponible', observedFile(entry.jobFile), observedProgress(entry.progressPercent), 'Lectura RIP']) {
+          const cell = document.createElement('td');
+          cell.textContent = String(value);
+          row.appendChild(cell);
+        }
+        fragment.appendChild(row);
+      }
+      const qEntries = Array.isArray(result.queueEntries) ? result.queueEntries : [];
+      for (const q of qEntries) {
+        const row = document.createElement('tr');
+        const label = q.job_title || q.file_name || 'Arte en cola';
+        const sizeNote = q.width_cm && q.height_cm ? ` (${q.width_cm}×${q.height_cm} cm${q.copies ? ` · ${q.copies}V` : ''})` : '';
+        const statusText = q.status === 'ready' ? 'Miniatura WebP' : q.status === 'failed' ? 'Error lectura' : q.status === 'processing' ? 'Procesando' : 'En cola';
+        for (const value of [observedDate(q.detected_at), q.designer_name ? `Diseño: ${q.designer_name}` : 'New Artes Finales', `${label}${sizeNote}`, q.material_code || '—', statusText]) {
           const cell = document.createElement('td');
           cell.textContent = String(value);
           row.appendChild(cell);
@@ -1405,7 +1447,10 @@
         fragment.appendChild(row);
       }
       els.dailyPrintRows.replaceChildren(fragment);
-      els.dailyPrintMessage.textContent = result.entries.length ? `${result.entries.length} observación(es) local(es).` : 'Todavía no hay observaciones registradas hoy.';
+      const totalCount = result.entries.length + qEntries.length;
+      els.dailyPrintMessage.textContent = totalCount
+        ? `${result.entries.length} observación(es) RIP · ${qEntries.length} arte(s) detectado(s) hoy.`
+        : 'Todavía no hay observaciones ni artes registrados hoy.';
     } catch {
       if (request !== dailyPrintRequest) return;
       els.dailyPrintRows.replaceChildren();
@@ -4165,6 +4210,20 @@
             }
             card.appendChild(subList);
           }
+          if (step.id === 'smb_ports' && step.status === 'error') {
+            const ctaRow = document.createElement('div');
+            ctaRow.className = 'preflight-cta-row';
+            const pinCta = document.createElement('button');
+            pinCta.type = 'button';
+            pinCta.className = 'btn btn-small btn-cyan';
+            pinCta.textContent = 'Conectar con PIN (Tailscale)';
+            pinCta.addEventListener('click', () => {
+              els.remoteOfficePinInput?.focus();
+              els.remoteOfficePinInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+            ctaRow.appendChild(pinCta);
+            card.appendChild(ctaRow);
+          }
           frag.appendChild(card);
         }
         els.diskPreflightGrid.replaceChildren(frag);
@@ -4198,6 +4257,61 @@
         } finally {
           els.repairDisksBtn.disabled = false;
           els.repairDisksBtn.textContent = 'Reparar y montar';
+        }
+      });
+    }
+
+    if (els.shareLocalFolderBtn && els.shareLocalFolderPanel) {
+      els.shareLocalFolderBtn.addEventListener('click', () => {
+        els.shareLocalFolderPanel.classList.toggle('hidden');
+      });
+    }
+    if (els.cancelShareLocalFolderBtn && els.shareLocalFolderPanel) {
+      els.cancelShareLocalFolderBtn.addEventListener('click', () => {
+        els.shareLocalFolderPanel.classList.add('hidden');
+      });
+    }
+    if (els.pickShareLocalFolderBtn) {
+      els.pickShareLocalFolderBtn.addEventListener('click', async () => {
+        const picked = await window.letopBridge?.pickFolder?.();
+        if (picked?.ok && picked.folderPath && els.shareLocalFolderInput) {
+          els.shareLocalFolderInput.value = picked.folderPath;
+          if (els.shareLocalNameInput && !els.shareLocalNameInput.value.trim()) {
+            const parts = picked.folderPath.replace(/[\\/]+$/, '').split(/[\\/]/);
+            els.shareLocalNameInput.value = parts[parts.length - 1] || 'Compartido';
+          }
+        }
+      });
+    }
+    if (els.shareLocalFolderPanel) {
+      els.shareLocalFolderPanel.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!window.letopBridge?.shareLocalFolder) return;
+        const folderPath = els.shareLocalFolderInput?.value?.trim() || '';
+        const shareName = els.shareLocalNameInput?.value?.trim() || '';
+        const defaultLetter = els.shareLocalLetterSelect?.value || 'W:';
+        if (els.submitShareLocalFolderBtn) {
+          els.submitShareLocalFolderBtn.disabled = true;
+          els.submitShareLocalFolderBtn.textContent = 'Compartiendo...';
+        }
+        try {
+          const res = await window.letopBridge.shareLocalFolder({
+            folderPath,
+            shareName,
+            defaultLetter,
+          });
+          if (!res?.canceled) {
+            showToast(res?.message || 'Operación completada.', res?.ok ? 'success' : 'error');
+          }
+          if (res?.ok) {
+            els.shareLocalFolderPanel.classList.add('hidden');
+            await refreshNetworkOverview().catch(() => {});
+          }
+        } finally {
+          if (els.submitShareLocalFolderBtn) {
+            els.submitShareLocalFolderBtn.disabled = false;
+            els.submitShareLocalFolderBtn.textContent = 'Compartir y publicar en Suite';
+          }
         }
       });
     }
@@ -5451,6 +5565,152 @@
     if (snap) renderArtQueueView(snap);
   }
 
+  let pcIdentityPromptedThisSession = false;
+
+  function openPcIdentityModal(state = appState) {
+    if (!els.pcIdentityModalOverlay) return;
+    const cfg = state?.config || {};
+    if (els.idOperatorNameInput) {
+      els.idOperatorNameInput.value = cfg.operatorName || '';
+    }
+    if (els.idDeviceNameInput) {
+      els.idDeviceNameInput.value = cfg.deviceName || state?.machineName || '';
+    }
+    if (els.idUsageRoleSelect && cfg.pcUsageRole) {
+      els.idUsageRoleSelect.value = cfg.pcUsageRole;
+    }
+    els.pcIdentityModalOverlay.classList.remove('hidden');
+    els.idOperatorNameInput?.focus();
+  }
+
+  function closePcIdentityModal() {
+    els.pcIdentityModalOverlay?.classList.add('hidden');
+  }
+
+  function maybeAutoPromptPcIdentity(state) {
+    if (pcIdentityPromptedThisSession) return;
+    if (state?.supabase?.state !== 'connected') return;
+    const cfg = state?.config || {};
+    const curName = String(cfg.deviceName || state?.machineName || '').trim();
+    const looksGeneric = !curName || /^(DESKTOP|LAPTOP|WIN|PC)-/i.test(curName);
+    if (!cfg.identityConfirmed && (!cfg.operatorName || looksGeneric)) {
+      pcIdentityPromptedThisSession = true;
+      openPcIdentityModal(state);
+    }
+  }
+
+  let fleetEvidencePollTimer = null;
+  let lastEvidencePrinter = null;
+
+  function closeFleetEvidenceModal() {
+    if (fleetEvidencePollTimer) {
+      clearTimeout(fleetEvidencePollTimer);
+      fleetEvidencePollTimer = null;
+    }
+    els.fleetEvidenceModalOverlay?.classList.add('hidden');
+    els.fleetEvidenceImg?.removeAttribute('src');
+    els.fleetEvidenceImg?.classList.add('hidden');
+    els.fleetEvidenceDiagBox?.classList.add('hidden');
+  }
+
+  function openFleetEvidencePending(printer, actionKey) {
+    if (!els.fleetEvidenceModalOverlay) return;
+    lastEvidencePrinter = printer;
+    const isShot = actionKey === 'capture_screenshot';
+    if (els.fleetEvidenceModalTitle) {
+      els.fleetEvidenceModalTitle.textContent = isShot
+        ? `Pantalla remota · ${printer.printerName}`
+        : `Diagnóstico remoto · ${printer.printerName}`;
+    }
+    if (els.fleetEvidenceModalMeta) {
+      els.fleetEvidenceModalMeta.textContent = `${printer.machineName || 'Estación'} · solicitando captura al puente Windows...`;
+    }
+    if (els.fleetEvidenceStatusPill) {
+      els.fleetEvidenceStatusPill.className = 'pill pill-amber';
+      els.fleetEvidenceStatusPill.textContent = 'Esperando PC...';
+    }
+    if (els.fleetEvidenceRetryBtn) {
+      els.fleetEvidenceRetryBtn.classList.toggle('hidden', !isShot);
+    }
+    if (els.fleetEvidenceEmpty) {
+      els.fleetEvidenceEmpty.textContent = isShot
+        ? 'Capturando pantalla de la PC remota...'
+        : 'Ejecutando diagnóstico del puente remoto...';
+      els.fleetEvidenceEmpty.classList.remove('hidden');
+    }
+    els.fleetEvidenceImg?.classList.add('hidden');
+    els.fleetEvidenceDiagBox?.classList.add('hidden');
+    els.fleetEvidenceModalOverlay.classList.remove('hidden');
+  }
+
+  async function pollFleetCommandEvidence(commandId, printer, actionKey, attempt = 0) {
+    if (!window.letopBridge?.pollAdminCommandResult) return;
+    const res = await window.letopBridge.pollAdminCommandResult(commandId);
+    if (res?.done) {
+      if (els.fleetEvidenceStatusPill) {
+        els.fleetEvidenceStatusPill.className = res.ok ? 'pill pill-green' : 'pill pill-danger';
+        els.fleetEvidenceStatusPill.textContent = res.ok ? 'Recibido' : 'Error';
+      }
+      if (els.fleetEvidenceModalMeta) {
+        els.fleetEvidenceModalMeta.textContent = res.message || (res.ok ? 'Evidencia recibida.' : 'No se recibió evidencia.');
+      }
+      if (res.ok && actionKey === 'capture_screenshot' && res.screenshot?.dataUrl) {
+        if (els.fleetEvidenceEmpty) els.fleetEvidenceEmpty.classList.add('hidden');
+        if (els.fleetEvidenceImg) {
+          els.fleetEvidenceImg.src = res.screenshot.dataUrl;
+          els.fleetEvidenceImg.classList.remove('hidden');
+        }
+        return;
+      }
+      if (res.ok && actionKey === 'bridge_diagnostics' && res.diagnostics && els.fleetEvidenceDiagBox) {
+        const d = res.diagnostics;
+        const rows = [
+          ['Versión Bridge', `v${d.bridgeVersion || '--'}`],
+          ['Worker Win32', d.workerActive ? `Activo (${d.workerAvgLatencyMs ?? '--'} ms)` : 'Inactivo'],
+          ['RIP / App abierta', d.targetFound ? 'Detectada' : 'No abierta'],
+          ['UIPI Admin', d.uipiBlocked ? 'Bloqueado (ejecutar como Admin)' : 'OK'],
+          ['Calibración', `Play:${d.playCalibrated ? 'OK' : 'NO'} · Pausa:${d.pauseResumeCalibrated ? 'OK' : 'NO'}`],
+          ['Realtime', d.realtimeSubscribed ? 'Conectado' : 'Sin canal'],
+        ];
+        els.fleetEvidenceDiagBox.replaceChildren(
+          ...rows.map(([k, v]) => {
+            const box = document.createElement('div');
+            box.className = 'fleet-diag-item';
+            const lbl = document.createElement('small');
+            lbl.className = 'meta-muted';
+            lbl.textContent = k;
+            const val = document.createElement('strong');
+            val.textContent = v;
+            box.append(lbl, val);
+            return box;
+          }),
+        );
+        if (els.fleetEvidenceEmpty) els.fleetEvidenceEmpty.classList.add('hidden');
+        els.fleetEvidenceDiagBox.classList.remove('hidden');
+        return;
+      }
+      if (els.fleetEvidenceEmpty) {
+        els.fleetEvidenceEmpty.textContent = res.message || 'No se pudo obtener la evidencia remota.';
+        els.fleetEvidenceEmpty.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (attempt < 15 && !els.fleetEvidenceModalOverlay?.classList.contains('hidden')) {
+      fleetEvidencePollTimer = setTimeout(() => {
+        void pollFleetCommandEvidence(commandId, printer, actionKey, attempt + 1);
+      }, 1200);
+    } else if (!els.fleetEvidenceModalOverlay?.classList.contains('hidden')) {
+      if (els.fleetEvidenceStatusPill) {
+        els.fleetEvidenceStatusPill.className = 'pill pill-amber';
+        els.fleetEvidenceStatusPill.textContent = 'Tiempo agotado';
+      }
+      if (els.fleetEvidenceEmpty) {
+        els.fleetEvidenceEmpty.textContent = 'La PC remota tardó en responder. Verifica que esté encendida y en línea.';
+      }
+    }
+  }
+
   let latestFleetOverview = null;
   let selectedFleetTargetId = '';
   let fleetCancelArmedAt = 0;
@@ -5486,6 +5746,8 @@
     }
 
     if (triggerBtn) triggerBtn.disabled = true;
+    const isEvidenceAction = actionKey === 'capture_screenshot' || actionKey === 'bridge_diagnostics';
+    if (isEvidenceAction) openFleetEvidencePending(printer, actionKey);
     const cmdRes = await window.letopBridge.sendAdminFleetCommand({
       targetId: printer.targetId,
       printerAssetId: printer.printerAssetId,
@@ -5494,6 +5756,17 @@
     });
     if (triggerBtn) triggerBtn.disabled = false;
     showToast(cmdRes?.message || 'Orden enviada.', cmdRes?.ok ? 'success' : 'error');
+    if (isEvidenceAction && cmdRes?.ok && cmdRes.commandId) {
+      void pollFleetCommandEvidence(cmdRes.commandId, printer, actionKey, 0);
+    } else if (isEvidenceAction && !cmdRes?.ok) {
+      if (els.fleetEvidenceStatusPill) {
+        els.fleetEvidenceStatusPill.className = 'pill pill-danger';
+        els.fleetEvidenceStatusPill.textContent = 'Error';
+      }
+      if (els.fleetEvidenceEmpty) {
+        els.fleetEvidenceEmpty.textContent = cmdRes?.message || 'No se pudo enviar la orden.';
+      }
+    }
   }
 
   function renderFleetSelectedControls() {
@@ -5835,6 +6108,42 @@
       if (res?.state) renderState(res.state, { forceForms: true });
       if (res?.artQueue) renderArtQueueView(res.artQueue);
       showToast(res?.ok ? 'Configuración de Cola de Artes guardada.' : (res?.message || 'Error guardando configuración.'), res?.ok ? 'success' : 'error');
+    });
+    els.editPcIdentityBtn?.addEventListener('click', () => openPcIdentityModal(appState));
+    els.closePcIdentityModalBtn?.addEventListener('click', closePcIdentityModal);
+    els.cancelPcIdentityBtn?.addEventListener('click', closePcIdentityModal);
+    els.pcIdentityModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.pcIdentityModalOverlay) closePcIdentityModal();
+    });
+    els.pcIdentityForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!window.letopBridge?.savePcIdentity) return;
+      const operatorName = els.idOperatorNameInput?.value?.trim() || '';
+      const deviceName = els.idDeviceNameInput?.value?.trim() || '';
+      const pcUsageRole = els.idUsageRoleSelect?.value || '';
+      if (!deviceName) {
+        showToast('Escribe el nombre de la computadora.', 'error');
+        return;
+      }
+      if (els.savePcIdentityBtn) els.savePcIdentityBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.savePcIdentity({ operatorName, deviceName, pcUsageRole });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(res?.message || 'Identidad guardada.', res?.ok ? 'success' : 'error');
+        if (res?.ok) closePcIdentityModal();
+      } finally {
+        if (els.savePcIdentityBtn) els.savePcIdentityBtn.disabled = false;
+      }
+    });
+    els.closeFleetEvidenceModalBtn?.addEventListener('click', closeFleetEvidenceModal);
+    els.fleetEvidenceModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.fleetEvidenceModalOverlay) closeFleetEvidenceModal();
+    });
+    els.fleetEvidenceRetryBtn?.addEventListener('click', () => {
+      if (lastEvidencePrinter) {
+        selectedFleetTargetId = lastEvidencePrinter.targetId;
+        void sendSelectedFleetAction('capture_screenshot', els.fleetEvidenceRetryBtn);
+      }
     });
     els.closeArtPreviewModalBtn?.addEventListener('click', closeArtPreviewModal);
     els.artPreviewModalOverlay?.addEventListener('click', (ev) => {

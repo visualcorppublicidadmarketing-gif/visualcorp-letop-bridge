@@ -26,6 +26,7 @@
           />
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
+            <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
             <span id="versionPill" class="pill pill-mono">v2.5.0</span>
           </div>
         </div>
@@ -1649,10 +1650,41 @@
                 <p class="card-desc">Catálogo central multi-PC (oficina LAN + remoto Tailscale). Las credenciales SMB locales nunca salen de Windows Credential Manager.</p>
               </div>
               <div class="pkg-head-pills">
+                <button id="shareLocalFolderBtn" type="button" class="btn btn-small btn-blue">+ Compartir carpeta de esta PC</button>
                 <button id="mountAllCloudSharesBtn" type="button" class="btn btn-small btn-cyan">Montar todos (Inteligente)</button>
                 <span id="cloudSharesCountPill" class="pill pill-neutral">0 en nube</span>
               </div>
             </div>
+
+            <form id="shareLocalFolderPanel" class="share-local-panel hidden" novalidate>
+              <div class="share-local-grid">
+                <div>
+                  <label for="shareLocalFolderInput" class="field-label">Carpeta local de esta PC</label>
+                  <div class="inline-picker-row">
+                    <input id="shareLocalFolderInput" type="text" class="input" placeholder="Ej: D:\New Artes Finales" />
+                    <button id="pickShareLocalFolderBtn" type="button" class="btn btn-small">Elegir</button>
+                  </div>
+                </div>
+                <div>
+                  <label for="shareLocalNameInput" class="field-label">Nombre compartido</label>
+                  <input id="shareLocalNameInput" type="text" class="input" maxlength="64" placeholder="Ej: NEW ARTES FINALES" />
+                </div>
+                <div>
+                  <label for="shareLocalLetterSelect" class="field-label">Letra sugerida</label>
+                  <select id="shareLocalLetterSelect" class="input">
+                    <option value="W:">W:</option>
+                    <option value="Z:">Z:</option>
+                    <option value="Y:">Y:</option>
+                    <option value="X:">X:</option>
+                    <option value="V:">V:</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button id="cancelShareLocalFolderBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+                <button id="submitShareLocalFolderBtn" type="submit" class="btn btn-cyan btn-sm">Compartir y publicar en Suite</button>
+              </div>
+            </form>
 
             <div id="cloudSharesList" class="item-list">
               <div class="empty-box">Conecta esta PC a Visual Corp Suite para sincronizar los recursos compartidos de la sucursal.</div>
@@ -2438,6 +2470,64 @@
         </div>
         <div class="art-preview-stage">
           <img id="artPreviewModalImg" class="art-preview-img" alt="Vista previa del arte" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Identify PC & Operator Modal -->
+    <div id="pcIdentityModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pcIdentityModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="pcIdentityModalTitle">Identifica esta computadora</h2>
+            <p class="card-desc">Coloca tu nombre y el nombre de la PC para que Administración la reconozca al instante en la Suite.</p>
+          </div>
+          <button id="closePcIdentityModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Omitir</button>
+        </div>
+        <form id="pcIdentityForm" class="stack-form" novalidate>
+          <div>
+            <label for="idOperatorNameInput" class="field-label">¿Quién usa esta computadora? (Tu nombre)</label>
+            <input id="idOperatorNameInput" type="text" class="input" maxlength="60" placeholder="Ej: Vicky, Carlos, Esteban..." required />
+          </div>
+          <div>
+            <label for="idDeviceNameInput" class="field-label">Nombre de esta computadora</label>
+            <input id="idDeviceNameInput" type="text" class="input" maxlength="80" placeholder="Ej: PC Ventas 1, PC Diseño Galaxy..." required />
+          </div>
+          <div>
+            <label for="idUsageRoleSelect" class="field-label">Área / función principal</label>
+            <select id="idUsageRoleSelect" class="input select-input">
+              <option value="impresion_rip">Impresión Gran Formato / RIP</option>
+              <option value="diseno_grafico">Diseño Gráfico</option>
+              <option value="atencion_ventas">Ventas / Asesoría</option>
+              <option value="oficina_admin">Administración / Inventario</option>
+            </select>
+          </div>
+          <div class="form-actions">
+            <button id="cancelPcIdentityBtn" type="button" class="btn btn-ghost btn-sm">Más tarde</button>
+            <button id="savePcIdentityBtn" type="submit" class="btn btn-cyan btn-sm">Guardar y sincronizar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Remote Evidence Modal (Torre Admin Screenshot / Diagnostics) -->
+    <div id="fleetEvidenceModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="fleetEvidenceModalTitle">
+      <div class="modal-card modal-card-wide glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="fleetEvidenceModalTitle">Evidencia de estación remota</h2>
+            <p id="fleetEvidenceModalMeta" class="card-desc">Esperando respuesta...</p>
+          </div>
+          <div class="header-actions">
+            <span id="fleetEvidenceStatusPill" class="pill pill-amber">Solicitando</span>
+            <button id="fleetEvidenceRetryBtn" type="button" class="btn btn-blue btn-sm hidden">Capturar de nuevo</button>
+            <button id="closeFleetEvidenceModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+          </div>
+        </div>
+        <div id="fleetEvidenceStage" class="fleet-evidence-stage">
+          <div id="fleetEvidenceEmpty" class="empty-box">Esperando respuesta de la PC remota...</div>
+          <img id="fleetEvidenceImg" class="art-preview-img hidden" alt="Captura de pantalla remota" />
+          <div id="fleetEvidenceDiagBox" class="fleet-diag-grid hidden"></div>
         </div>
       </div>
     </div>

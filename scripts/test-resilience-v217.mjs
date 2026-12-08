@@ -20,6 +20,10 @@ const {
   translateWindowsSmbError,
   runDiskPreflightDiagnostics,
 } = require('../src/network-drives.js');
+const {
+  captureDesktopViaElectron,
+  isValidRemoteScreenshot,
+} = require('../src/remote-screenshot.js');
 
 test('Motor 1 (8BIM 0x040C): extrae miniatura JPEG embebida de TIFF falso/pesado sin decodificar raster', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-8bim-'));
@@ -136,4 +140,30 @@ test('autoDetectArtQueueDir localiza New Artes Finales y runDiskPreflightDiagnos
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('captureDesktopViaElectron genera JPEG válido y reescala si supera límite', async () => {
+  const smallJpg = Buffer.from('/9j/2Q==', 'base64');
+  const fakeCapturer = {
+    async getSources() {
+      return [
+        {
+          thumbnail: {
+            isEmpty: () => false,
+            getSize: () => ({ width: 1280, height: 720 }),
+            resize: () => ({
+              getSize: () => ({ width: 1024, height: 576 }),
+              toJPEG: () => smallJpg,
+            }),
+            toJPEG: () => Buffer.alloc(600000, 0),
+          },
+        },
+      ];
+    },
+  };
+  const shot = await captureDesktopViaElectron(fakeCapturer, 480000);
+  assert.equal(shot.ok, true);
+  assert.equal(shot.source, 'desktop');
+  assert.equal(shot.width, 1024);
+  assert.equal(isValidRemoteScreenshot(shot), true);
 });

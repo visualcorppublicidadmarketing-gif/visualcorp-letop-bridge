@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 
+const remoteScreenshot = await import('../src/remote-screenshot.js');
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const commandId = '3f10486d-8ea2-4c67-9c2c-72db8fa04b52';
 const captureTime = '2026-12-05T12:34:55.1234567Z';
@@ -24,7 +25,12 @@ const handlerSource = [
   readSection('  async function handleIncomingCommandSerial', '  async function sweepQueuedDurableCommands'),
 ].join('\n');
 
-function bridgeFixture({ screenshotSource = 'window', publishResult = true, workerReady = true } = {}) {
+function bridgeFixture({
+  screenshotSource = 'window',
+  desktopScreenshot = true,
+  publishResult = true,
+  workerReady = true,
+} = {}) {
   const effects = [];
   const controls = [
     { text: '&Pause', className: 'Button', controlId: 401, relX: 37, relY: 81, width: 74, height: 26, visible: true },
@@ -36,6 +42,9 @@ function bridgeFixture({ screenshotSource = 'window', publishResult = true, work
   ];
   const responses = {
     screenshot_window: { ok: true, source: screenshotSource, screenshotDataUrl: jpeg, width: 720, height: 405, capturedAt: captureTime },
+    ...(desktopScreenshot
+      ? { screenshot: { ok: true, source: 'desktop', screenshotDataUrl: jpeg, width: 1280, height: 720, capturedAt: captureTime } }
+      : {}),
     diagnostics: { ok: workerReady, dpiAware: true },
     status_rip: { found: workerReady, uipiBlocked: workerReady, title: 'order.prt' },
     inspect_rip: { ok: true, capturedAt: captureTime, controls, window: { clientWidth: 1280, clientHeight: 720, title: 'order.prt' } },
@@ -57,6 +66,8 @@ function bridgeFixture({ screenshotSource = 'window', publishResult = true, work
     validateTelemetryRules: () => ({ ok: true }),
     ensureWin32Worker: async () => workerReady,
     enqueueWin32Action: async (run) => run(),
+    captureWithDesktopFallback: remoteScreenshot.captureWithDesktopFallback,
+    desktopCapturer: null,
     callWin32: async (request) => {
       effects.push({ type: 'worker', request });
       assert.ok(Object.hasOwn(responses, request.mode), `Unexpected worker mode ${request.mode}`);
@@ -116,13 +127,23 @@ test('publishes the isolated RIP image before acknowledging a remote screenshot'
   assertPrivateAck(effects, 'screenshotAvailable', true);
 });
 
-test('does not publish a screenshot that contains desktop pixels', async () => {
+test('falls back to desktop screenshot when isolated RIP window is unavailable', async () => {
   for (const screenshotSource of ['window_screen', 'primary_screen']) {
     const { effects, run } = bridgeFixture({ screenshotSource });
     await run('capture_screenshot');
-    assert.ok(effects.every(({ type }) => type !== 'rpc'));
-    assertPrivateAck(effects, 'screenshotAvailable', false);
+    const rpc = effects.find(({ type }) => type === 'rpc');
+    assert.equal(rpc.name, 'publish_printer_screenshot');
+    assert.equal(rpc.input.p_width, 1280);
+    assert.equal(rpc.input.p_height, 720);
+    assertPrivateAck(effects, 'screenshotAvailable', true);
   }
+});
+
+test('fails screenshot ACK when both RIP window and desktop capture are unavailable', async () => {
+  const { effects, run } = bridgeFixture({ screenshotSource: 'window_screen', desktopScreenshot: false });
+  await run('capture_screenshot');
+  assert.ok(effects.every(({ type }) => type !== 'rpc'));
+  assertPrivateAck(effects, 'screenshotAvailable', false);
 });
 
 test('fails the screenshot ACK when the private RPC rejects the upload', async () => {

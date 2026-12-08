@@ -1036,6 +1036,98 @@ async function runDiskPreflightDiagnostics({ shares = [], activeMappings = [], t
   };
 }
 
+function psSingleQuote(value) {
+  return `'${String(value || '').replace(/'/g, "''")}'`;
+}
+
+async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Compartir carpetas SMB solo está disponible en Windows.' };
+  }
+  const cleanFolder = String(folderPath || '').trim().replace(/[\\/]+$/, '');
+  if (!cleanFolder || /[;|&`"$<>\r\n]/.test(cleanFolder)) {
+    return { ok: false, message: 'Selecciona una carpeta local válida.' };
+  }
+  try {
+    const stat = fs.statSync(cleanFolder);
+    if (!stat.isDirectory()) {
+      return { ok: false, message: 'La ruta seleccionada no es una carpeta.' };
+    }
+  } catch {
+    return { ok: false, message: 'La carpeta seleccionada no existe en esta PC.' };
+  }
+
+  const rawShare = String(shareName || path.basename(cleanFolder) || 'VisualCorpShared').trim();
+  const cleanShare = rawShare.replace(/[\\/:*?"<>|;&`$\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64);
+  if (!cleanShare) {
+    return { ok: false, message: 'Nombre de carpeta compartida inválido.' };
+  }
+
+  const psScript = [
+    `$ErrorActionPreference = 'Stop'`,
+    `$sName = ${psSingleQuote(cleanShare)}`,
+    `$sPath = ${psSingleQuote(cleanFolder)}`,
+    `$existing = Get-SmbShare -Name $sName -ErrorAction SilentlyContinue`,
+    `if ($null -eq $existing) {`,
+    `  New-SmbShare -Name $sName -Path $sPath -FullAccess 'Everyone' | Out-Null`,
+    `} else {`,
+    `  Grant-SmbShareAccess -Name $sName -AccountName 'Everyone' -AccessRight Full -Force | Out-Null`,
+    `}`,
+    `try { Enable-NetFirewallRule -DisplayGroup 'File and Printer Sharing' -ErrorAction SilentlyContinue | Out-Null } catch {}`,
+    `try { Enable-NetFirewallRule -DisplayGroup 'Compartir archivos e impresoras' -ErrorAction SilentlyContinue | Out-Null } catch {}`,
+  ].join('\n');
+
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  let sharedOk = false;
+  let lastErr = '';
+  try {
+    await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { timeout: 15000, windowsHide: true },
+    );
+    sharedOk = true;
+  } catch (err) {
+    lastErr = String(err?.stderr || err?.message || '').trim();
+    // Retry with elevation prompt when standard user lacks permission to create SMB shares
+    if (/access|denied|denegado|privilege|privileg|administr/i.test(lastErr)) {
+      try {
+        const elevateCmd = `$p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',${psSingleQuote(encoded)}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`;
+        await execFileAsync(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', elevateCmd],
+          { timeout: 60000, windowsHide: true },
+        );
+        sharedOk = true;
+      } catch (elevErr) {
+        lastErr = String(elevErr?.stderr || elevErr?.message || lastErr).trim();
+      }
+    }
+  }
+
+  if (!sharedOk) {
+    return {
+      ok: false,
+      message: `No se pudo compartir la carpeta "${cleanShare}": ${lastErr || 'se requieren permisos de administrador en Windows.'}`,
+    };
+  }
+
+  const netSummary = detectLocalNetworkSummary();
+  const lanHost = Array.isArray(netSummary?.lanIps) && netSummary.lanIps.length
+    ? netSummary.lanIps[0].address
+    : os.hostname();
+  const tailscaleHost = netSummary?.tailscaleIp || null;
+
+  return {
+    ok: true,
+    shareName: cleanShare,
+    folderPath: cleanFolder,
+    lanHost,
+    tailscaleHost,
+    message: `Carpeta "${cleanShare}" compartida (${lanHost}${tailscaleHost ? ` / ${tailscaleHost}` : ''}).`,
+  };
+}
+
 module.exports = {
   ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
@@ -1055,6 +1147,7 @@ module.exports = {
   checkTcpPort,
   translateWindowsSmbError,
   runDiskPreflightDiagnostics,
+  shareLocalFolderOverSmb,
   clearHostSmbSessions,
   sanitizeSmbMounts,
   getLiveSystemMetrics,

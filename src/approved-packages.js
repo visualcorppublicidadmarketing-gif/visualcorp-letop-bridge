@@ -224,25 +224,33 @@ async function installVerifiedCustomApp({ name, downloadUrl, sha256, silentArgs 
       return { ok: false, message: `Bloqueado por seguridad: ${check.message}` };
     }
 
-    const argsList = String(silentArgs || '/S')
-      .trim()
-      .split(/\s+/)
-      .filter((token) => token && !/[;|&`$"'<>\r\n]/.test(token))
-      .slice(0, 12);
+    const isInteractive = String(silentArgs || '').trim() === '--interactive';
+    const argsList = isInteractive
+      ? []
+      : String(silentArgs || '/S')
+          .trim()
+          .split(/\s+/)
+          .filter((token) => token && !/[;|&`$"'<>\r\n]/.test(token))
+          .slice(0, 12);
 
     if (ext === '.msi') {
-      await execFileAsync('msiexec.exe', ['/i', tempFile, '/qn', ...argsList], {
+      const msiModeFlag = isInteractive ? '/passive' : '/qn';
+      await execFileAsync('msiexec.exe', ['/i', tempFile, msiModeFlag, ...argsList], {
         timeout: 300000,
-        windowsHide: true,
+        windowsHide: !isInteractive,
       });
     } else {
-      await execFileAsync(tempFile, argsList.length ? argsList : ['/S'], {
+      const exeArgs = isInteractive ? [] : (argsList.length ? argsList : ['/S']);
+      await execFileAsync(tempFile, exeArgs, {
         timeout: 300000,
-        windowsHide: true,
+        windowsHide: !isInteractive,
       });
     }
 
-    return { ok: true, message: `${name || 'App'} verificada por SHA-256 e instalada correctamente.` };
+    return {
+      ok: true,
+      message: `${name || 'App'} verificada por SHA-256 ${isInteractive ? 'e iniciada en modo interactivo' : 'e instalada correctamente'}.`,
+    };
   } catch (err) {
     return { ok: false, message: String(err?.message || 'Error instalando aplicación propia.').slice(0, 300) };
   } finally {

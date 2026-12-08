@@ -6,7 +6,7 @@ const electronModule = (() => {
     return null;
   }
 })();
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification } = electronModule || {};
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification, desktopCapturer } = electronModule || {};
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -42,6 +42,7 @@ const {
   checkTcpPort,
   translateWindowsSmbError,
   runDiskPreflightDiagnostics,
+  shareLocalFolderOverSmb,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   getSystemDriveSpace,
@@ -88,6 +89,7 @@ const {
   sanitizeGoogleProfile,
   mapAccessToControlProfile,
 } = require('./role-profile-mapper');
+const { captureWithDesktopFallback } = require('./remote-screenshot');
 const {
   scanArtQueueRoot,
   ArtStabilityTracker,
@@ -672,6 +674,8 @@ const DEFAULT_CONFIG = {
   targetId: '',
   deviceId: '',
   deviceName: '',
+  operatorName: '',
+  identityConfirmed: false,
   organizationId: '',
   branchId: '',
   printerName: '',
@@ -1169,6 +1173,7 @@ module.exports = {
   checkTcpPort,
   translateWindowsSmbError,
   runDiskPreflightDiagnostics,
+  shareLocalFolderOverSmb,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   APPROVED_PACKAGES,
@@ -1738,6 +1743,8 @@ function bootstrap() {
     const printerName = String(activeStoredTarget?.printerName || src.printerName || '').trim() || os.hostname();
     const deviceId = String(src.deviceId || '').trim() || crypto.randomUUID();
     const deviceName = sanitizeDeviceName(src.deviceName);
+    const operatorName = String(src.operatorName || '').trim().slice(0, 60);
+    const identityConfirmed = Boolean(src.identityConfirmed);
     const legacyProfile = {
       id: 'legacy-default',
       label: 'Perfil heredado',
@@ -1870,6 +1877,8 @@ function bootstrap() {
       printerTargets: normalizedTargets,
       deviceId,
       deviceName,
+      operatorName,
+      identityConfirmed,
       organizationId: String(src.organizationId || '').trim(),
       branchId: String(src.branchId || '').trim(),
       printerName,
@@ -5631,24 +5640,13 @@ function bootstrap() {
   }
 
   async function capturePrinterScreenshot(remoteTarget = null) {
-    if (!remoteTarget) return callWin32({ mode: 'screenshot' }, 12000);
-    if (!remoteTarget.processName) {
-      return { ok: false, message: 'Configura el proceso del RIP en el perfil para solicitar una captura.' };
-    }
-    const shot = await callWin32({ ...remoteTarget, mode: 'screenshot_window' }, 12000);
-    if (!shot?.ok) {
-      const message = shot?.code === 'rip_unavailable'
-        ? 'La ventana del RIP configurado no está abierta o está minimizada.'
-        : 'Windows no pudo obtener una captura aislada de la ventana RIP.';
-      return { ok: false, message };
-    }
-    if (shot.source !== 'window' || !shot.screenshotDataUrl?.startsWith('data:image/jpeg;base64,')) {
-      return { ok: false, message: 'Windows no pudo obtener una captura aislada de la ventana RIP.' };
-    }
-    if (shot.screenshotDataUrl.length > REMOTE_SCREENSHOT_MAX_LENGTH) {
-      return { ok: false, message: 'La captura excede el límite de transferencia.' };
-    }
-    return shot;
+    return captureWithDesktopFallback({
+      remoteTarget,
+      maxLength: REMOTE_SCREENSHOT_MAX_LENGTH,
+      desktopCapturer: typeof desktopCapturer !== 'undefined' ? desktopCapturer : null,
+      captureWindow: (target) => callWin32({ ...target, mode: 'screenshot_window' }, 12000),
+      captureDesktopWin32: () => callWin32({ mode: 'screenshot' }, 12000),
+    });
   }
 
   async function executeSequenceById(sequenceId, { operatorName = 'PC Local', source = 'pc', remoteTarget = null } = {}) {
@@ -7769,8 +7767,13 @@ function bootstrap() {
         p_display_name: cleanName,
       });
       if (error) {
-        appendLog('warn', `No se pudo sincronizar el nombre personalizado de la PC en la Suite: ${error.message}`);
-        return { ok: false, message: error.message };
+        const { error: fallbackErr } = await supabaseClient.rpc('rename_self_printer_device', {
+          p_display_name: cleanName,
+        });
+        if (fallbackErr) {
+          appendLog('warn', `No se pudo sincronizar el nombre personalizado de la PC en la Suite: ${error.message}`);
+          return { ok: false, message: error.message };
+        }
       }
       appendLog('info', `Nombre personalizado de la PC sincronizado en la Suite: "${cleanName}".`);
       return { ok: true };
@@ -8552,10 +8555,29 @@ function bootstrap() {
     ipcMain.handle('bridge:get-daily-print-log', async () => {
       try {
         const printerId = String(config.activePrinterTargetId || config.targetId || config.printerId || '');
-        if (!printerId) return { entries: [] };
-        return { entries: getDailyPrintLog().list({ printerId, profileId: String(config.activeProgramProfileId || '') }) };
+        const entries = printerId
+          ? getDailyPrintLog().list({ printerId, profileId: String(config.activeProgramProfileId || '') })
+          : [];
+        let queueEntries = [];
+        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+          try {
+            const { data } = await supabaseClient
+              .from('fleet_art_queue')
+              .select('id,file_name,job_title,material_code,width_cm,height_cm,copies,advisor_name,designer_name,status,detected_at')
+              .eq('organization_id', config.organizationId)
+              .eq('branch_id', config.branchId)
+              .eq('queue_date', getLocalDateKey())
+              .neq('status', 'archived')
+              .order('detected_at', { ascending: false })
+              .limit(60);
+            if (Array.isArray(data)) queueEntries = data;
+          } catch {
+            // Keep local entries when network queue query fails
+          }
+        }
+        return { entries, queueEntries };
       } catch (error) {
-        return { entries: [], error: 'No se pudo leer el historial local.' };
+        return { entries: [], queueEntries: [], error: 'No se pudo leer el historial local.' };
       }
     });
     ipcMain.handle('bridge:get-state', async () => {
@@ -9828,7 +9850,148 @@ function bootstrap() {
 
     ipcMain.handle('bridge:run-hardware-audit', async () => {
       const res = await runHardwareAudit();
+      if (res?.ok && res.audit && supabaseClient && isUuid(config.deviceId)) {
+        try {
+          await uploadHardwareAuditToSupabase(res.audit);
+        } catch {
+          // Non-fatal: local audit still available
+        }
+      }
       return { ...res, state: getSnapshot() };
+    });
+
+    ipcMain.handle('bridge:save-pc-identity', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const operatorName = String(src.operatorName || '').trim().slice(0, 60);
+        const pcFriendlyName = sanitizeDeviceName(src.deviceName ?? src.pcFriendlyName);
+        const usageRole = src.pcUsageRole ? sanitizeUsageRole(src.pcUsageRole) : config.pcUsageRole;
+        const combinedDisplayName = operatorName && pcFriendlyName
+          ? `${pcFriendlyName} (${operatorName})`.slice(0, 80)
+          : (pcFriendlyName || operatorName || config.deviceName || os.hostname());
+
+        const savedCfg = persistConfig({
+          ...config,
+          deviceName: combinedDisplayName,
+          operatorName,
+          pcUsageRole: usageRole,
+          identityConfirmed: true,
+        });
+        pendingDeviceNameSync = true;
+        if (supabaseClient && isUuid(config.deviceId)) {
+          const syncRes = await syncDeviceDisplayNameToSupabase(savedCfg.deviceName, connectionEpoch);
+          if (syncRes.ok) pendingDeviceNameSync = false;
+        }
+        if (realtimeChannel && supabaseState === 'connected') {
+          await publishPresence(connectionEpoch, { force: true });
+        }
+        emitState();
+        return { ok: true, message: `Equipo identificado como "${savedCfg.deviceName}".`, state: getSnapshot() };
+      } catch (error) {
+        return { ok: false, message: error.message, state: getSnapshot() };
+      }
+    });
+
+    ipcMain.handle('bridge:share-local-folder', async (_event, payload = {}) => {
+      try {
+        const src = payload && typeof payload === 'object' ? payload : {};
+        let folderPath = String(src.folderPath || '').trim();
+        if (!folderPath && mainWindow) {
+          const picked = await dialog.showOpenDialog(mainWindow, {
+            title: 'Selecciona la carpeta de esta PC para compartir con Visual Corp',
+            properties: ['openDirectory'],
+          });
+          if (picked.canceled || !picked.filePaths.length) {
+            return { ok: false, canceled: true, message: 'Selección cancelada.' };
+          }
+          folderPath = picked.filePaths[0];
+        }
+        const shareName = String(src.shareName || path.basename(folderPath || '') || '').trim();
+        const defaultLetter = validateDriveLetter(src.defaultLetter || src.letter) || 'W:';
+
+        const shareRes = await shareLocalFolderOverSmb({ folderPath, shareName });
+        if (!shareRes.ok) return shareRes;
+
+        let cloudRegistered = false;
+        let cloudMsg = '';
+        if (supabaseClient && isUuid(config.deviceId)) {
+          try {
+            const { data: rpcRes, error: rpcErr } = await supabaseClient.rpc('register_self_network_share', {
+              p_name: String(src.displayLabel || shareRes.shareName).trim(),
+              p_share_name: shareRes.shareName,
+              p_default_letter: defaultLetter,
+              p_lan_host: shareRes.lanHost,
+              p_tailscale_host: shareRes.tailscaleHost,
+              p_notes: `Compartido desde ${config.deviceName || os.hostname()} (${folderPath})`,
+            });
+            if (!rpcErr && rpcRes?.ok) {
+              cloudRegistered = true;
+            } else {
+              cloudMsg = rpcErr?.message || rpcRes?.error || 'No registrado en Supabase.';
+            }
+          } catch (err) {
+            cloudMsg = err?.message || 'Error registrando en Supabase.';
+          }
+        }
+        appendLog('info', `Carpeta compartida SMB "${shareRes.shareName}" (${cloudRegistered ? 'publicada en Suite' : 'solo local'}).`);
+        return {
+          ok: true,
+          ...shareRes,
+          cloudRegistered,
+          message: cloudRegistered
+            ? `Carpeta "${shareRes.shareName}" compartida y publicada para toda la empresa (LAN: ${shareRes.lanHost}${shareRes.tailscaleHost ? `, Tailscale: ${shareRes.tailscaleHost}` : ''}).`
+            : `${shareRes.message}${cloudMsg ? ` (Pendiente publicar en Suite: ${cloudMsg})` : ''}`,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:poll-admin-command-result', async (_event, rawCommandId) => {
+      try {
+        const commandId = String(rawCommandId || '').trim();
+        if (!isUuid(commandId) || !supabaseClient) {
+          return { ok: false, done: false, message: 'Comando inválido o sin conexión.' };
+        }
+        const { data: cmdRow, error: cmdErr } = await supabaseClient
+          .from('printer_remote_commands')
+          .select('id,action_key,status,ack_payload,result_message,updated_at')
+          .eq('id', commandId)
+          .maybeSingle();
+        if (cmdErr || !cmdRow) {
+          return { ok: false, done: false, message: cmdErr?.message || 'Comando no encontrado.' };
+        }
+        const terminal = ['succeeded', 'failed', 'expired', 'canceled'].includes(cmdRow.status);
+        if (!terminal) {
+          return { ok: true, done: false, status: cmdRow.status };
+        }
+
+        let screenshot = null;
+        let diagnostics = null;
+        if (cmdRow.status === 'succeeded' && cmdRow.action_key === 'capture_screenshot') {
+          const { data: shotData } = await supabaseClient.rpc('take_printer_screenshot', {
+            p_command_id: commandId,
+          });
+          if (shotData && typeof shotData === 'object') screenshot = shotData;
+        } else if (cmdRow.status === 'succeeded' && cmdRow.action_key === 'bridge_diagnostics') {
+          const { data: diagData } = await supabaseClient.rpc('take_printer_diagnostics', {
+            p_command_id: commandId,
+          });
+          if (diagData && typeof diagData === 'object') diagnostics = diagData;
+        }
+
+        return {
+          ok: cmdRow.status === 'succeeded',
+          done: true,
+          status: cmdRow.status,
+          actionKey: cmdRow.action_key,
+          message: cmdRow.ack_payload?.message || cmdRow.result_message || '',
+          screenshot,
+          diagnostics,
+        };
+      } catch (error) {
+        return { ok: false, done: false, message: error.message };
+      }
     });
 
     ipcMain.handle('bridge:upload-hardware-audit', async () => {

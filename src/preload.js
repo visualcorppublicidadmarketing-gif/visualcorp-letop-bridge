@@ -120,6 +120,9 @@ contextBridge.exposeInMainWorld('letopBridge', {
   openArtFile: (payload) => ipcRenderer.invoke('bridge:open-art-file', payload),
   getAdminFleetOverview: () => ipcRenderer.invoke('bridge:get-admin-fleet-overview'),
   sendAdminFleetCommand: (payload) => ipcRenderer.invoke('bridge:send-admin-fleet-command', payload),
+  pollAdminCommandResult: (commandId) => ipcRenderer.invoke('bridge:poll-admin-command-result', commandId),
+  savePcIdentity: (payload) => ipcRenderer.invoke('bridge:save-pc-identity', payload),
+  shareLocalFolder: (payload) => ipcRenderer.invoke('bridge:share-local-folder', payload),
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
@@ -174,4 +177,7 @@ contextBridge.exposeInMainWorld('vcBridge', {
   openArtFile: (payload) => ipcRenderer.invoke('bridge:open-art-file', payload),
   getAdminFleetOverview: () => ipcRenderer.invoke('bridge:get-admin-fleet-overview'),
   sendAdminFleetCommand: (payload) => ipcRenderer.invoke('bridge:send-admin-fleet-command', payload),
+  pollAdminCommandResult: (commandId) => ipcRenderer.invoke('bridge:poll-admin-command-result', commandId),
+  savePcIdentity: (payload) => ipcRenderer.invoke('bridge:save-pc-identity', payload),
+  shareLocalFolder: (payload) => ipcRenderer.invoke('bridge:share-local-folder', payload),
 });
