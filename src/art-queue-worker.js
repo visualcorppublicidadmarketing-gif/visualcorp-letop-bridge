@@ -15,11 +15,155 @@ let sharpModule = null;
 function getSharp() {
   if (sharpModule !== null) return sharpModule;
   try {
-    sharpModule = require('sharp');
+    const loaded = require('sharp');
+    if (loaded && typeof loaded.concurrency === 'function') {
+      loaded.concurrency(1);
+    }
+    if (loaded && typeof loaded.cache === 'function') {
+      loaded.cache(false);
+    }
+    sharpModule = loaded;
   } catch {
     sharpModule = undefined;
   }
   return sharpModule;
+}
+
+function isFileReadableNow(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    fs.closeSync(fd);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fast Photoshop 8BIM Thumbnail Extractor (Resource ID 0x040C = 1036).
+ * Scans the initial chunk (up to 512 KB) to extract embedded JPEG preview in <50ms
+ * without decoding 400MB+ CMYK rasters across SMB.
+ */
+function extractEmbeddedPreviewFromBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 64) return null;
+  let offset = 0;
+  while (offset >= 0 && offset + 12 < buf.length) {
+    const idx = buf.indexOf('8BIM', offset);
+    if (idx < 0 || idx + 12 > buf.length) break;
+    const resId = buf.readUInt16BE(idx + 4);
+    const nameLen = buf.readUInt8(idx + 6);
+    // Pascal string length byte + name bytes, padded to even length
+    const namePadded = 1 + nameLen + ((1 + nameLen) % 2);
+    const sizeOff = idx + 6 + namePadded;
+    if (sizeOff + 4 > buf.length) break;
+    const dataSize = buf.readUInt32BE(sizeOff);
+    const dataStart = sizeOff + 4;
+    if (resId === 0x040c && dataSize > 28 && dataStart + dataSize <= buf.length) {
+      // Photoshop 5+ Thumbnail Resource Header is 28 bytes followed by raw JPEG bytes
+      const payload = buf.subarray(dataStart, dataStart + dataSize);
+      const soiOffset = payload.indexOf(Buffer.from([0xff, 0xd8, 0xff]), 28);
+      const jpegStart = soiOffset >= 28 ? soiOffset : (payload[28] === 0xff && payload[29] === 0xd8 ? 28 : -1);
+      if (jpegStart >= 0) {
+        const candidate = payload.subarray(jpegStart);
+        const eoiIdx = candidate.lastIndexOf(Buffer.from([0xff, 0xd9]));
+        if (eoiIdx > 16) {
+          return Buffer.from(candidate.subarray(0, eoiIdx + 2));
+        }
+        return Buffer.from(candidate);
+      }
+    }
+    offset = idx + 4;
+  }
+  return null;
+}
+
+function extractEmbeddedPreviewBuffer(sourcePath) {
+  try {
+    const fd = fs.openSync(sourcePath, 'r');
+    try {
+      const maxRead = 512 * 1024;
+      const buf = Buffer.alloc(maxRead);
+      const bytesRead = fs.readSync(fd, buf, 0, maxRead, 0);
+      if (!bytesRead) return null;
+      return extractEmbeddedPreviewFromBuffer(buf.subarray(0, bytesRead));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function extractWindowsShellThumbnail(sourcePath, outputPngPath, sizePx = 480) {
+  if (process.platform !== 'win32' || !sourcePath || !outputPngPath) {
+    return Promise.resolve({ ok: false, reason: 'No disponible fuera de Windows.' });
+  }
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+public static class VcShellThumb {
+  [ComImport]
+  [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+  public interface IShellItemImageFactory {
+    [PreserveSig]
+    int GetImage([In, MarshalAs(UnmanagedType.Struct)] SIZE size, [In] int flags, [Out] out IntPtr phbm);
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct SIZE { public int cx; public int cy; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  public static extern void SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string pszPath, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+  [DllImport("gdi32.dll")]
+  public static extern bool DeleteObject(IntPtr hObject);
+}
+'@
+Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue | Out-Null
+$guid = [Guid]'bcc18b79-ba16-442f-80c4-8a59c30c463b'
+$factory = $null
+[VcShellThumb]::SHCreateItemFromParsingName($env:VC_THUMB_SRC, [IntPtr]::Zero, $guid, [ref]$factory)
+$sz = New-Object VcShellThumb+SIZE
+$sz.cx = [int]$env:VC_THUMB_SIZE
+$sz.cy = [int]$env:VC_THUMB_SIZE
+$hbm = [IntPtr]::Zero
+$hr = $factory.GetImage($sz, 0x0, [ref]$hbm)
+if ($hr -ne 0 -or $hbm -eq [IntPtr]::Zero) { throw ("ShellImageFactory HRESULT " + $hr) }
+try {
+  $bmp = [System.Drawing.Image]::FromHbitmap($hbm)
+  try { $bmp.Save($env:VC_THUMB_OUT, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $bmp.Dispose() }
+} finally {
+  [VcShellThumb]::DeleteObject($hbm) | Out-Null
+}
+Write-Output 'SHELL_THUMB_OK'
+`;
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      {
+        windowsHide: true,
+        timeout: 25000,
+        env: {
+          ...process.env,
+          VC_THUMB_SRC: sourcePath,
+          VC_THUMB_OUT: outputPngPath,
+          VC_THUMB_SIZE: String(sizePx),
+        },
+      },
+      (err, stdout, stderr) => {
+        if (err || !fs.existsSync(outputPngPath)) {
+          resolve({
+            ok: false,
+            reason: String(stderr || err?.message || 'Shell thumbnail failed').trim().slice(0, 180),
+          });
+          return;
+        }
+        resolve({ ok: true, path: outputPngPath });
+      }
+    );
+  });
 }
 
 const RASTER_THUMB_EXTENSIONS = new Set(['.tif', '.tiff', '.png', '.jpg', '.jpeg', '.webp', '.bmp']);
@@ -61,11 +205,12 @@ function scanArtQueueRoot(dirPath) {
 
 /**
  * Ensures large files copied over SMB are completely written before processing
- * (requires size + mtimeMs unchanged for `stableMs`, default 3500 ms).
+ * (uses 6000ms for >=100 MB files and 3500ms for smaller ones, plus lock readability check).
  */
 class ArtStabilityTracker {
-  constructor(stableMs = 3500) {
+  constructor(stableMs = 3500, largeStableMs = 6000) {
     this.stableMs = Math.max(500, Number(stableMs) || 3500);
+    this.largeStableMs = Math.max(this.stableMs, Number(largeStableMs) || 6000);
     this.seen = new Map();
   }
 
@@ -82,8 +227,11 @@ class ArtStabilityTracker {
         this.seen.set(key, { sig, firstStableAt: now });
         continue;
       }
-      if (now - prev.firstStableAt >= this.stableMs && item.sizeBytes > 0) {
-        stableItems.push(item);
+      const requiredMs = Number(item.sizeBytes || 0) >= 100 * 1024 * 1024 ? this.largeStableMs : this.stableMs;
+      if (now - prev.firstStableAt >= requiredMs && item.sizeBytes > 0) {
+        if (!item.fullPath || isFileReadableNow(item.fullPath)) {
+          stableItems.push(item);
+        }
       }
     }
 
@@ -158,7 +306,11 @@ function readWindowsFileOwner(filePath) {
   });
 }
 
-async function generateWebpThumbnail(sourcePath, outputWebpPath, { maxWidth = 480, quality = 72 } = {}) {
+async function generateWebpThumbnail(
+  sourcePath,
+  outputWebpPath,
+  { maxWidth = 480, quality = 72, enableShellFallback = true } = {}
+) {
   const ext = path.extname(String(sourcePath || '')).toLowerCase();
   if (!RASTER_THUMB_EXTENSIONS.has(ext)) {
     return { ok: false, skipped: true, reason: `Formato ${ext || 'desconocido'} sin vista previa raster directa.` };
@@ -170,10 +322,39 @@ async function generateWebpThumbnail(sourcePath, outputWebpPath, { maxWidth = 48
   }
 
   fs.mkdirSync(path.dirname(outputWebpPath), { recursive: true });
+  const errors = [];
+
+  // Motor 1: Embedded Photoshop 8BIM JPEG preview (<50ms, skips decoding 400MB+ TIFF over SMB)
+  if (ext === '.tif' || ext === '.tiff') {
+    const embeddedBuf = extractEmbeddedPreviewBuffer(sourcePath);
+    if (embeddedBuf) {
+      try {
+        const info = await sharp(embeddedBuf, { failOn: 'none' })
+          .rotate()
+          .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+          .toColorspace('srgb')
+          .webp({ quality, effort: 3 })
+          .toFile(outputWebpPath);
+        return {
+          ok: true,
+          engine: 'embedded-8bim',
+          path: outputWebpPath,
+          sizeBytes: Number(info?.size || 0),
+          width: Number(info?.width || 0),
+          height: Number(info?.height || 0),
+        };
+      } catch (err1) {
+        errors.push(`8BIM: ${err1?.message || 'error'}`);
+      }
+    }
+  }
+
+  // Motor 2A: sharp direct decode WITHOUT sequentialRead (prevents SMB/TIFF tiled seek failures)
   try {
     const info = await sharp(sourcePath, {
+      page: 0,
       limitInputPixels: false,
-      sequentialRead: true,
+      sequentialRead: false,
       failOn: 'none',
     })
       .rotate()
@@ -184,18 +365,123 @@ async function generateWebpThumbnail(sourcePath, outputWebpPath, { maxWidth = 48
 
     return {
       ok: true,
+      engine: 'sharp-random',
       path: outputWebpPath,
       sizeBytes: Number(info?.size || 0),
       width: Number(info?.width || 0),
       height: Number(info?.height || 0),
     };
-  } catch (err) {
-    return {
-      ok: false,
-      skipped: false,
-      reason: err?.message || 'Error generando miniatura WebP.',
-    };
+  } catch (err2a) {
+    errors.push(`sharp: ${err2a?.message || 'error'}`);
   }
+
+  // Motor 2B: sharp pass without EXIF rotate & stripping extra channels (5+ channel CMYK/spot)
+  try {
+    const info = await sharp(sourcePath, {
+      page: 0,
+      limitInputPixels: false,
+      sequentialRead: false,
+      failOn: 'none',
+    })
+      .removeAlpha()
+      .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+      .toColorspace('srgb')
+      .webp({ quality, effort: 2 })
+      .toFile(outputWebpPath);
+
+    return {
+      ok: true,
+      engine: 'sharp-flat',
+      path: outputWebpPath,
+      sizeBytes: Number(info?.size || 0),
+      width: Number(info?.width || 0),
+      height: Number(info?.height || 0),
+    };
+  } catch (err2b) {
+    errors.push(`flat: ${err2b?.message || 'error'}`);
+  }
+
+  // Motor 3: Windows native IShellItemImageFactory fallback (same thumbnail engine as Explorer)
+  if (enableShellFallback && process.platform === 'win32') {
+    const tempPng = `${outputWebpPath}.shell.png`;
+    try {
+      const shellRes = await extractWindowsShellThumbnail(sourcePath, tempPng, maxWidth);
+      if (shellRes.ok && fs.existsSync(tempPng)) {
+        const info = await sharp(tempPng, { failOn: 'none' })
+          .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+          .toColorspace('srgb')
+          .webp({ quality, effort: 3 })
+          .toFile(outputWebpPath);
+        return {
+          ok: true,
+          engine: 'windows-shell',
+          path: outputWebpPath,
+          sizeBytes: Number(info?.size || 0),
+          width: Number(info?.width || 0),
+          height: Number(info?.height || 0),
+        };
+      }
+      if (shellRes.reason) errors.push(`shell: ${shellRes.reason}`);
+    } catch (err3) {
+      errors.push(`shell: ${err3?.message || 'error'}`);
+    } finally {
+      try {
+        if (fs.existsSync(tempPng)) fs.unlinkSync(tempPng);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    skipped: false,
+    reason: errors.join(' | ').slice(0, 220) || 'Error generando miniatura WebP.',
+  };
+}
+
+function autoDetectArtQueueDir(activeMappings = [], smbMounts = []) {
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (dir) => {
+    const clean = String(dir || '').trim();
+    if (!clean) return;
+    const norm = clean.toLowerCase();
+    if (seen.has(norm)) return;
+    seen.add(norm);
+    candidates.push(clean);
+  };
+
+  for (const preferredLetter of ['W:', 'Z:', 'Y:', 'X:', 'V:', 'U:']) {
+    pushCandidate(`${preferredLetter}\\New Artes Finales`);
+  }
+  for (const m of Array.isArray(activeMappings) ? activeMappings : []) {
+    if (m?.letter && /^[A-Z]:$/i.test(String(m.letter).trim())) {
+      pushCandidate(`${String(m.letter).trim().toUpperCase()}\\New Artes Finales`);
+    }
+    if (m?.uncPath) {
+      pushCandidate(`${String(m.uncPath).replace(/\\+$/, '')}\\New Artes Finales`);
+    }
+  }
+  for (const m of Array.isArray(smbMounts) ? smbMounts : []) {
+    if (m?.letter && /^[A-Z]:$/i.test(String(m.letter).trim())) {
+      pushCandidate(`${String(m.letter).trim().toUpperCase()}\\New Artes Finales`);
+    }
+    if (m?.uncPath) {
+      pushCandidate(`${String(m.uncPath).replace(/\\+$/, '')}\\New Artes Finales`);
+    }
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+        return { found: true, dirPath: candidate };
+      }
+    } catch {
+      // Skip inaccessible candidate
+    }
+  }
+  return { found: false, dirPath: '' };
 }
 
 function createArtQueueService({
@@ -208,7 +494,7 @@ function createArtQueueService({
   appendLog = () => {},
   onQueueUpdated = () => {},
 }) {
-  const tracker = new ArtStabilityTracker(3500);
+  const tracker = new ArtStabilityTracker(3500, 6000);
   const localItemsByKey = new Map();
   const signedUrlCache = new Map();
   let lastPurgedDate = '';
@@ -480,7 +766,7 @@ function createArtQueueService({
         p_hostname: hostname,
         p_share_key: shareKey,
         p_max_concurrent_per_share: 2,
-        p_lease_seconds: 60,
+        p_lease_seconds: 180,
       });
       if (claimErr || !Array.isArray(claimedRows) || !claimedRows.length) return;
 
@@ -519,14 +805,20 @@ function createArtQueueService({
         }
       }
 
-      const finalStatus = thumbRes.ok || thumbRes.skipped ? 'ready' : 'failed';
+      const attemptsSoFar = Number(job.attempts || 1);
+      const shouldRetryLater = !thumbRes.ok && !thumbRes.skipped && attemptsSoFar < 3;
+      const finalStatus = thumbRes.ok || thumbRes.skipped
+        ? 'ready'
+        : (shouldRetryLater ? 'pending' : 'failed');
+
       await sb
         .from('fleet_art_queue')
         .update({
           status: finalStatus,
           thumb_path: uploadedPath,
           thumb_size_bytes: thumbBytes,
-          last_error: thumbRes.ok || thumbRes.skipped ? '' : String(thumbRes.reason || 'Error').slice(0, 200),
+          lease_expires_at: shouldRetryLater ? null : job.lease_expires_at,
+          last_error: thumbRes.ok || thumbRes.skipped ? '' : String(thumbRes.reason || 'Error').slice(0, 220),
           processed_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
@@ -621,6 +913,7 @@ function createArtQueueService({
         tags: Array.isArray(row.tags) ? row.tags : [],
         tiffMeta: row.tiff_meta || {},
         status: row.status,
+        lastError: row.last_error || '',
         thumbPath: row.thumb_path || '',
         thumbUrl,
         thumbDataUrl,
@@ -709,10 +1002,39 @@ function createArtQueueService({
     }
   }
 
+  async function retryJob(jobId) {
+    const cleanId = String(jobId || '').trim();
+    if (!cleanId) return { ok: false, message: 'ID de trabajo inválido.' };
+    const sb = getSupabaseClient?.();
+    if (sb) {
+      const { error } = await sb
+        .from('fleet_art_queue')
+        .update({
+          status: 'pending',
+          attempts: 0,
+          last_error: '',
+          lease_expires_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', cleanId);
+      if (error) {
+        return { ok: false, message: error.message || 'No se pudo reencolar el archivo.' };
+      }
+    }
+    for (const item of localItemsByKey.values()) {
+      if (item.id === cleanId || item.fileKey === cleanId) {
+        item.status = 'pending';
+        item.localThumbPath = '';
+      }
+    }
+    return scanAndProcessOnce();
+  }
+
   return {
     start,
     stop,
     scanAndProcessOnce,
+    retryJob,
     getSnapshot,
     refreshPcRoleMappings,
   };
@@ -723,6 +1045,9 @@ module.exports = {
   ArtStabilityTracker,
   computeArtFileKey,
   purgeOldDailyCache,
+  extractEmbeddedPreviewFromBuffer,
+  extractEmbeddedPreviewBuffer,
   generateWebpThumbnail,
+  autoDetectArtQueueDir,
   createArtQueueService,
 };

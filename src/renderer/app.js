@@ -42,6 +42,7 @@
     artQueueGrid: document.getElementById('artQueueGrid'),
     artQueueConfigForm: document.getElementById('artQueueConfigForm'),
     artQueueDirInput: document.getElementById('artQueueDirInput'),
+    artQueueAutoDetectBtn: document.getElementById('artQueueAutoDetectBtn'),
     artQueuePickDirBtn: document.getElementById('artQueuePickDirBtn'),
     artQueueDesignerInput: document.getElementById('artQueueDesignerInput'),
     artQueueAdvisorInput: document.getElementById('artQueueAdvisorInput'),
@@ -332,6 +333,9 @@
     cloudSharesCountPill: document.getElementById('cloudSharesCountPill'),
     mountAllCloudSharesBtn: document.getElementById('mountAllCloudSharesBtn'),
     cloudSharesList: document.getElementById('cloudSharesList'),
+    runDiskPreflightBtn: document.getElementById('runDiskPreflightBtn'),
+    repairDisksBtn: document.getElementById('repairDisksBtn'),
+    diskPreflightGrid: document.getElementById('diskPreflightGrid'),
     fleetMessagesCountPill: document.getElementById('fleetMessagesCountPill'),
     fleetMsgForm: document.getElementById('fleetMsgForm'),
     fleetMsgPrioritySelect: document.getElementById('fleetMsgPrioritySelect'),
@@ -4124,6 +4128,80 @@
       });
     }
 
+    async function runAndRenderDiskPreflight() {
+      if (!window.letopBridge?.runDiskPreflight || !els.diskPreflightGrid) return;
+      els.diskPreflightGrid.innerHTML = '<div class="empty-box">Evaluando red, Tailscale, puerto SMB 445 y discos...</div>';
+      try {
+        const res = await window.letopBridge.runDiskPreflight();
+        const steps = Array.isArray(res?.report?.steps) ? res.report.steps : [];
+        if (!steps.length) {
+          els.diskPreflightGrid.innerHTML = `<div class="empty-box">${escapeHtml(res?.message || 'Sin resultado de diagnóstico.')}</div>`;
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const step of steps) {
+          const card = document.createElement('div');
+          card.className = `preflight-step-card is-${step.status || 'warn'}`;
+          const head = document.createElement('div');
+          head.className = 'preflight-step-head';
+          const title = document.createElement('strong');
+          title.textContent = step.label || step.id;
+          const badge = document.createElement('span');
+          badge.className = `pill ${step.status === 'ok' ? 'pill-green' : step.status === 'error' ? 'pill-danger' : 'pill-amber'}`;
+          badge.textContent = step.status === 'ok' ? 'OK' : step.status === 'error' ? 'Error' : 'Atención';
+          head.append(title, badge);
+          const detail = document.createElement('small');
+          detail.className = 'meta-muted';
+          detail.textContent = step.detail || '';
+          card.append(head, detail);
+          if (Array.isArray(step.shares) && step.shares.length) {
+            const subList = document.createElement('div');
+            subList.className = 'preflight-shares-list';
+            for (const sh of step.shares) {
+              const sLine = document.createElement('div');
+              sLine.className = 'preflight-share-line';
+              sLine.textContent = `${sh.reachable ? '●' : '○'} ${sh.letter} ${sh.label}: ${sh.detail}`;
+              subList.appendChild(sLine);
+            }
+            card.appendChild(subList);
+          }
+          frag.appendChild(card);
+        }
+        els.diskPreflightGrid.replaceChildren(frag);
+      } catch (err) {
+        els.diskPreflightGrid.innerHTML = `<div class="empty-box">${escapeHtml(err?.message || 'Error en diagnóstico')}</div>`;
+      }
+    }
+
+    if (els.runDiskPreflightBtn) {
+      els.runDiskPreflightBtn.addEventListener('click', async () => {
+        els.runDiskPreflightBtn.disabled = true;
+        try {
+          await runAndRenderDiskPreflight();
+        } finally {
+          els.runDiskPreflightBtn.disabled = false;
+        }
+      });
+    }
+
+    if (els.repairDisksBtn) {
+      els.repairDisksBtn.addEventListener('click', async () => {
+        els.repairDisksBtn.disabled = true;
+        els.repairDisksBtn.textContent = 'Reparando...';
+        try {
+          if (window.letopBridge?.mountAllCloudShares) {
+            const res = await window.letopBridge.mountAllCloudShares();
+            showToast(res?.message || 'Verificación de discos completada.', res?.ok ? 'success' : 'warn');
+          }
+          await refreshNetworkOverview();
+          await runAndRenderDiskPreflight();
+        } finally {
+          els.repairDisksBtn.disabled = false;
+          els.repairDisksBtn.textContent = 'Reparar y montar';
+        }
+      });
+    }
+
     if (els.copyCorpEmailBtn) {
       els.copyCorpEmailBtn.addEventListener('click', async () => {
         const email = els.remoteCorpEmailInput ? els.remoteCorpEmailInput.value.trim() : '';
@@ -5255,9 +5333,13 @@
         thumbBtn.appendChild(img);
         thumbBtn.addEventListener('click', () => openArtPreviewModal(item));
       } else {
+        thumbBtn.classList.toggle('is-failed', item.status === 'failed');
         thumbBtn.textContent = item.status === 'processing'
           ? `Generando WebP en ${item.workerHostname || 'equipo'}…`
-          : item.ext?.toUpperCase() || 'Sin miniatura';
+          : item.status === 'failed'
+            ? `Error lectura (${item.ext?.toUpperCase() || 'ARCHIVO'})`
+            : item.ext?.toUpperCase() || 'Sin miniatura';
+        if (item.lastError) thumbBtn.title = item.lastError;
       }
       card.appendChild(thumbBtn);
 
@@ -5313,12 +5395,34 @@
       }
       card.appendChild(tagsRow);
 
+      if (item.status === 'failed' && item.lastError) {
+        const errHint = document.createElement('small');
+        errHint.className = 'art-card-error';
+        errHint.textContent = item.lastError;
+        card.appendChild(errHint);
+      }
+
       const actions = document.createElement('div');
       actions.className = 'art-card-actions';
       const originLabel = document.createElement('span');
       originLabel.className = 'meta-muted';
       originLabel.textContent = item.sourceHostname ? `Origen: ${item.sourceHostname}` : '';
       actions.appendChild(originLabel);
+
+      if (item.status === 'failed' && item.id && window.letopBridge?.retryArtQueueJob) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-cyan btn-sm';
+        retryBtn.textContent = 'Reintentar';
+        retryBtn.addEventListener('click', async () => {
+          retryBtn.disabled = true;
+          retryBtn.textContent = 'Reencolando...';
+          const res = await window.letopBridge.retryArtQueueJob(item.id).catch(() => null);
+          if (res?.items) renderArtQueueView(res);
+          else showToast(res?.message || 'No se pudo reintentar el archivo.', 'error');
+        });
+        actions.appendChild(retryBtn);
+      }
 
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
@@ -5693,6 +5797,16 @@
     }
     els.artQueueOnlyTodayCheckbox?.addEventListener('change', () => {
       void refreshArtQueue({ scanNow: true });
+    });
+    els.artQueueAutoDetectBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.autoDetectArtQueueDir) return;
+      const res = await window.letopBridge.autoDetectArtQueueDir();
+      if (res?.ok && res.dirPath && els.artQueueDirInput) {
+        els.artQueueDirInput.value = res.dirPath;
+      }
+      if (res?.state) renderState(res.state, { forceForms: true });
+      if (res?.artQueue) renderArtQueueView(res.artQueue);
+      showToast(res?.message || 'Búsqueda automática completada.', res?.ok ? 'success' : 'warn');
     });
     els.artQueuePickDirBtn?.addEventListener('click', async () => {
       const picked = await window.letopBridge.pickFolder();

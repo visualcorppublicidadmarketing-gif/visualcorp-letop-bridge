@@ -1,11 +1,79 @@
 const os = require('node:os');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { withWindowsAuthKeyPipe } = require('./tailscale-key-pipe');
 
 const execFileAsync = promisify(execFile);
+
+function checkTcpPort(host, port = 445, timeoutMs = 2000) {
+  const cleanHost = String(host || '').trim();
+  const portNum = Math.max(1, Math.min(65535, Math.round(Number(port) || 445)));
+  const timeout = Math.max(200, Math.min(10000, Math.round(Number(timeoutMs) || 2000)));
+  if (!cleanHost) {
+    return Promise.resolve({ reachable: false, host: '', port: portNum, latencyMs: 0, error: 'Host vacío' });
+  }
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let settled = false;
+    const finish = (reachable, errorMsg = '') => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.destroy();
+      } catch {
+        // Ignore socket cleanup failure
+      }
+      resolve({
+        reachable,
+        host: cleanHost,
+        port: portNum,
+        latencyMs: Date.now() - startedAt,
+        error: errorMsg,
+      });
+    };
+    socket.setTimeout(timeout);
+    socket.once('connect', () => finish(true, ''));
+    socket.once('timeout', () => finish(false, `Tiempo de espera agotado (${timeout} ms) al puerto ${portNum}`));
+    socket.once('error', (err) => finish(false, err?.code || err?.message || 'Error TCP'));
+    try {
+      socket.connect(portNum, cleanHost);
+    } catch (err) {
+      finish(false, err?.message || 'Error al abrir socket');
+    }
+  });
+}
+
+function translateWindowsSmbError(rawMsg) {
+  const msg = String(rawMsg || '').trim();
+  const low = msg.toLowerCase();
+  if (!msg) return 'No se pudo conectar al recurso compartido de Windows.';
+  if (/\b1219\b/.test(low) || low.includes('multiple connections')) {
+    return 'Conflicto de sesión SMB (Error 1219): ya existe otra conexión abierta al servidor con otro usuario. Usa el mismo usuario o limpia sesiones colgadas.';
+  }
+  if (/\b1326\b|\b86\b/.test(low) || low.includes('logon failure') || low.includes('bad username') || low.includes('wrong password') || low.includes('contraseña')) {
+    return 'Usuario o contraseña incorrectos (Error 1326/86). Verifica las credenciales de Windows del servidor.';
+  }
+  if (low.includes('insecure guest') || /\b3227320323\b/.test(low) || low.includes('guest access') || low.includes('directivas de la organización')) {
+    return 'Windows 11 bloqueó el acceso de invitado sin contraseña. Ingresa el usuario y contraseña de Windows del servidor.';
+  }
+  if (low.includes('access is denied') || low.includes('acceso denegado') || /\berror\s*5\b|\(5\)/.test(low)) {
+    return 'Acceso denegado en la carpeta compartida. Verifica los permisos del recurso compartido para este usuario.';
+  }
+  if (/\b53\b/.test(low) || low.includes('network path was not found') || low.includes('no se encuentra la ruta') || low.includes('timed out') || low.includes('timeout')) {
+    return 'Servidor inalcanzable por red o apagado (Error 53). Si estás fuera de la oficina, verifica que Tailscale esté activo.';
+  }
+  if (/\b67\b/.test(low) || low.includes('network name cannot be found') || low.includes('no se encuentra el nombre de red')) {
+    return 'El servidor respondió, pero la carpeta compartida no existe con ese nombre (Error 67).';
+  }
+  if (/\b58\b/.test(low) || low.includes('specified server cannot perform')) {
+    return 'El servidor rechazó la negociación SMB (Error 58). Revisa el firewall o servicio Servidor en la PC destino.';
+  }
+  return msg.slice(0, 240);
+}
 
 const RESERVED_DRIVE_LETTERS = new Set(['A', 'B', 'C', 'D']);
 const ALL_ASSIGNABLE_LETTERS = [
@@ -544,6 +612,41 @@ async function saveSmbCredentialLocal(host, username, password) {
   return { ok: true, host: safeHost, username: safeUser };
 }
 
+async function clearHostSmbSessions(host) {
+  const safeHost = String(host || '').trim();
+  if (process.platform !== 'win32' || !safeHost || /[;|&`$"'<>\r\n]/.test(safeHost)) return false;
+  try {
+    await execFileAsync('net.exe', ['use', `\\\\${safeHost}`, '/delete', '/y'], {
+      timeout: 8000,
+      windowsHide: true,
+    });
+    invalidateSmbMappingsCache();
+    return true;
+  } catch {
+    // Also clean wildcard IPC$/share entries targeting that host if exact root match failed
+    try {
+      await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-SmbConnection -ServerName $env:VC_HOST -ErrorAction SilentlyContinue | ForEach-Object { net use ("\\\\" + $env:VC_HOST + "\\" + $_.ShareName) /delete /y 2>$null }',
+        ],
+        {
+          timeout: 8000,
+          windowsHide: true,
+          env: { ...process.env, VC_HOST: safeHost },
+        }
+      );
+      invalidateSmbMappingsCache();
+    } catch {
+      // Ignore cleanup failure
+    }
+    return false;
+  }
+}
+
 async function mountSmbDrive({ letter, uncPath, username = '', password = '', persistent = true }) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'El montaje SMB solo está disponible en Windows.' };
@@ -572,21 +675,41 @@ async function mountSmbDrive({ letter, uncPath, username = '', password = '', pe
     'Write-Output "MOUNTED"',
   ].join('; ');
 
+  const attemptMount = () => execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    timeout: 30000,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      VC_DRIVE: validLetter,
+      VC_UNC: validUnc,
+    },
+  });
+
   try {
-    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      timeout: 15000,
-      windowsHide: true,
-      env: {
-        ...process.env,
-        VC_DRIVE: validLetter,
-        VC_UNC: validUnc,
-      },
-    });
+    await attemptMount();
     invalidateSmbMappingsCache();
     return { ok: true, letter: validLetter, uncPath: validUnc, message: `Unidad ${validLetter} montada correctamente.` };
   } catch (err) {
     const rawMsg = String(err?.stderr || err?.message || 'No se pudo montar la unidad SMB.').trim();
-    return { ok: false, letter: validLetter, uncPath: validUnc, message: rawMsg.slice(0, 240) };
+    const isSessionConflict = /1219|multiple connections|sesi[oó]n anterior/i.test(rawMsg);
+    if (isSessionConflict && host) {
+      await clearHostSmbSessions(host);
+      try {
+        await attemptMount();
+        invalidateSmbMappingsCache();
+        return {
+          ok: true,
+          letter: validLetter,
+          uncPath: validUnc,
+          recoveredFrom1219: true,
+          message: `Unidad ${validLetter} montada tras limpiar sesión previa colgada.`,
+        };
+      } catch (retryErr) {
+        const retryMsg = String(retryErr?.stderr || retryErr?.message || rawMsg).trim();
+        return { ok: false, letter: validLetter, uncPath: validUnc, message: translateWindowsSmbError(retryMsg) };
+      }
+    }
+    return { ok: false, letter: validLetter, uncPath: validUnc, message: translateWindowsSmbError(rawMsg) };
   }
 }
 
@@ -796,6 +919,123 @@ async function mountSmbDriveSmart({
   return res;
 }
 
+async function resolveBestShareRoute(
+  share,
+  { lanTimeoutMs = 450, tailscaleTimeoutMs = 2200, verifiedTailnet = null } = {}
+) {
+  const base = resolveShareUncPath(share, Boolean(verifiedTailnet), { verifiedTailnet });
+  if (!base) {
+    return { reachable: false, mode: 'none', resolved: null, reason: 'Definición de disco incompleta.' };
+  }
+  const lanHost = base.lanUnc ? extractUncHost(base.lanUnc) : null;
+  const tsHost = base.tailscaleUnc ? extractUncHost(base.tailscaleUnc) : null;
+
+  if (!verifiedTailnet && lanHost && base.lanUnc) {
+    const lanProbe = await checkTcpPort(lanHost, 445, lanTimeoutMs);
+    if (lanProbe.reachable) {
+      return {
+        reachable: true,
+        mode: 'lan',
+        latencyMs: lanProbe.latencyMs,
+        preferTailscale: false,
+        resolved: { ...base, primaryUnc: base.lanUnc, fallbackUnc: base.tailscaleUnc },
+        reason: `LAN ${lanHost}:445 accesible (${lanProbe.latencyMs} ms)`,
+      };
+    }
+  }
+
+  if (tsHost && base.tailscaleUnc) {
+    const tsProbe = await checkTcpPort(tsHost, 445, tailscaleTimeoutMs);
+    if (tsProbe.reachable) {
+      return {
+        reachable: true,
+        mode: 'tailscale',
+        latencyMs: tsProbe.latencyMs,
+        preferTailscale: true,
+        resolved: { ...base, primaryUnc: base.tailscaleUnc, fallbackUnc: verifiedTailnet ? null : base.lanUnc },
+        reason: `Tailscale ${tsHost}:445 accesible (${tsProbe.latencyMs} ms)`,
+      };
+    }
+  }
+
+  return {
+    reachable: false,
+    mode: 'none',
+    preferTailscale: Boolean(tsHost && !lanHost),
+    resolved: base,
+    reason: `Puerto SMB 445 no respondió en ${[lanHost, tsHost].filter(Boolean).join(' ni ')}`,
+  };
+}
+
+async function runDiskPreflightDiagnostics({ shares = [], activeMappings = [], tailscaleStatus = null } = {}) {
+  const netSummary = detectLocalNetworkSummary();
+  const hasLanIp = Array.isArray(netSummary?.lanIps) && netSummary.lanIps.length > 0;
+  const ts = tailscaleStatus || await getTailscaleStatus();
+  const mappings = Array.isArray(activeMappings) && activeMappings.length ? activeMappings : await listActiveSmbMappings();
+
+  const step1Network = {
+    id: 'network',
+    label: '1. Red local / Internet',
+    status: hasLanIp || ts?.online ? 'ok' : 'error',
+    detail: hasLanIp
+      ? `IP local activa: ${netSummary.lanIps[0].address}`
+      : 'Sin adaptador LAN/Wi-Fi activo.',
+  };
+
+  const step2Tailscale = {
+    id: 'tailscale',
+    label: '2. Túnel Tailscale',
+    status: ts?.online ? 'ok' : (ts?.installed ? 'warn' : 'warn'),
+    detail: ts?.online
+      ? `Conectado (${ts.ip || '100.x'})`
+      : ts?.installed
+        ? `Tailscale instalado pero inactivo (${ts.backendState || 'Stopped'}). Si estás fuera de la oficina, conéctalo.`
+        : 'Tailscale no instalado (necesario solo fuera de la oficina).',
+  };
+
+  const shareRoutes = [];
+  for (const share of Array.isArray(shares) ? shares.slice(0, 8) : []) {
+    const route = await resolveBestShareRoute(share);
+    shareRoutes.push({
+      id: share.id || null,
+      label: share.name || share.share_name || 'Disco',
+      letter: share.default_letter || 'W:',
+      reachable: route.reachable,
+      mode: route.mode,
+      detail: route.reason,
+    });
+  }
+
+  const reachableCount = shareRoutes.filter((r) => r.reachable).length;
+  const step3Smb = {
+    id: 'smb_ports',
+    label: '3. Acceso a servidores (puerto 445)',
+    status: shareRoutes.length === 0 ? 'warn' : reachableCount === shareRoutes.length ? 'ok' : reachableCount > 0 ? 'warn' : 'error',
+    detail: shareRoutes.length === 0
+      ? 'Aún no hay discos de empresa registrados en Supabase.'
+      : `${reachableCount}/${shareRoutes.length} servidores responden al puerto SMB 445.`,
+    shares: shareRoutes,
+  };
+
+  const healthyMounts = mappings.filter((m) => !m.status || /^ok$/i.test(m.status));
+  const step4Mounts = {
+    id: 'mounts',
+    label: '4. Discos montados en Windows',
+    status: healthyMounts.length > 0 ? 'ok' : mappings.length > 0 ? 'warn' : 'error',
+    detail: healthyMounts.length > 0
+      ? `${healthyMounts.length} unidad(es) activas (${healthyMounts.map((m) => m.letter).join(', ')})`
+      : mappings.length > 0
+        ? 'Hay unidades registradas pero sin conexión activa.'
+        : 'No hay discos SMB montados todavía en esta PC.',
+  };
+
+  return {
+    checkedAt: new Date().toISOString(),
+    steps: [step1Network, step2Tailscale, step3Smb, step4Mounts],
+    overallOk: step1Network.status === 'ok' && (step3Smb.status === 'ok' || step4Mounts.status === 'ok'),
+  };
+}
+
 module.exports = {
   ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
@@ -811,6 +1051,11 @@ module.exports = {
   validateUncPath,
   extractUncHost,
   resolveShareUncPath,
+  resolveBestShareRoute,
+  checkTcpPort,
+  translateWindowsSmbError,
+  runDiskPreflightDiagnostics,
+  clearHostSmbSessions,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   getSystemDriveSpace,

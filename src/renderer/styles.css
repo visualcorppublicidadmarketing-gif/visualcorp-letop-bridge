@@ -2810,3 +2810,57 @@ code {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.art-thumb-btn.is-failed {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.art-card-error {
+  font-size: 11px;
+  color: #fca5a5;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.disk-preflight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.preflight-step-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--glass-soft);
+  border: 1px solid var(--glass-border);
+  min-width: 0;
+}
+
+.preflight-step-card.is-error {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.preflight-step-card.is-warn {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.preflight-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preflight-shares-list {
+  display: grid;
+  gap: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--glass-border);
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-word;
+}

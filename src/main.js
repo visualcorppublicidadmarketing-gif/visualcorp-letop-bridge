@@ -38,6 +38,10 @@ const {
   validateUncPath,
   extractUncHost,
   resolveShareUncPath,
+  resolveBestShareRoute,
+  checkTcpPort,
+  translateWindowsSmbError,
+  runDiskPreflightDiagnostics,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   getSystemDriveSpace,
@@ -90,6 +94,7 @@ const {
   computeArtFileKey,
   purgeOldDailyCache,
   generateWebpThumbnail,
+  autoDetectArtQueueDir,
   createArtQueueService,
 } = require('./art-queue-worker');
 const {
@@ -1160,6 +1165,10 @@ module.exports = {
   validateUncPath,
   extractUncHost,
   resolveShareUncPath,
+  resolveBestShareRoute,
+  checkTcpPort,
+  translateWindowsSmbError,
+  runDiskPreflightDiagnostics,
   sanitizeSmbMounts,
   getLiveSystemMetrics,
   APPROVED_PACKAGES,
@@ -10695,6 +10704,63 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:art-queue-retry', async (_event, jobId) => {
+      try {
+        if (!artQueueService) return { ok: false, message: 'Servicio de Cola de Artes no iniciado.' };
+        return await artQueueService.retryJob(jobId);
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-queue-autodetect', async () => {
+      try {
+        const mappings = await listActiveSmbMappings({ forceRefresh: true }).catch(() => []);
+        const detected = autoDetectArtQueueDir(mappings, config.smbMounts);
+        if (!detected.found) {
+          return {
+            ok: false,
+            found: false,
+            message: 'No se encontró la carpeta New Artes Finales en las unidades montadas. Monta primero el disco de Diseño.',
+          };
+        }
+        persistConfig({
+          ...config,
+          artQueueDirPath: detected.dirPath,
+        });
+        appendLog('info', `Cola de Artes: carpeta autodetectada en ${detected.dirPath}`);
+        const snapshot = artQueueService ? await artQueueService.scanAndProcessOnce() : null;
+        return {
+          ok: true,
+          found: true,
+          dirPath: detected.dirPath,
+          message: `Carpeta detectada: ${detected.dirPath}`,
+          state: getSnapshot(),
+          artQueue: snapshot,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:disk-preflight', async () => {
+      try {
+        const [shares, mappings, tailscaleStatus] = await Promise.all([
+          fetchCloudNetworkShares().catch(() => []),
+          listActiveSmbMappings({ forceRefresh: true }).catch(() => []),
+          getTailscaleStatus({ forceRefresh: true }).catch(() => null),
+        ]);
+        const report = await runDiskPreflightDiagnostics({
+          shares,
+          activeMappings: mappings,
+          tailscaleStatus,
+        });
+        return { ok: true, report };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:save-art-queue-config', async (_event, payload = {}) => {
       try {
         const nextDir = payload.artQueueDirPath !== undefined
@@ -11146,25 +11212,59 @@ function bootstrap() {
       if (isQuitting || !isCurrent()) {
         return { ok: false, mounted, skipped, failed, message: 'El montaje se detuvo porque cambió la sesión de la sucursal.' };
       }
-      const resolved = resolveShareUncPath(share, preferTailscale, { verifiedTailnet });
+      let effectivePreferTailscale = preferTailscale;
+      let resolved = resolveShareUncPath(share, effectivePreferTailscale, { verifiedTailnet });
+      if (!verifiedTailnet) {
+        const bestRoute = await resolveBestShareRoute(share, { verifiedTailnet });
+        if (bestRoute?.resolved) {
+          resolved = bestRoute.resolved;
+          effectivePreferTailscale = Boolean(bestRoute.preferTailscale);
+        }
+      }
       if (!resolved) {
         if (verifiedTailnet) failed += 1;
         continue;
       }
       const already = findExistingMappingForShare({
-        targetUncs: [resolved.lanUnc, resolved.tailscaleUnc, resolved.primaryUnc].filter(Boolean),
+        targetUncs: [resolved.primaryUnc, resolved.fallbackUnc, resolved.lanUnc, resolved.tailscaleUnc].filter(Boolean),
         activeMappings,
       });
       if (already && already.healthy) {
-        skipped += 1;
-        continue;
+        // Roaming check: if active mount is on old LAN/TS host while primaryUnc switched, migrate only if needed
+        if (
+          normalizeUncPath(already.uncPath) === normalizeUncPath(resolved.primaryUnc) ||
+          verifiedTailnet
+        ) {
+          skipped += 1;
+          continue;
+        }
+        // Check if currently mapped UNC is still actually accessible; if not, unmount & mount live route
+        const curHost = extractUncHost(already.uncPath);
+        const curProbe = curHost ? await checkTcpPort(curHost, 445, 500) : { reachable: false };
+        if (curProbe.reachable) {
+          skipped += 1;
+          continue;
+        }
+        if (already.letter && already.letter !== 'UNC') {
+          await unmountSmbDrive(already.letter).catch(() => {});
+        }
       }
-      const res = await mountResolvedCloudShare(share, { preferTailscale, verifiedTailnet });
+      const res = await mountResolvedCloudShare(share, { preferTailscale: effectivePreferTailscale, verifiedTailnet });
       if (res.ok) {
         if (res.alreadyMounted) skipped += 1;
         else mounted += 1;
       } else {
         failed += 1;
+      }
+    }
+
+    if ((!config.artQueueDirPath || !fs.existsSync(config.artQueueDirPath)) && mounted + skipped > 0) {
+      const freshMappings = await listActiveSmbMappings({ forceRefresh: true }).catch(() => activeMappings);
+      const autoDetected = autoDetectArtQueueDir(freshMappings, config.smbMounts);
+      if (autoDetected.found) {
+        persistConfig({ ...config, artQueueDirPath: autoDetected.dirPath });
+        appendLog('info', `Cola de Artes autodetectada tras montar discos: ${autoDetected.dirPath}`);
+        emitState();
       }
     }
 

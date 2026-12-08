@@ -1,4 +1,4 @@
-# Visual Corp Control (v2.16.0) — Centro de Control Windows & Mando Remoto
+# Visual Corp Control (v2.17.0) — Centro de Control Windows & Mando Remoto
 
 Sistema de control remoto multi-impresora, operación de taller, oficina remota y telemetría en vivo para programas de impresión y producción en Windows (**LETOP, Galaxy, PrintExp, Maintop, PhotoPrint, Hoson, UltraPrint, LightBurn, RDWorks, SignMaster, AcroRIP** o variantes OEM), con interfaz glassmorphism y modos de vista por rol:
 
@@ -10,7 +10,7 @@ Sistema de control remoto multi-impresora, operación de taller, oficina remota 
 
 ## Auto-actualización (Windows y Android)
 
-La versión de trabajo **v2.16.0** preserva los identificadores internos de versiones anteriores para no romper auto-actualizaciones ni configuraciones locales:
+La versión de trabajo **v2.17.0** preserva los identificadores internos de versiones anteriores para no romper auto-actualizaciones ni configuraciones locales:
 - **Repositorio GitHub:** `visualcorppublicidadmarketing-gif/visualcorp-letop-bridge`
 - **Windows:** mantiene `appId: "com.visualcorp.letopbridge"` y `name: "visualcorp-letop-bridge"` (conservando `userData`). Al iniciar, `electron-updater` busca `latest.yml` y descarga el instalador `Visual-Corp-Control-Setup-<version>.exe`.
 - **Android:** mantiene `applicationId: "com.visualcorp.letopremote"`. Al iniciar, `AppUpdater.kt` busca un APK adjunto al último release y Android solicita confirmación para instalarlo.
@@ -48,7 +48,10 @@ El tag debe coincidir con `package.json`. `APP_VERSION_CODE` aumenta por ejecuci
 ## Continuidad del trabajo
 
 - **Objetivo:** Evolucionar la app de escritorio Windows a **Visual Corp Control** (rebranding completo desde *Visual Corp Impresoras*, conservando `com.visualcorp.letopbridge`, `visualcorp-letop-bridge` y `userData`), integrando control de impresoras, oficina remota (Tailscale/SMB), diagnóstico PC, hot folders y operación por roles.
-- **Versión actual:** `2.16.0` (Windows Electron + Android Kotlin).
+- **Versión actual:** `2.17.0` (Windows Electron + Android Kotlin).
+- **Novedades v2.17.0 (2026-12-08):**
+  - Motor WebP/TIFF a prueba de errores (P0): cascada de 3 motores (`8BIM` embebido → `sharp` sin `sequentialRead` + `concurrency(1)` → Windows `IShellItemImageFactory` fallback), *lease* de 180 s, 3 reintentos automáticos y botón **Reintentar** en escritorio y web.
+  - Discos a prueba de fallos y Roaming LAN ↔ Tailscale (P1): pre-vuelo TCP 445 (`runDiskPreflightDiagnostics`), traductor de errores Windows (`translateWindowsSmbError`), auto-recuperación de Error 1219, auto-detección de `New Artes Finales` y conmutación automática LAN ↔ Tailscale.
 - **Novedades v2.16.0 (2026-12-08):**
   - Enlace automático Google → Rol/Vista mediante `get_my_visualcorp_access` y `src/role-profile-mapper.js`: al conectar con Google, la app fija la vista predeterminada y restringe el selector `#viewModeSelect` a los modos autorizados del trabajador.
   - Cola de Artes Finales WebP distribuida, Torre de Control Admin estilo Web, y publicación de release `v2.16.0`.

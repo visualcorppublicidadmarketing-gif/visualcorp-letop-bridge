@@ -336,6 +336,7 @@
                 <label class="field-label" for="artQueueDirInput">Carpeta raíz (ej. W:\New Artes Finales)</label>
                 <div class="input-with-btn">
                   <input id="artQueueDirInput" type="text" class="input" placeholder="W:\New Artes Finales" />
+                  <button id="artQueueAutoDetectBtn" type="button" class="btn btn-cyan btn-sm">Autodetectar</button>
                   <button id="artQueuePickDirBtn" type="button" class="btn btn-ghost btn-sm">Elegir carpeta</button>
                 </div>
               </div>
@@ -1623,6 +1624,23 @@
             </div>
           </div>
 
+          <!-- Disk Preflight Diagnostics -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Semáforo de conexión a discos (LAN / Tailscale)</h2>
+                <p class="card-desc">Comprueba Internet, Tailscale, puerto SMB 445 y unidades montadas; diagnostica cualquier fallo al instante.</p>
+              </div>
+              <div class="pkg-head-pills">
+                <button id="runDiskPreflightBtn" type="button" class="btn btn-small btn-blue">Diagnosticar conexión</button>
+                <button id="repairDisksBtn" type="button" class="btn btn-small btn-cyan">Reparar y montar</button>
+              </div>
+            </div>
+            <div id="diskPreflightGrid" class="disk-preflight-grid">
+              <div class="empty-box">Pulsa «Diagnosticar conexión» para revisar el acceso a los discos compartidos.</div>
+            </div>
+          </div>
+
           <!-- Company Cloud SMB Shares (Supabase) -->
           <div class="glass-card">
             <div class="card-head">
@@ -2046,7 +2064,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.16.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.17.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -2208,7 +2226,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.16.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.17.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, red y operación Visual Corp</p>
                 </div>
               </div>
