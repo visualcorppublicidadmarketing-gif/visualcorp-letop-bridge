@@ -636,7 +636,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         swipeTaller.setOnRefreshListener {
             if (configStore.isPaired()) {
                 refreshArtQueueAndNotifications()
-                realtimeClient.sendCommand(action = "ping", targetPrinterId = configStore.selectedPrinterId, triggerLabel = "android-refresh")
+                livePrinters.filter { it.online }.forEach { printer ->
+                    triggerManualCommand("ping", "Actualizar estado", targetIdOverride = printer.printerId)
+                }
             } else {
                 swipeTaller.isRefreshing = false
             }
