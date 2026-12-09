@@ -70,7 +70,7 @@ function checkLocalTailnet(status, expected) {
   return fail('tailnet_unverified', 'No se pudo verificar la red de esta PC. Revisa la sesión y el estado en Tailscale antes de continuar.');
 }
 
-async function executeTailscaleJoin(redeemBodyFn, { request, getStatus, install, start, waitForStatus, isCurrent }, configuredStatus) {
+async function executeTailscaleJoin(redeemBodyFn, { request, getStatus, install, start, waitForStatus, isCurrent }, configuredStatus, { forceMigrate = false } = {}) {
   const configured = configuredStatus || await request({ action: 'status' });
   if (!configured.ok) return configured;
   const expected = configured.tailnetDnsSuffix;
@@ -82,11 +82,12 @@ async function executeTailscaleJoin(redeemBodyFn, { request, getStatus, install,
   }
 
   let local = checkLocalTailnet(status, expected);
-  if (!local.ok) return local;
+  const actualMismatch = forceMigrate && !local.ok && local.step === 'tailnet_mismatch';
+  if (!local.ok && !actualMismatch) return local;
   if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
-  if (local.online) return { ok: true, status, tailnetDnsSuffix: expected };
+  if (!actualMismatch && local.online) return { ok: true, status, tailnetDnsSuffix: expected };
 
-  if (local.alreadyRegistered) {
+  if (!actualMismatch && local.alreadyRegistered) {
     await start();
   } else {
     const redeemed = await request(redeemBodyFn());
@@ -95,16 +96,18 @@ async function executeTailscaleJoin(redeemBodyFn, { request, getStatus, install,
     // Recheck after redemption in case someone signed into Tailscale while the request was in flight.
     status = await getStatus();
     local = checkLocalTailnet(status, expected);
-    if (!local.ok) return local;
+    const redeemedMismatch = forceMigrate && !local.ok && local.step === 'tailnet_mismatch';
+    if (!local.ok && !redeemedMismatch) return local;
     if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
-    if (!local.online) {
-      if (local.alreadyRegistered) {
+    if (!local.online || redeemedMismatch) {
+      if (!redeemedMismatch && local.alreadyRegistered) {
         await start();
       } else {
         const startOpts = { authKey: redeemed.authKey };
         if (redeemed.authKey.startsWith('tskey-client-') && redeemed.oauthTag) {
           startOpts.oauthTag = redeemed.oauthTag;
         }
+        if (forceMigrate) startOpts.forceReauth = true;
         await start(startOpts);
       }
     }
@@ -129,13 +132,18 @@ async function joinTailscaleWithPin(rawPin, deps) {
   return executeTailscaleJoin(() => ({ action: 'redeem', pin, currentTailnetDnsSuffix: null }), deps);
 }
 
-async function autoJoinTailscale(deps) {
+async function autoJoinTailscale(deps, { forceMigrate = false } = {}) {
   const configured = await deps.request({ action: 'status' });
   if (!configured.ok) return configured;
   if (configured.autoEnrollEnabled === false) {
     return fail('auto_enroll_disabled', 'La conexión automática está desactivada por administración; usa el PIN de 6 dígitos.');
   }
-  return executeTailscaleJoin(() => ({ action: 'auto_enroll', currentTailnetDnsSuffix: null }), deps, configured);
+  return executeTailscaleJoin(
+    () => ({ action: 'auto_enroll', currentTailnetDnsSuffix: null }),
+    deps,
+    configured,
+    { forceMigrate }
+  );
 }
 
 module.exports = { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin };

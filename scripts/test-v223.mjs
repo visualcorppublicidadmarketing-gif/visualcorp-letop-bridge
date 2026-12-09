@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+const approvedPackages = require(path.join(ROOT, 'src', 'approved-packages.js'));
+const networkDrives = require(path.join(ROOT, 'src', 'network-drives.js'));
+const tailscalePin = require(path.join(ROOT, 'src', 'tailscale-pin.js'));
+
+test('v2.23.0: sintaxis de archivos modificados (main, preload, network-drives, app)', () => {
+  for (const rel of [
+    'src/approved-packages.js',
+    'src/tailscale-pin.js',
+    'src/network-drives.js',
+    'src/main.js',
+    'src/preload.js',
+    'src/renderer/app.js',
+  ]) {
+    execFileSync(process.execPath, ['--check', path.join(ROOT, rel)], { stdio: 'pipe' });
+  }
+});
+
+test('v2.23.0: rustdesk en catálogo aprobado con WinGet ID exacto', () => {
+  const rd = approvedPackages.resolveApprovedPackage('rustdesk');
+  assert.ok(rd);
+  assert.equal(rd.wingetId, 'RustDesk.RustDesk');
+});
+
+test('v2.23.0: buildRustDeskProvisionScript configura firewall Tailscale CGNAT y direct-server', () => {
+  const script = networkDrives.buildRustDeskProvisionScript({ password: 'MiClaveSegura123!' });
+  assert.ok(script.includes('RustDesk.RustDesk'));
+  assert.ok(script.includes('100.64.0.0/10'));
+  assert.ok(script.includes('21118'));
+  assert.ok(script.includes("direct-server = 'Y'"));
+  assert.ok(script.includes('--password'));
+});
+
+test('v2.23.0: resolveParsecLaunchTarget valida peer_id y bloquea caracteres inseguros', () => {
+  const valid = networkDrives.resolveParsecLaunchTarget({ peerId: 'Abc_12345' });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.url, 'parsec://peer_id=Abc_12345');
+
+  const bad = networkDrives.resolveParsecLaunchTarget({ peerId: 'x;calc' });
+  assert.equal(bad.ok, false);
+});
+
+test('v2.23.0: autoJoinTailscale({ forceMigrate: true }) migra PC desde tailnet antiguo sin bloquear', async () => {
+  const starts = [];
+  const res = await tailscalePin.autoJoinTailscale(
+    {
+      request: async (body) =>
+        body.action === 'status'
+          ? { ok: true, tailnetDnsSuffix: 'tailf81161.ts.net', autoEnrollEnabled: true }
+          : { ok: true, tailnetDnsSuffix: 'tailf81161.ts.net', authKey: 'tskey-client-synthetic-migrate-key-1234', oauthTag: 'tag:visualcorp' },
+      getStatus: async () =>
+        starts.length > 0
+          ? { installed: true, backendState: 'Running', tailnetDnsSuffix: 'tailf81161.ts.net' }
+          : { installed: true, backendState: 'Running', tailnetDnsSuffix: 'tail03e2af.ts.net' },
+      start: async (opts) => starts.push(opts),
+      install: async () => ({ ok: true }),
+      waitForStatus: async () => ({ installed: true, backendState: 'Running', tailnetDnsSuffix: 'tailf81161.ts.net' }),
+      isCurrent: () => true,
+    },
+    { forceMigrate: true }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].forceReauth, true);
+  assert.equal(starts[0].oauthTag, 'tag:visualcorp');
+});
+
+test('v2.23.0: ui 1-Clic y bóveda Vault presentes y sin .catch() directo en Postgrest', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  assert.ok(html.includes('oneClickSetupPcBtn'));
+  assert.ok(html.includes('zeroTouchVaultForm'));
+
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const lines = mainJs.split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    assert.equal(
+      /\.rpc\([^)]*\)\.catch\(/.test(line),
+      false,
+      `src/main.js:${idx + 1} no debe encadenar .catch() sobre supabase.rpc()`
+    );
+  });
+});

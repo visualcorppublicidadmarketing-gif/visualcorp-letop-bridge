@@ -499,6 +499,34 @@
             </div>
           </div>
 
+          <!-- Bóveda 1-Clic (Credenciales SMB y RustDesk para toda la flota) -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Bóveda 1-Clic (Discos SMB y Control Remoto RustDesk)</h2>
+                <p class="card-desc">Guarda una sola vez usuario/clave del servidor de archivos y contraseña de RustDesk; todas las PCs vinculadas las aplican en 1 clic.</p>
+              </div>
+              <span id="vaultStatusPill" class="pill pill-neutral">Sin configurar</span>
+            </div>
+            <form id="zeroTouchVaultForm" class="form-row-inline" novalidate>
+              <label class="field-group">
+                <span>Usuario Windows / SMB (servidor W:)</span>
+                <input id="vaultSmbUserInput" type="text" class="input input-compact" placeholder="Ej. Esteban" maxlength="120" autocomplete="off" />
+              </label>
+              <label class="field-group">
+                <span>Contraseña SMB (dejar vacío para conservar)</span>
+                <input id="vaultSmbPassInput" type="password" class="input input-compact" placeholder="Contraseña carpeta W:" maxlength="128" autocomplete="new-password" />
+              </label>
+              <label class="field-group">
+                <span>Contraseña RustDesk flota (desatendida)</span>
+                <input id="vaultRustdeskPassInput" type="password" class="input input-compact" placeholder="Clave única para controlar PCs" maxlength="128" autocomplete="new-password" />
+              </label>
+              <div class="form-actions">
+                <button id="saveVaultSecretsBtn" type="submit" class="btn btn-cyan btn-sm">Guardar en Bóveda</button>
+              </div>
+            </form>
+          </div>
+
           <!-- Resumen Ejecutivo Admin en vivo (POS + Cola de Artes + Flota) -->
           <div class="glass-card">
             <div class="card-head">
@@ -1784,10 +1812,17 @@
             </div>
 
             <div class="remote-office-auto-row">
+              <button id="oneClickSetupPcBtn" type="button" class="btn btn-primary">Configurar esta PC en 1 Clic</button>
               <button id="autoConnectTailscaleBtn" type="button" class="btn btn-cyan">Conectar automáticamente (sin PIN)</button>
-              <p class="card-desc">Se ejecuta en automático al emparejar esta PC. Usa el botón solo si acabas de instalar Tailscale o necesitas forzar reconexión.</p>
+              <button id="migrateTailnetBtn" type="button" class="btn btn-ghost btn-sm">Migrar Tailnet (forzar cambio)</button>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;">
+                <input id="oneClickIncludeRustdeskCheckbox" type="checkbox" checked />
+                <span>Instalar/activar RustDesk Direct IP</span>
+              </label>
             </div>
+            <p class="card-desc">El botón <strong>Configurar esta PC en 1 Clic</strong> conecta Tailscale sin pedir login, aplica la credencial SMB desde Vault, monta W: y prepara soporte remoto.</p>
             <p id="remoteOfficeFeedback" class="card-desc" role="status" aria-live="polite"></p>
+            <ul id="oneClickSetupSteps" class="one-click-steps hidden"></ul>
             <details class="remote-office-alternatives">
               <summary>Otras formas de conexión (PIN manual, correo o Auth Key)</summary>
               <form id="remoteOfficePinForm" class="remote-office-form" novalidate style="margin-bottom: 12px;">

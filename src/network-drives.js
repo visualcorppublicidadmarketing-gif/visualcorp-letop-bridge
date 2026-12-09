@@ -2,7 +2,7 @@ const os = require('node:os');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { withWindowsAuthKeyPipe } = require('./tailscale-key-pipe');
 
@@ -1147,6 +1147,143 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
   };
 }
 
+function sanitizeHostOrIp(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length > 253 || /[\r\n\s;|&`$"'<>]/.test(clean)) return '';
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)) return clean;
+  if (/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,251}$/.test(clean)) return clean;
+  return '';
+}
+
+function getRustDeskCliPath() {
+  if (process.platform !== 'win32') return '';
+  const candidates = [
+    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'RustDesk', 'rustdesk.exe'),
+    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'RustDesk', 'rustdesk.exe'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'RustDesk', 'rustdesk.exe'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // Ignore permission errors
+    }
+  }
+  return '';
+}
+
+function detectLocalRustDeskInstalled() {
+  return Boolean(getRustDeskCliPath());
+}
+
+function detectLocalParsecPeerId() {
+  if (process.platform !== 'win32') return '';
+  const candidates = [
+    process.env.APPDATA && path.join(process.env.APPDATA, 'Parsec', 'config.txt'),
+    process.env.PROGRAMDATA && path.join(process.env.PROGRAMDATA, 'Parsec', 'config.txt'),
+  ].filter(Boolean);
+  for (const cfgPath of candidates) {
+    try {
+      if (!fs.existsSync(cfgPath)) continue;
+      const content = fs.readFileSync(cfgPath, 'utf8');
+      const m = content.match(/(?:^|\r?\n)\s*(?:host_peer_id|peer_id|server_id)\s*=\s*([A-Za-z0-9_-]{4,64})/i);
+      if (m && m[1]) return m[1].trim();
+    } catch {
+      // Ignore unreadable Parsec config
+    }
+  }
+  return '';
+}
+
+function buildRustDeskProvisionScript({ password = '' } = {}) {
+  const cleanPass = String(password || '').replace(/[\r\n]/g, '').slice(0, 128);
+  const lines = [
+    `$ErrorActionPreference = 'Continue'`,
+    `$rdPaths = @("$env:ProgramFiles\\RustDesk\\rustdesk.exe", "\${env:ProgramFiles(x86)}\\RustDesk\\rustdesk.exe", "$env:LOCALAPPDATA\\Programs\\RustDesk\\rustdesk.exe")`,
+    `$rd = $rdPaths | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1`,
+    `if (-not $rd) {`,
+    `  Write-Output 'Instalando RustDesk vía WinGet...'`,
+    `  winget install --id RustDesk.RustDesk --exact --silent --accept-package-agreements --accept-source-agreements | Out-Null`,
+    `  Start-Sleep -Seconds 3`,
+    `  $rd = $rdPaths | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1`,
+    `}`,
+    `try {`,
+    `  $ruleName = 'VisualCorp-RustDesk-Tailscale'`,
+    `  if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {`,
+    `    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort 21118 -RemoteAddress '100.64.0.0/10' -Action Allow | Out-Null`,
+    `  }`,
+    `} catch {}`,
+    `$cfgDir = "$env:ProgramData\\RustDesk\\config"`,
+    `if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }`,
+    `$toml = Join-Path $cfgDir 'RustDesk2.toml'`,
+    `$cur = if (Test-Path $toml) { Get-Content $toml -Raw } else { '' }`,
+    `if ($cur -notmatch "direct-server\\s*=\\s*'Y'") {`,
+    `  if ($cur -match "direct-server\\s*=") { $cur = $cur -replace "direct-server\\s*=\\s*'[^']*'", "direct-server = 'Y'" }`,
+    `  else { $cur = ($cur.TrimEnd() + "\`ndirect-server = 'Y'\`n").TrimStart() }`,
+    `  Set-Content -Path $toml -Value $cur -Encoding UTF8`,
+    `}`,
+  ];
+  if (cleanPass) {
+    lines.push(
+      `if ($rd) { & $rd --password ${psSingleQuote(cleanPass)} | Out-Null }`
+    );
+  }
+  lines.push(
+    `try { Start-Service -Name 'RustDesk' -ErrorAction SilentlyContinue } catch {}`,
+    `if ($rd) { Write-Output "RustDesk listo (Direct IP Tailscale 100.64.0.0/10): $rd" } else { Write-Output "RustDesk aún no encontrado tras winget." }`
+  );
+  return lines.join('\n');
+}
+
+async function launchRustDeskDirect({ ip, password = '' } = {}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'RustDesk solo está disponible en Windows.' };
+  }
+  const cleanIp = sanitizeHostOrIp(ip);
+  if (!cleanIp) return { ok: false, message: 'IP o host destino inválido para RustDesk.' };
+  const exe = getRustDeskCliPath();
+  if (!exe) {
+    return { ok: false, missingApp: true, message: 'RustDesk no está instalado en esta PC Admin. Instálalo en Red y Paquetes → RustDesk.' };
+  }
+  const args = ['--connect', cleanIp];
+  const cleanPass = String(password || '').replace(/[\r\n]/g, '').slice(0, 128);
+  if (cleanPass) {
+    args.push('--password', cleanPass);
+  }
+  const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  child.unref();
+  return { ok: true, message: `Abriendo control remoto RustDesk hacia ${cleanIp}...` };
+}
+
+function launchWindowsRdp({ ip } = {}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Escritorio remoto RDP solo está disponible en Windows.' };
+  }
+  const cleanIp = sanitizeHostOrIp(ip);
+  if (!cleanIp) return { ok: false, message: 'IP o host destino inválido para RDP.' };
+  const child = spawn('mstsc.exe', [`/v:${cleanIp}`], { detached: true, stdio: 'ignore', windowsHide: false });
+  child.unref();
+  return { ok: true, message: `Abriendo Escritorio Remoto (RDP) hacia ${cleanIp}...` };
+}
+
+function resolveParsecLaunchTarget({ peerId } = {}) {
+  const cleanPeer = String(peerId || '').trim();
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(cleanPeer)) {
+    return { ok: false, message: 'Peer ID de Parsec inválido o no reportado por esa PC.' };
+  }
+  const url = `parsec://peer_id=${cleanPeer}`;
+  const exeCandidates = process.platform === 'win32'
+    ? [
+        process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Parsec', 'parsecd.exe'),
+        process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Parsec', 'parsecd.exe'),
+      ].filter(Boolean)
+    : [];
+  const exe = exeCandidates.find((p) => {
+    try { return fs.existsSync(p); } catch { return false; }
+  }) || '';
+  return { ok: true, peerId: cleanPeer, url, exe };
+}
+
 module.exports = {
   ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
@@ -1183,4 +1320,11 @@ module.exports = {
   mountSmbShortcut,
   mountSmbDriveSmart,
   unmountSmbDrive,
+  getRustDeskCliPath,
+  detectLocalRustDeskInstalled,
+  detectLocalParsecPeerId,
+  buildRustDeskProvisionScript,
+  launchRustDeskDirect,
+  launchWindowsRdp,
+  resolveParsecLaunchTarget,
 };

@@ -106,6 +106,16 @@
     posSuiteReloadBtn: document.getElementById('posSuiteReloadBtn'),
     adminSuiteEmbedHost: document.getElementById('adminSuiteEmbedHost'),
     adminSuiteReloadBtn: document.getElementById('adminSuiteReloadBtn'),
+    zeroTouchVaultForm: document.getElementById('zeroTouchVaultForm'),
+    vaultSmbUserInput: document.getElementById('vaultSmbUserInput'),
+    vaultSmbPassInput: document.getElementById('vaultSmbPassInput'),
+    vaultRustdeskPassInput: document.getElementById('vaultRustdeskPassInput'),
+    saveVaultSecretsBtn: document.getElementById('saveVaultSecretsBtn'),
+    vaultStatusPill: document.getElementById('vaultStatusPill'),
+    oneClickSetupPcBtn: document.getElementById('oneClickSetupPcBtn'),
+    migrateTailnetBtn: document.getElementById('migrateTailnetBtn'),
+    oneClickIncludeRustdeskCheckbox: document.getElementById('oneClickIncludeRustdeskCheckbox'),
+    oneClickSetupSteps: document.getElementById('oneClickSetupSteps'),
     viewPanes: Array.from(document.querySelectorAll('.view-pane')),
     navAlertDot: document.getElementById('navAlertDot'),
     navMaintDot: document.getElementById('navMaintDot'),
@@ -4485,11 +4495,17 @@
       if (remoteOfficeBusy) return;
       remoteOfficeBusy = true;
       if (els.autoConnectTailscaleBtn) els.autoConnectTailscaleBtn.disabled = true;
+      if (els.oneClickSetupPcBtn) els.oneClickSetupPcBtn.disabled = true;
+      if (els.migrateTailnetBtn) els.migrateTailnetBtn.disabled = true;
       if (els.connectRemoteOfficeBtn) els.connectRemoteOfficeBtn.disabled = true;
       if (els.connectRemoteOfficePinBtn) els.connectRemoteOfficePinBtn.disabled = true;
       els.remoteOfficeStatusPill.className = 'pill pill-amber';
       els.remoteOfficeStatusPill.textContent = 'Conectando…';
-      els.remoteOfficeFeedback.textContent = 'Verificando la red y la conexión automática a Tailscale…';
+      els.remoteOfficeFeedback.textContent = 'Verificando Tailscale, credenciales Vault y discos de red…';
+      if (els.oneClickSetupSteps) {
+        els.oneClickSetupSteps.classList.add('hidden');
+        els.oneClickSetupSteps.replaceChildren();
+      }
       try {
         const res = await connect();
         if (res?.state) renderState(res.state);
@@ -4497,6 +4513,17 @@
         els.remoteOfficeStatusPill.className = `pill ${res?.ok && !disksPending ? 'pill-green' : 'pill-amber'}`;
         els.remoteOfficeStatusPill.textContent = !res?.ok ? 'Pendiente' : disksPending ? 'Discos pendientes' : 'Conectado';
         els.remoteOfficeFeedback.textContent = res?.message || 'No se recibió el estado de la conexión.';
+        if (els.oneClickSetupSteps && Array.isArray(res?.steps) && res.steps.length) {
+          const frag = document.createDocumentFragment();
+          for (const st of res.steps) {
+            const li = document.createElement('li');
+            li.className = st.ok ? 'is-ok' : 'is-warn';
+            li.textContent = `${st.ok ? '✓' : '⚠'} ${st.message}`;
+            frag.appendChild(li);
+          }
+          els.oneClickSetupSteps.replaceChildren(frag);
+          els.oneClickSetupSteps.classList.remove('hidden');
+        }
         await refreshNetworkOverview().catch(() => {});
       } catch {
         els.remoteOfficeStatusPill.textContent = 'Pendiente';
@@ -4504,10 +4531,23 @@
       } finally {
         remoteOfficeBusy = false;
         if (els.autoConnectTailscaleBtn) els.autoConnectTailscaleBtn.disabled = false;
+        if (els.oneClickSetupPcBtn) els.oneClickSetupPcBtn.disabled = false;
+        if (els.migrateTailnetBtn) els.migrateTailnetBtn.disabled = false;
         if (els.connectRemoteOfficeBtn) els.connectRemoteOfficeBtn.disabled = false;
         if (els.connectRemoteOfficePinBtn) els.connectRemoteOfficePinBtn.disabled = false;
       }
     }
+
+    els.oneClickSetupPcBtn?.addEventListener('click', () => {
+      if (remoteOfficeBusy || !window.letopBridge?.oneClickSetup) return;
+      const includeRustDesk = Boolean(els.oneClickIncludeRustdeskCheckbox?.checked);
+      void runRemoteOfficeConnection(() => window.letopBridge.oneClickSetup({ forceMigrate: false, includeRustDesk }));
+    });
+
+    els.migrateTailnetBtn?.addEventListener('click', () => {
+      if (remoteOfficeBusy || !window.letopBridge?.oneClickSetup) return;
+      void runRemoteOfficeConnection(() => window.letopBridge.oneClickSetup({ forceMigrate: true, includeRustDesk: false }));
+    });
 
     els.autoConnectTailscaleBtn?.addEventListener('click', () => {
       if (remoteOfficeBusy || !window.letopBridge?.autoConnectTailscale) return;
@@ -6610,6 +6650,7 @@
     populateAdminPackageAndTargetSelects(nodes);
     void refreshAdminExecutiveSummary();
     void refreshRemoteScriptsHistory();
+    void refreshZeroTouchVaultStatus();
 
     if (!nodes.length) {
       const empty = document.createElement('div');
@@ -6728,6 +6769,75 @@
         });
         remoteBar.appendChild(restartBtn);
 
+        if ((node.tailscaleIp || node.lanIp) && window.letopBridge?.launchRemoteDesktop) {
+          const rdBtn = document.createElement('button');
+          rdBtn.type = 'button';
+          rdBtn.className = 'btn btn-cyan btn-sm';
+          rdBtn.textContent = 'Controlar PC';
+          rdBtn.title = 'Controlar escritorio en vivo vía RustDesk Direct IP';
+          rdBtn.addEventListener('click', async () => {
+            rdBtn.disabled = true;
+            try {
+              const res = await window.letopBridge.launchRemoteDesktop({
+                mode: 'rustdesk',
+                tailscaleIp: node.tailscaleIp,
+                lanIp: node.lanIp,
+              });
+              showToast(res?.message || (res?.ok ? 'Abriendo RustDesk...' : 'No se pudo abrir RustDesk.'), res?.ok ? 'success' : 'error');
+            } finally {
+              rdBtn.disabled = false;
+            }
+          });
+          remoteBar.appendChild(rdBtn);
+
+          const rdpBtn = document.createElement('button');
+          rdpBtn.type = 'button';
+          rdpBtn.className = 'btn btn-ghost btn-sm';
+          rdpBtn.textContent = 'RDP';
+          rdpBtn.addEventListener('click', async () => {
+            const res = await window.letopBridge.launchRemoteDesktop({
+              mode: 'rdp',
+              tailscaleIp: node.tailscaleIp,
+              lanIp: node.lanIp,
+            });
+            showToast(res?.message || (res?.ok ? 'Abriendo RDP...' : 'No se pudo abrir RDP.'), res?.ok ? 'success' : 'error');
+          });
+          remoteBar.appendChild(rdpBtn);
+        }
+
+        if (!node.rustdeskInstalled && window.letopBridge?.provisionRemoteRustDesk) {
+          const instRdBtn = document.createElement('button');
+          instRdBtn.type = 'button';
+          instRdBtn.className = 'btn btn-ghost btn-sm';
+          instRdBtn.textContent = 'Instalar RustDesk';
+          instRdBtn.addEventListener('click', async () => {
+            instRdBtn.disabled = true;
+            try {
+              const res = await window.letopBridge.provisionRemoteRustDesk({ targetDeviceId: node.deviceId });
+              showToast(res?.message || (res?.ok ? 'Aprovisionamiento enviado.' : 'Error enviando RustDesk.'), res?.ok ? 'success' : 'error');
+              if (res?.ok) void refreshRemoteScriptsHistory();
+            } finally {
+              instRdBtn.disabled = false;
+            }
+          });
+          remoteBar.appendChild(instRdBtn);
+        }
+
+        if (node.parsecPeerId && window.letopBridge?.launchRemoteDesktop) {
+          const parsecBtn = document.createElement('button');
+          parsecBtn.type = 'button';
+          parsecBtn.className = 'btn btn-ghost btn-sm';
+          parsecBtn.textContent = 'Parsec';
+          parsecBtn.addEventListener('click', async () => {
+            const res = await window.letopBridge.launchRemoteDesktop({
+              mode: 'parsec',
+              parsecPeerId: node.parsecPeerId,
+            });
+            showToast(res?.message || (res?.ok ? 'Abriendo Parsec...' : 'No se pudo abrir Parsec.'), res?.ok ? 'success' : 'error');
+          });
+          remoteBar.appendChild(parsecBtn);
+        }
+
         const linkedPrinter = printers.find((p) => p.deviceId === node.deviceId);
         if (linkedPrinter) {
           for (const [actKey, label] of [['capture_screenshot', 'Ver pantalla'], ['bridge_diagnostics', 'Diagnosticar']]) {
@@ -6819,6 +6929,23 @@
       frag.appendChild(card);
     }
     els.fleetTowerGrid.replaceChildren(frag);
+  }
+
+  async function refreshZeroTouchVaultStatus() {
+    if (!els.vaultStatusPill || !window.letopBridge?.getZeroTouchStatus) return;
+    const res = await window.letopBridge.getZeroTouchStatus().catch(() => null);
+    if (!res?.ok) {
+      els.vaultStatusPill.className = 'pill pill-neutral';
+      els.vaultStatusPill.textContent = 'Sin conexión Vault';
+      return;
+    }
+    if (els.vaultSmbUserInput && !els.vaultSmbUserInput.value && res.smbUsername) {
+      els.vaultSmbUserInput.value = res.smbUsername;
+    }
+    const smbOk = Boolean(res.hasSmbCredential);
+    const rdOk = Boolean(res.hasRustdeskPassword);
+    els.vaultStatusPill.className = smbOk && rdOk ? 'pill pill-success' : (smbOk || rdOk ? 'pill pill-amber' : 'pill pill-neutral');
+    els.vaultStatusPill.textContent = `SMB ${smbOk ? '✓' : '—'} · RustDesk ${rdOk ? '✓' : '—'}`;
   }
 
   const REMOTE_SCRIPT_PRESETS = {
@@ -7313,6 +7440,33 @@
     });
     els.fleetTowerRefreshBtn?.addEventListener('click', () => {
       void refreshFleetTower();
+    });
+    els.zeroTouchVaultForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!window.letopBridge?.saveZeroTouchSecrets) return;
+      const smbUsername = els.vaultSmbUserInput?.value?.trim() || '';
+      const smbPassword = els.vaultSmbPassInput?.value || '';
+      const rustdeskPassword = els.vaultRustdeskPassInput?.value || '';
+      if (!smbUsername && !smbPassword && !rustdeskPassword) {
+        showToast('Ingresa al menos un usuario SMB o una contraseña para guardar en Vault.', 'error');
+        return;
+      }
+      if (els.saveVaultSecretsBtn) els.saveVaultSecretsBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.saveZeroTouchSecrets({
+          smbUsername,
+          smbPassword,
+          rustdeskPassword,
+        });
+        if (res?.ok) {
+          if (els.vaultSmbPassInput) els.vaultSmbPassInput.value = '';
+          if (els.vaultRustdeskPassInput) els.vaultRustdeskPassInput.value = '';
+          void refreshZeroTouchVaultStatus();
+        }
+        showToast(res?.message || (res?.ok ? 'Guardado en Bóveda.' : 'No se pudo guardar.'), res?.ok ? 'success' : 'error');
+      } finally {
+        if (els.saveVaultSecretsBtn) els.saveVaultSecretsBtn.disabled = false;
+      }
     });
     els.adminExecRefreshBtn?.addEventListener('click', () => {
       void refreshAdminExecutiveSummary();

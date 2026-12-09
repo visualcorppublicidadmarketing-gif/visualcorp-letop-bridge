@@ -57,6 +57,13 @@ const {
   mountSmbDrive,
   mountSmbDriveSmart,
   unmountSmbDrive,
+  saveSmbCredentialLocal,
+  detectLocalRustDeskInstalled,
+  detectLocalParsecPeerId,
+  buildRustDeskProvisionScript,
+  launchRustDeskDirect,
+  launchWindowsRdp,
+  resolveParsecLaunchTarget,
 } = require('./network-drives');
 const {
   APPROVED_PACKAGES,
@@ -8639,8 +8646,8 @@ function bootstrap() {
     return runTailscalePinFlow((deps) => joinTailscaleWithPin(pin, deps));
   }
 
-  function connectRemoteOfficeAuto() {
-    return runTailscalePinFlow((deps) => autoJoinTailscale(deps));
+  function connectRemoteOfficeAuto({ forceMigrate = false } = {}) {
+    return runTailscalePinFlow((deps) => autoJoinTailscale(deps, { forceMigrate }));
   }
 
   async function autoEnrollTailscaleInBackground(epoch = connectionEpoch) {
@@ -11413,6 +11420,8 @@ function bootstrap() {
             diskFreeGb: tel.disk_free_gb ?? null,
             diskFreePercent: tel.disk_free_percent ?? null,
             bridgeVersion: tel.bridge_version || '',
+            rustdeskInstalled: Boolean(tel.rustdesk_installed),
+            parsecPeerId: String(tel.parsec_peer_id || ''),
             updatedAt,
             online,
             printers: targetsByDevice.get(dev.id) || [],
@@ -11794,6 +11803,157 @@ function bootstrap() {
         return { ok: false, message: error.message };
       }
     });
+
+    ipcMain.handle('bridge:admin-get-zero-touch-status', async () => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId)) {
+          return { ok: false, message: 'Sin conexión a organización en Supabase.' };
+        }
+        const { data, error } = await supabaseClient.rpc('get_fleet_zero_touch_status', {
+          p_organization_id: config.organizationId,
+        });
+        if (error) return { ok: false, message: error.message };
+        return data || { ok: false };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-save-zero-touch-secrets', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId)) {
+          return { ok: false, message: 'Sin conexión a organización en Supabase.' };
+        }
+        const { data, error } = await supabaseClient.rpc('admin_save_fleet_zero_touch_secrets', {
+          p_organization_id: config.organizationId,
+          p_smb_username: payload?.smbUsername ?? null,
+          p_smb_password: payload?.smbPassword || null,
+          p_rustdesk_password: payload?.rustdeskPassword || null,
+        });
+        if (error) return { ok: false, message: error.message };
+        return { ok: true, message: 'Credenciales 1-Clic guardadas de forma cifrada en Supabase Vault.', ...(data || {}) };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:launch-remote-desktop', async (_event, payload = {}) => {
+      try {
+        const mode = String(payload?.mode || 'rustdesk').trim().toLowerCase();
+        const ip = String(payload?.tailscaleIp || payload?.lanIp || '').trim();
+        if (mode === 'rdp') {
+          return launchWindowsRdp({ ip });
+        }
+        if (mode === 'parsec') {
+          const target = resolveParsecLaunchTarget({ peerId: payload?.parsecPeerId });
+          if (!target.ok) return target;
+          if (target.url && /^parsec:\/\/peer_id=[A-Za-z0-9_-]{4,64}$/i.test(target.url)) {
+            await shell.openExternal(target.url);
+            return { ok: true, message: `Abriendo Parsec (${target.peerId})...` };
+          }
+          return { ok: false, message: 'No se pudo construir enlace Parsec.' };
+        }
+        const bundle = await fetchZeroTouchBundle();
+        return await launchRustDeskDirect({ ip, password: bundle?.rustdeskPassword || '' });
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-provision-rustdesk', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const targetDeviceId = String(payload?.targetDeviceId || '').trim();
+        if (targetDeviceId !== 'ALL' && !isUuid(targetDeviceId)) {
+          return { ok: false, message: 'Selecciona una PC válida.' };
+        }
+        const { data: userData } = await supabaseClient.auth.getUser();
+        const userId = userData?.user?.id || '';
+        if (!isUuid(userId)) {
+          return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes.' };
+        }
+        const bundle = await fetchZeroTouchBundle();
+        const scriptBody = buildRustDeskProvisionScript({ password: bundle?.rustdeskPassword || '' });
+        const requesterName = String(
+          config.operatorName || userData?.user?.user_metadata?.full_name || userData?.user?.email || 'Admin'
+        ).slice(0, 80);
+        const { data, error } = await supabaseClient
+          .from('fleet_remote_scripts')
+          .insert({
+            organization_id: config.organizationId,
+            branch_id: config.branchId,
+            target_device_id: targetDeviceId,
+            title: 'Instalar y configurar RustDesk Direct IP (Tailscale)',
+            shell: 'powershell',
+            script_body: scriptBody,
+            run_as_admin: true,
+            timeout_seconds: 120,
+            status: 'pending',
+            requested_by: userId,
+            requested_by_name: requesterName,
+          })
+          .select('id,status,created_at')
+          .single();
+        if (error) return { ok: false, message: error.message };
+        return {
+          ok: true,
+          script: data,
+          message: 'Aprovisionamiento de RustDesk enviado (se instala y configura solo por Tailscale).',
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:run-one-click-setup', async (_event, payload = {}) => {
+      const steps = [];
+      try {
+        const forceMigrate = Boolean(payload?.forceMigrate);
+        const includeRustDesk = Boolean(payload?.includeRustDesk);
+
+        const tsRes = await connectRemoteOfficeAuto({ forceMigrate });
+        steps.push({ step: 'tailscale', ok: Boolean(tsRes?.ok), message: tsRes?.message || 'Tailscale verificado.' });
+
+        const bundle = await fetchZeroTouchBundle();
+        if (bundle?.ok && bundle.smbUsername && bundle.smbPassword) {
+          steps.push({ step: 'vault', ok: true, message: `Credenciales SMB (${bundle.smbUsername}) aplicadas desde Vault.` });
+        } else {
+          steps.push({ step: 'vault', ok: false, message: 'Sin contraseña SMB en Vault (se usarán sesiones Windows locales).' });
+        }
+
+        if (includeRustDesk) {
+          const rdScript = buildRustDeskProvisionScript({ password: bundle?.rustdeskPassword || '' });
+          const rdRes = await executeRemoteScript({
+            shell: 'powershell',
+            scriptBody: rdScript,
+            timeoutSeconds: 120,
+          }).catch((e) => ({ ok: false, exitCode: -1, stderr: e?.message || 'Error' }));
+          steps.push({
+            step: 'rustdesk',
+            ok: Boolean(rdRes?.ok),
+            message: rdRes?.ok ? 'RustDesk listo en modo Direct IP (Tailscale).' : (rdRes?.stderr || 'RustDesk no pudo instalarse ahora.'),
+          });
+        }
+
+        if (config.artQueueDirPath && artQueueWorker && typeof artQueueWorker.scanNow === 'function') {
+          try {
+            await artQueueWorker.scanNow({ reason: 'one-click-setup' });
+          } catch {}
+        }
+        await syncFleetDeviceTelemetry(connectionEpoch).catch(() => {});
+
+        return {
+          ok: Boolean(tsRes?.ok),
+          steps,
+          message: tsRes?.message || 'Configuración 1-Clic completada.',
+          state: getSnapshot(),
+        };
+      } catch (error) {
+        return { ok: false, steps, message: error.message, state: getSnapshot() };
+      }
+    });
   }
 
   async function fetchFleetPeersTelemetry() {
@@ -11890,19 +12050,47 @@ function bootstrap() {
     return res;
   }
 
+  async function fetchZeroTouchBundle() {
+    if (!supabaseClient || !isUuid(config.organizationId)) return null;
+    try {
+      const { data, error } = await supabaseClient.rpc('get_fleet_provisioning_bundle_for_bridge', {
+        p_organization_id: config.organizationId,
+        p_branch_id: isUuid(config.branchId) ? config.branchId : null,
+      });
+      if (error || !data?.ok) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
   async function autoMountCloudShares({ includeManual = false, verifiedTailnet = null, isCurrent = () => true } = {}) {
     if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
       return { ok: false, mounted: 0, message: 'Sin conexión activa a Visual Corp Suite.' };
     }
-    const [shares, activeMappings, tailscale, network] = await Promise.all([
+    const [shares, activeMappings, tailscale, network, bundle] = await Promise.all([
       fetchCloudNetworkShares(),
       listActiveSmbMappings(),
       getTailscaleStatus(),
       Promise.resolve(detectLocalNetworkSummary()),
+      fetchZeroTouchBundle(),
     ]);
     const candidates = shares.filter((share) => includeManual || share.auto_mount);
     const hasLan = Array.isArray(network?.lanIps) && network.lanIps.length > 0;
     const preferTailscale = Boolean(verifiedTailnet) || (!hasLan && Boolean(tailscale?.online));
+
+    const vaultUser = String(bundle?.smbUsername || '').trim();
+    const vaultPass = typeof bundle?.smbPassword === 'string' ? bundle.smbPassword : '';
+    if (vaultUser && vaultPass) {
+      const uniqueHosts = [...new Set(candidates.flatMap((s) => [s.lan_host, s.tailscale_host]).filter(Boolean))];
+      for (const host of uniqueHosts) {
+        try {
+          await saveSmbCredentialLocal(host, vaultUser, vaultPass);
+        } catch {
+          // Non-fatal credential cache error
+        }
+      }
+    }
 
     if (verifiedTailnet) {
       const verifiedStatus = await getTailscaleEnrollmentStatus();
@@ -11956,7 +12144,12 @@ function bootstrap() {
           await unmountSmbDrive(already.letter).catch(() => {});
         }
       }
-      const res = await mountResolvedCloudShare(share, { preferTailscale: effectivePreferTailscale, verifiedTailnet });
+      const res = await mountResolvedCloudShare(share, {
+        preferTailscale: effectivePreferTailscale,
+        verifiedTailnet,
+        username: vaultUser,
+        password: vaultPass,
+      });
       if (res.ok) {
         if (res.alreadyMounted) skipped += 1;
         else mounted += 1;
@@ -12021,6 +12214,8 @@ function bootstrap() {
         disk_free_percent: systemDrive ? systemDrive.freePercent : null,
         uptime_seconds: Math.max(0, Math.round(Number(metrics?.uptimeSeconds || 0))),
         bridge_version: app ? app.getVersion() : '2.11.0',
+        rustdesk_installed: detectLocalRustDeskInstalled(),
+        parsec_peer_id: detectLocalParsecPeerId(),
         mounted_drives: activeMappings.slice(0, 24).map((m) => ({
           letter: m.letter,
           uncPath: m.uncPath,
@@ -12030,6 +12225,17 @@ function bootstrap() {
       const { error } = await supabaseClient
         .from('fleet_device_telemetry')
         .upsert(payload, { onConflict: 'device_id' });
+      if (!error && payload.lan_ip && payload.tailscale_ip) {
+        try {
+          await supabaseClient.rpc('auto_sync_share_tailscale_host', {
+            p_organization_id: config.organizationId,
+            p_lan_ip: payload.lan_ip,
+            p_tailscale_ip: payload.tailscale_ip,
+          });
+        } catch {
+          // Non-fatal share host auto-sync
+        }
+      }
       return !error;
     } catch {
       return false;

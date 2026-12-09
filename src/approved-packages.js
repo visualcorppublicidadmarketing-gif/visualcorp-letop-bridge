@@ -37,6 +37,13 @@ const APPROVED_PACKAGES = Object.freeze([
     description: 'Acceso remoto de baja latencia para estaciones de diseño y RIP.',
   },
   {
+    id: 'rustdesk',
+    name: 'RustDesk',
+    wingetId: 'RustDesk.RustDesk',
+    category: 'Remoto',
+    description: 'Escritorio remoto open-source Direct IP sobre Tailscale sin licencias.',
+  },
+  {
     id: 'raycast',
     name: 'Raycast',
     wingetId: 'Raycast.Raycast',

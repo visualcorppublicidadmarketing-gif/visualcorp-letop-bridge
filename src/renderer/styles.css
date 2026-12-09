@@ -3464,3 +3464,23 @@ code {
   gap: 6px;
   min-width: 0;
 }
+
+.one-click-steps {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(7, 9, 15, 0.55);
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.one-click-steps li.is-ok {
+  color: #6ee7b7;
+}
+
+.one-click-steps li.is-warn {
+  color: #fcd34d;
+}

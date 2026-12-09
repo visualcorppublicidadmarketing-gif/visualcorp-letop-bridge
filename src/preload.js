@@ -208,4 +208,9 @@ contextBridge.exposeInMainWorld('vcBridge', {
   listAdminRemoteScripts: () => ipcRenderer.invoke('bridge:admin-list-remote-scripts'),
   dispatchAdminPackage: (payload) => ipcRenderer.invoke('bridge:admin-dispatch-package', payload),
   updateDeviceAssignment: (payload) => ipcRenderer.invoke('bridge:admin-update-device-assignment', payload),
+  oneClickSetup: (payload) => ipcRenderer.invoke('bridge:run-one-click-setup', payload),
+  getZeroTouchStatus: () => ipcRenderer.invoke('bridge:admin-get-zero-touch-status'),
+  saveZeroTouchSecrets: (payload) => ipcRenderer.invoke('bridge:admin-save-zero-touch-secrets', payload),
+  launchRemoteDesktop: (payload) => ipcRenderer.invoke('bridge:launch-remote-desktop', payload),
+  provisionRemoteRustDesk: (payload) => ipcRenderer.invoke('bridge:admin-provision-rustdesk', payload),
 });
