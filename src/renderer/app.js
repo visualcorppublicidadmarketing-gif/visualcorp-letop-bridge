@@ -5668,6 +5668,9 @@
     title.textContent = `Alertas de cola e impresiones (${urgentOrOverdue.length} urgentes/esperando · ${unreadNotifs.length} avisos nuevos)`;
     head.appendChild(title);
 
+    const headActions = document.createElement('div');
+    headActions.className = 'art-alerts-head-actions';
+
     if (unreadNotifs.length && window.letopBridge?.markArtNotificationsRead) {
       const markBtn = document.createElement('button');
       markBtn.type = 'button';
@@ -5677,11 +5680,26 @@
         await window.letopBridge.markArtNotificationsRead(unreadNotifs.map((n) => n.id));
         void refreshArtQueue({ scanNow: false });
       });
-      head.appendChild(markBtn);
+      headActions.appendChild(markBtn);
     }
 
+    let isCollapsed = false;
+    try {
+      isCollapsed = localStorage.getItem('vc_art_alerts_collapsed') === '1';
+    } catch {
+      isCollapsed = false;
+    }
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'btn btn-ghost btn-sm';
+    collapseBtn.setAttribute('aria-expanded', String(!isCollapsed));
+    collapseBtn.textContent = isCollapsed ? 'Expandir ▸' : 'Minimizar ▾';
+    headActions.appendChild(collapseBtn);
+    head.appendChild(headActions);
+
     const list = document.createElement('div');
-    list.className = 'art-alerts-list';
+    list.className = isCollapsed ? 'art-alerts-list hidden' : 'art-alerts-list';
     for (const u of urgentOrOverdue.slice(0, 5)) {
       const chip = document.createElement('span');
       chip.className = 'art-alert-chip';
@@ -5695,6 +5713,18 @@
       chip.textContent = `${n.title}: ${n.message}`;
       list.appendChild(chip);
     }
+
+    collapseBtn.addEventListener('click', () => {
+      isCollapsed = !isCollapsed;
+      try {
+        localStorage.setItem('vc_art_alerts_collapsed', isCollapsed ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      list.classList.toggle('hidden', isCollapsed);
+      collapseBtn.setAttribute('aria-expanded', String(!isCollapsed));
+      collapseBtn.textContent = isCollapsed ? 'Expandir ▸' : 'Minimizar ▾';
+    });
 
     els.artQueueAlertsBar.replaceChildren(head, list);
     els.artQueueAlertsBar.classList.remove('hidden');
@@ -6633,6 +6663,88 @@
         metricsRow.appendChild(chip);
       }
       card.appendChild(metricsRow);
+
+      if (node.deviceId && window.letopBridge?.dispatchAdminRemoteScript) {
+        const remoteBar = document.createElement('div');
+        remoteBar.className = 'fleet-node-remote-actions';
+
+        const consoleBtn = document.createElement('button');
+        consoleBtn.type = 'button';
+        consoleBtn.className = 'btn btn-ghost btn-sm';
+        consoleBtn.textContent = 'Consola PS';
+        consoleBtn.addEventListener('click', () => {
+          if (els.remoteScriptTargetSelect) els.remoteScriptTargetSelect.value = node.deviceId;
+          els.remoteScriptBodyInput?.focus();
+          els.remoteScriptBodyInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        remoteBar.appendChild(consoleBtn);
+
+        const tsBtn = document.createElement('button');
+        tsBtn.type = 'button';
+        tsBtn.className = 'btn btn-ghost btn-sm';
+        tsBtn.textContent = 'Reconectar Tailscale';
+        tsBtn.addEventListener('click', async () => {
+          tsBtn.disabled = true;
+          try {
+            const res = await window.letopBridge.dispatchAdminRemoteScript({
+              targetDeviceId: node.deviceId,
+              shell: 'powershell',
+              title: 'Reconectar Tailscale y discos',
+              scriptBody: 'tailscale status; tailscale up --unattended; net use',
+            });
+            showToast(res?.message || (res?.ok ? 'Comando enviado a esta PC.' : 'No se pudo enviar.'), res?.ok ? 'success' : 'error');
+            if (res?.ok) void refreshRemoteScriptsHistory();
+          } finally {
+            tsBtn.disabled = false;
+          }
+        });
+        remoteBar.appendChild(tsBtn);
+
+        const restartBtn = document.createElement('button');
+        restartBtn.type = 'button';
+        restartBtn.className = 'btn btn-ghost btn-sm';
+        restartBtn.textContent = 'Reiniciar Control';
+        restartBtn.addEventListener('click', async () => {
+          restartBtn.disabled = true;
+          try {
+            const scriptBody = [
+              '$proc = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*Visual Corp Control*" } | Select-Object -First 1;',
+              '$exe = if ($proc -and $proc.Path) { $proc.Path } elseif (Test-Path "$env:LOCALAPPDATA\\Programs\\Visual Corp Control\\Visual Corp Control.exe") { "$env:LOCALAPPDATA\\Programs\\Visual Corp Control\\Visual Corp Control.exe" } else { "$env:LOCALAPPDATA\\Programs\\visualcorp-letop-bridge\\Visual Corp Control.exe" };',
+              'Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*Visual Corp Control*" } | Stop-Process -Force -ErrorAction SilentlyContinue;',
+              'Start-Sleep -Seconds 2;',
+              'if (Test-Path $exe) { Start-Process $exe; Write-Output "Reiniciado: $exe" } else { Write-Output "No se encontró ejecutable: $exe" }',
+            ].join(' ');
+            const res = await window.letopBridge.dispatchAdminRemoteScript({
+              targetDeviceId: node.deviceId,
+              shell: 'powershell',
+              title: 'Reiniciar Visual Corp Control (actualizar)',
+              scriptBody,
+            });
+            showToast(res?.message || (res?.ok ? 'Reinicio remoto enviado.' : 'No se pudo enviar.'), res?.ok ? 'success' : 'error');
+            if (res?.ok) void refreshRemoteScriptsHistory();
+          } finally {
+            restartBtn.disabled = false;
+          }
+        });
+        remoteBar.appendChild(restartBtn);
+
+        const linkedPrinter = printers.find((p) => p.deviceId === node.deviceId);
+        if (linkedPrinter) {
+          for (const [actKey, label] of [['capture_screenshot', 'Ver pantalla'], ['bridge_diagnostics', 'Diagnosticar']]) {
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = 'btn btn-ghost btn-sm';
+            pBtn.textContent = label;
+            pBtn.addEventListener('click', async () => {
+              selectedFleetTargetId = linkedPrinter.targetId;
+              renderFleetSelectedControls();
+              await sendSelectedFleetAction(actKey, pBtn);
+            });
+            remoteBar.appendChild(pBtn);
+          }
+        }
+        card.appendChild(remoteBar);
+      }
 
       if (node.deviceId && window.letopBridge?.updateDeviceAssignment) {
         const assignForm = document.createElement('form');

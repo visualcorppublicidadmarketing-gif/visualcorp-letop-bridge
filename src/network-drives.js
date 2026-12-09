@@ -435,31 +435,50 @@ async function getTailscaleEnrollmentStatus() {
   }
 }
 
-async function runTailscaleUp({ authKey = '' } = {}) {
+async function runTailscaleUp({ authKey = '', oauthTag = 'tag:visualcorp', forceReauth = false } = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'Tailscale CLI automático solo está disponible en Windows.' };
   }
   const cleanKey = authKey ? sanitizeTailscaleAuthKey(authKey) : '';
   if (authKey && !cleanKey) {
-    return { ok: false, message: 'Auth Key inválida. Debe iniciar con tskey-auth-...' };
+    return { ok: false, message: 'Auth Key inválida. Debe iniciar con tskey-auth-... o tskey-client-...' };
   }
+  const cleanTag = typeof oauthTag === 'string' && /^tag:[a-z0-9][a-z0-9-]{0,48}$/i.test(oauthTag.trim())
+    ? oauthTag.trim()
+    : 'tag:visualcorp';
   try {
     const options = { timeout: 27_000, windowsHide: true };
     const executable = getTailscaleCliPath();
     if (cleanKey) {
       if (!executable) throw new Error('Tailscale no está instalado en la ubicación de Windows.');
+      const args = ['up', `--auth-key=file:${'__PIPE__'}`, '--unattended', '--timeout=25s'];
+      if (cleanKey.startsWith('tskey-client-')) {
+        args.push(`--advertise-tags=${cleanTag}`);
+      }
+      if (forceReauth) {
+        args.push('--force-reauth');
+      }
       // Tailscale reads file: paths with os.ReadFile, including Windows named pipes.
-      await withWindowsAuthKeyPipe(cleanKey, (pipePath) => execFileAsync(executable,
-        ['up', `--auth-key=file:${pipePath}`, '--unattended', '--timeout=25s'], options));
+      await withWindowsAuthKeyPipe(cleanKey, (pipePath) => execFileAsync(
+        executable,
+        args.map((arg) => (arg.includes('__PIPE__') ? `--auth-key=file:${pipePath}` : arg)),
+        options
+      ));
     } else {
       await execFileAsync(executable || 'tailscale', ['up'], options);
     }
     return { ok: true, usedAuthKey: Boolean(cleanKey) };
-  } catch {
+  } catch (err) {
+    const detail = String(err?.stderr || err?.message || '')
+      .replace(/tskey-[A-Za-z0-9_-]+/g, 'tskey-***')
+      .trim()
+      .slice(0, 180);
     return {
       ok: false,
       usedAuthKey: Boolean(cleanKey),
-      message: 'Tailscale no pudo iniciar la conexión. Revisa el estado de la aplicación de Tailscale e inténtalo de nuevo.',
+      message: detail
+        ? `Tailscale no pudo iniciar la conexión: ${detail}`
+        : 'Tailscale no pudo iniciar la conexión. Revisa el estado de la aplicación de Tailscale e inténtalo de nuevo.',
     };
   } finally {
     invalidateTailscaleCache();

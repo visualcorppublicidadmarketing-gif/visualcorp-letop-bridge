@@ -3450,3 +3450,17 @@ code {
   padding-top: 6px;
   border-top: 1px dashed rgba(255, 255, 255, 0.1);
 }
+
+.art-alerts-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fleet-node-remote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}

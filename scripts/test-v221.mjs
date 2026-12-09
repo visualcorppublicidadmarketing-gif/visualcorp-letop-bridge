@@ -86,6 +86,38 @@ test('v2.21.0: view-modes expone pos-suite y admin-suite correctamente', () => {
   assert.ok(operacionGroup && operacionGroup.views.includes('admin-suite'));
 });
 
+import tailscalePinApi from '../src/tailscale-pin.js';
+
+test('v2.22.0: requestTailscalePin acepta llaves tskey-client- con oauthTag', async () => {
+  const res = await tailscalePinApi.requestTailscalePin({
+    projectUrl: 'https://example.supabase.co',
+    apikey: 'anon',
+    token: 'jwt',
+    body: { action: 'auto_enroll', deviceId: 'dev-1' },
+    request: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tailnetDnsSuffix: 'tailf81161.ts.net',
+        authKey: 'tskey-client-synthetic-oauth-key-1234',
+        oauthTag: 'tag:visualcorp',
+        expiresAt: '2099-12-31T23:59:59.000Z',
+      }),
+    }),
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.tailnetDnsSuffix, 'tailf81161.ts.net');
+  assert.equal(res.oauthTag, 'tag:visualcorp');
+});
+
+test('v2.22.0: barra de alertas minimizable y control remoto por PC presentes en app.js', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.ok(appJs.includes('vc_art_alerts_collapsed'));
+  assert.ok(appJs.includes('fleet-node-remote-actions'));
+  const netJs = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
+  assert.ok(netJs.includes('--advertise-tags='));
+});
+
 test('v2.21.0: no se encadena .catch() directo sobre PostgrestFilterBuilder', () => {
   for (const rel of ['src/art-queue-worker.js', 'src/main.js']) {
     const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');

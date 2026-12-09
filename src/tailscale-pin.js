@@ -46,10 +46,13 @@ async function requestTailscalePin({ projectUrl, apikey, token, body, request = 
     }
     const expiresAt = Date.parse(payload?.expiresAt);
     const authKey = payload?.authKey;
-    if (typeof authKey !== 'string' || !/^tskey-auth-[A-Za-z0-9_-]{8,180}$/.test(authKey) || !(expiresAt > Date.now())) {
+    if (typeof authKey !== 'string' || !/^tskey-(?:auth|client)-[A-Za-z0-9_-]{8,240}$/.test(authKey) || !(expiresAt > Date.now())) {
       return unavailable;
     }
-    return { ok: true, tailnetDnsSuffix, authKey };
+    const oauthTag = typeof payload?.oauthTag === 'string' && /^tag:[a-z0-9][a-z0-9-]{0,48}$/i.test(payload.oauthTag.trim())
+      ? payload.oauthTag.trim()
+      : '';
+    return { ok: true, tailnetDnsSuffix, authKey, ...(oauthTag ? { oauthTag } : {}) };
   } catch {
     return unavailable;
   }
@@ -94,7 +97,17 @@ async function executeTailscaleJoin(redeemBodyFn, { request, getStatus, install,
     local = checkLocalTailnet(status, expected);
     if (!local.ok) return local;
     if (!isCurrent()) return fail(...HTTP_ERRORS[403]);
-    if (!local.online) await start(local.alreadyRegistered ? undefined : { authKey: redeemed.authKey });
+    if (!local.online) {
+      if (local.alreadyRegistered) {
+        await start();
+      } else {
+        const startOpts = { authKey: redeemed.authKey };
+        if (redeemed.authKey.startsWith('tskey-client-') && redeemed.oauthTag) {
+          startOpts.oauthTag = redeemed.oauthTag;
+        }
+        await start(startOpts);
+      }
+    }
   }
 
   status = await waitForStatus(expected);
