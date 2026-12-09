@@ -12103,6 +12103,7 @@ function bootstrap() {
     let mounted = 0;
     let skipped = 0;
     let failed = 0;
+    let lastError = '';
     for (const share of candidates) {
       if (isQuitting || !isCurrent()) {
         return { ok: false, mounted, skipped, failed, message: 'El montaje se detuvo porque cambió la sesión de la sucursal.' };
@@ -12117,7 +12118,10 @@ function bootstrap() {
         }
       }
       if (!resolved) {
-        if (verifiedTailnet) failed += 1;
+        if (verifiedTailnet) {
+          failed += 1;
+          lastError = 'No hay ruta Tailscale válida para el disco.';
+        }
         continue;
       }
       const already = findExistingMappingForShare({
@@ -12155,6 +12159,7 @@ function bootstrap() {
         else mounted += 1;
       } else {
         failed += 1;
+        if (res.message) lastError = res.message;
       }
     }
 
@@ -12168,7 +12173,9 @@ function bootstrap() {
       }
     }
 
-    const summary = `Discos nube: ${mounted} montados, ${skipped} ya conectados, ${failed} con error.`;
+    const summary = failed > 0 && mounted === 0 && lastError
+      ? `Discos nube: ${mounted} montados, ${skipped} ya conectados, ${failed} con error (${lastError}).`
+      : `Discos nube: ${mounted} montados, ${skipped} ya conectados, ${failed} con error.`;
     if (candidates.length > 0) appendLog(failed > 0 && mounted === 0 ? 'warn' : 'info', summary);
     return { ok: failed === 0 || mounted > 0, mounted, skipped, failed, message: summary };
   }

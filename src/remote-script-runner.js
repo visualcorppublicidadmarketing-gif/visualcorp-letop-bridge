@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const MAX_LOG_BYTES = 65536;
 
@@ -41,6 +41,9 @@ function runChildProcess(command, args, timeoutMs) {
     const killTimer = setTimeout(() => {
       if (finished) return;
       timedOut = true;
+      if (process.platform === 'win32' && child.pid) {
+        execFile('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+      }
       try {
         child.kill('SIGKILL');
       } catch {

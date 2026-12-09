@@ -47,6 +47,24 @@ function checkTcpPort(host, port = 445, timeoutMs = 2000) {
   });
 }
 
+function isWin11SmbGuestOrSigningError(rawMsg) {
+  const low = String(rawMsg || '').toLowerCase();
+  if (!low) return false;
+  return (
+    low.includes('insecure guest')
+    || /\b3227320323\b/.test(low)
+    || /\b1272\b/.test(low)
+    || low.includes('guest access')
+    || low.includes('invitados no autenticados')
+    || low.includes('directivas de la organización')
+    || low.includes('organization\'s security policies')
+    || low.includes('security signature')
+    || low.includes('signing')
+    || low.includes('firma smb')
+    || low.includes('firma de seguridad')
+  );
+}
+
 function translateWindowsSmbError(rawMsg) {
   const msg = String(rawMsg || '').trim();
   const low = msg.toLowerCase();
@@ -57,8 +75,8 @@ function translateWindowsSmbError(rawMsg) {
   if (/\b1326\b|\b86\b/.test(low) || low.includes('logon failure') || low.includes('bad username') || low.includes('wrong password') || low.includes('contraseña')) {
     return 'Usuario o contraseña incorrectos (Error 1326/86). Verifica las credenciales de Windows del servidor.';
   }
-  if (low.includes('insecure guest') || /\b3227320323\b/.test(low) || low.includes('guest access') || low.includes('directivas de la organización')) {
-    return 'Windows 11 bloqueó el acceso de invitado sin contraseña. Ingresa el usuario y contraseña de Windows del servidor.';
+  if (isWin11SmbGuestOrSigningError(low)) {
+    return 'Windows 11 bloqueó el acceso SMB sin firma o de invitado (Error 1272/3227320323). Ingresa el usuario/clave Windows del servidor en Bóveda o acepta habilitar compatibilidad SMB.';
   }
   if (low.includes('access is denied') || low.includes('acceso denegado') || /\berror\s*5\b|\(5\)/.test(low)) {
     return 'Acceso denegado en la carpeta compartida. Verifica los permisos del recurso compartido para este usuario.';
@@ -666,7 +684,41 @@ async function clearHostSmbSessions(host) {
   }
 }
 
-async function mountSmbDrive({ letter, uncPath, username = '', password = '', persistent = true }) {
+async function enableWin11SmbClientCompat() {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'Solo disponible en Windows.' };
+  }
+  const innerPs = [
+    '$ErrorActionPreference = "Stop"',
+    'Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -RequireSecuritySignature $false -Force',
+    "$regPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters'",
+    'if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }',
+    "New-ItemProperty -Path $regPath -Name 'AllowInsecureGuestAuth' -PropertyType DWord -Value 1 -Force | Out-Null",
+  ].join('; ');
+  const encodedInner = Buffer.from(innerPs, 'utf16le').toString('base64');
+  const outerPs = [
+    '$ErrorActionPreference = "Stop"',
+    '$id = [Security.Principal.WindowsIdentity]::GetCurrent()',
+    '$isAdmin = ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+    `\$cmdArgs = @('-NoProfile', '-NonInteractive', '-EncodedCommand', '${encodedInner}')`,
+    'if ($isAdmin) { & powershell.exe @cmdArgs; exit $LASTEXITCODE }',
+    "$p = Start-Process -FilePath 'powershell.exe' -ArgumentList $cmdArgs -Verb RunAs -WindowStyle Hidden -Wait -PassThru",
+    'if ($null -ne $p.ExitCode) { exit [int]$p.ExitCode } else { exit 0 }',
+  ].join('; ');
+
+  try {
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', outerPs], {
+      timeout: 35000,
+      windowsHide: true,
+    });
+    invalidateSmbMappingsCache();
+    return { ok: true, message: 'Compatibilidad SMB para Windows 11 habilitada.' };
+  } catch (err) {
+    return { ok: false, message: String(err?.stderr || err?.message || 'No se pudo habilitar compatibilidad SMB (se requiere Administrador).').trim().slice(0, 220) };
+  }
+}
+
+async function mountSmbDrive({ letter, uncPath, username = '', password = '', persistent = true, autoEnableWin11GuestCompat = true }) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'El montaje SMB solo está disponible en Windows.' };
   }
@@ -726,6 +778,25 @@ async function mountSmbDrive({ letter, uncPath, username = '', password = '', pe
       } catch (retryErr) {
         const retryMsg = String(retryErr?.stderr || retryErr?.message || rawMsg).trim();
         return { ok: false, letter: validLetter, uncPath: validUnc, message: translateWindowsSmbError(retryMsg) };
+      }
+    }
+    if (!username && !password && autoEnableWin11GuestCompat && isWin11SmbGuestOrSigningError(rawMsg)) {
+      const compatRes = await enableWin11SmbClientCompat();
+      if (compatRes?.ok) {
+        try {
+          await attemptMount();
+          invalidateSmbMappingsCache();
+          return {
+            ok: true,
+            letter: validLetter,
+            uncPath: validUnc,
+            recoveredFromWin11GuestBlock: true,
+            message: `Unidad ${validLetter} montada tras habilitar compatibilidad SMB en Windows 11.`,
+          };
+        } catch (compatRetryErr) {
+          const compatRetryMsg = String(compatRetryErr?.stderr || compatRetryErr?.message || rawMsg).trim();
+          return { ok: false, letter: validLetter, uncPath: validUnc, message: translateWindowsSmbError(compatRetryMsg) };
+        }
       }
     }
     return { ok: false, letter: validLetter, uncPath: validUnc, message: translateWindowsSmbError(rawMsg) };
@@ -1301,6 +1372,8 @@ module.exports = {
   resolveShareUncPath,
   resolveBestShareRoute,
   checkTcpPort,
+  isWin11SmbGuestOrSigningError,
+  enableWin11SmbClientCompat,
   translateWindowsSmbError,
   runDiskPreflightDiagnostics,
   shareLocalFolderOverSmb,

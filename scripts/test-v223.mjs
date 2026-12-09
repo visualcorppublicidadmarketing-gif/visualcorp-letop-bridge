@@ -113,3 +113,14 @@ test('v2.23.1: preload expone APIs zero-touch en letopBridge y extractLivePresen
   const regPos = mainJs.indexOf('function registerIpcHandlers()');
   assert.ok(helperPos >= 0 && regPos > helperPos, 'extractLivePresencePrinters debe declararse antes de registerIpcHandlers()');
 });
+
+test('v2.23.2: detección de errores SMB Win11 24H2/26H2 y terminación de árbol taskkill /T /F', () => {
+  assert.equal(networkDrives.isWin11SmbGuestOrSigningError('System error 1272 has occurred'), true);
+  assert.equal(networkDrives.isWin11SmbGuestOrSigningError('0x800704F8 / 3227320323 guest access blocked'), true);
+  assert.equal(networkDrives.isWin11SmbGuestOrSigningError('RequireSecuritySignature / signing mismatch'), true);
+  assert.equal(networkDrives.isWin11SmbGuestOrSigningError('directivas bloquean invitados no autenticados'), true);
+  assert.equal(networkDrives.isWin11SmbGuestOrSigningError('Logon failure: unknown user name or bad password (1326)'), false);
+
+  const runnerSrc = fs.readFileSync(path.join(ROOT, 'src', 'remote-script-runner.js'), 'utf8');
+  assert.ok(runnerSrc.includes('taskkill.exe') && runnerSrc.includes("'/T'") && runnerSrc.includes("'/F'"));
+});
