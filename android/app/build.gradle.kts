@@ -11,8 +11,8 @@ android {
         applicationId = "com.visualcorp.letopremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 4
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.2.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 5
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.20.0"
     }
 
     compileOptions {

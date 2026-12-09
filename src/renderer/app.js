@@ -35,10 +35,19 @@
     artQueueRefreshBtn: document.getElementById('artQueueRefreshBtn'),
     artQueueWorkerSummary: document.getElementById('artQueueWorkerSummary'),
     artQueueCountPill: document.getElementById('artQueueCountPill'),
+    artQueueUrgentPill: document.getElementById('artQueueUrgentPill'),
     artQueueWorkerToggle: document.getElementById('artQueueWorkerToggle'),
     artQueueWorkersBar: document.getElementById('artQueueWorkersBar'),
+    artQueueAlertsBar: document.getElementById('artQueueAlertsBar'),
+    artScopePendingCount: document.getElementById('artScopePendingCount'),
+    artScopePrintedCount: document.getElementById('artScopePrintedCount'),
+    artScopeAllCount: document.getElementById('artScopeAllCount'),
+    artScopeBtns: Array.from(document.querySelectorAll('.art-scope-btn')),
+    artViewBtns: Array.from(document.querySelectorAll('.art-view-btn')),
     artQueueSearchInput: document.getElementById('artQueueSearchInput'),
     artQueueSortSelect: document.getElementById('artQueueSortSelect'),
+    artQueueGroupSelect: document.getElementById('artQueueGroupSelect'),
+    artQueueUrgencyFilter: document.getElementById('artQueueUrgencyFilter'),
     artQueueMaterialFilter: document.getElementById('artQueueMaterialFilter'),
     artQueueAdvisorFilter: document.getElementById('artQueueAdvisorFilter'),
     artQueueDesignerFilter: document.getElementById('artQueueDesignerFilter'),
@@ -5307,6 +5316,15 @@
         }
       });
     }
+    if (typeof window.letopBridge.onArtNotifications === 'function') {
+      window.letopBridge.onArtNotifications((list) => {
+        if (!Array.isArray(list) || !list.length) return;
+        const first = list[0];
+        if (first?.title) {
+          showToast(`${first.title} — ${first.message || ''}`, first.notification_type === 'art_urgent' ? 'warn' : 'info');
+        }
+      });
+    }
     if (typeof window.letopBridge.onFleetPresenceUpdate === 'function') {
       window.letopBridge.onFleetPresenceUpdate(() => {
         if (activeView === 'fleet-tower') {
@@ -5320,7 +5338,7 @@
       const initialState = await window.letopBridge.getState();
       renderState(initialState, { forceForms: true });
       if (typeof window.letopBridge.getArtQueue === 'function') {
-        window.letopBridge.getArtQueue({ includePreviousDays: false }).then((snap) => {
+        window.letopBridge.getArtQueue({ includePreviousDays: true }).then((snap) => {
           if (snap) {
             latestArtQueueSnap = snap;
             updateArtQueueBadge(snap);
@@ -5334,6 +5352,15 @@
 
   let latestArtQueueSnap = null;
   let artQueueDraftMappings = [];
+  let activeArtScope = 'pending';
+  let activeArtViewMode = (() => {
+    try {
+      const saved = window.localStorage.getItem('vc_art_view_mode');
+      return saved === 'table' || saved === 'icons' ? saved : 'cards';
+    } catch {
+      return 'cards';
+    }
+  })();
 
   function formatBytesCompact(bytes) {
     const n = Number(bytes || 0);
@@ -5344,11 +5371,28 @@
     return `${n} B`;
   }
 
+  function formatArtDateShort(isoOrDate) {
+    const ms = Date.parse(String(isoOrDate || ''));
+    if (!Number.isFinite(ms)) return String(isoOrDate || '').slice(0, 10) || '—';
+    try {
+      return new Intl.DateTimeFormat('es-EC', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'America/Guayaquil',
+      }).format(new Date(ms));
+    } catch {
+      return new Date(ms).toISOString().slice(5, 16).replace('T', ' ');
+    }
+  }
+
   function updateArtQueueBadge(snap) {
-    const count = Array.isArray(snap?.items) ? snap.items.length : 0;
+    const items = Array.isArray(snap?.items) ? snap.items : [];
+    const pendingCount = items.filter((i) => i.status !== 'printed' && i.status !== 'archived').length;
     if (!els.navArtQueueBadge) return;
-    els.navArtQueueBadge.textContent = String(count);
-    els.navArtQueueBadge.classList.toggle('hidden', count === 0);
+    els.navArtQueueBadge.textContent = String(pendingCount);
+    els.navArtQueueBadge.classList.toggle('hidden', pendingCount === 0);
   }
 
   function openArtPreviewModal(item) {
@@ -5460,22 +5504,388 @@
     if (values.includes(prev)) selectEl.value = prev;
   }
 
+  function buildArtThumbButton(item, compact = false) {
+    const thumbBtn = document.createElement('button');
+    thumbBtn.type = 'button';
+    thumbBtn.className = compact ? 'art-table-thumb' : 'art-thumb-btn';
+    const primarySrc = item.thumbUrl || item.thumbDataUrl || '';
+    if (primarySrc) {
+      const img = document.createElement('img');
+      if (!compact) img.className = 'art-thumb-img';
+      img.src = primarySrc;
+      img.alt = item.jobTitle || item.fileName;
+      img.loading = 'lazy';
+      img.addEventListener('error', () => {
+        if (item.thumbDataUrl && img.src !== item.thumbDataUrl) {
+          img.src = item.thumbDataUrl;
+          return;
+        }
+        img.remove();
+        thumbBtn.classList.add('is-failed');
+        thumbBtn.textContent = item.ext?.toUpperCase() || 'Sin vista';
+      });
+      thumbBtn.appendChild(img);
+      thumbBtn.addEventListener('click', () => openArtPreviewModal(item));
+    } else {
+      thumbBtn.classList.toggle('is-failed', item.status === 'failed');
+      thumbBtn.textContent = item.status === 'processing'
+        ? (compact ? 'WebP…' : `Generando WebP en ${item.workerHostname || 'equipo'}…`)
+        : item.status === 'failed'
+          ? (compact ? 'Error' : `Error lectura (${item.ext?.toUpperCase() || 'ARCHIVO'})`)
+          : item.ext?.toUpperCase() || 'Sin vista';
+      if (item.lastError) thumbBtn.title = item.lastError;
+    }
+    return thumbBtn;
+  }
+
+  function buildArtTagsRow(item) {
+    const tagsRow = document.createElement('div');
+    tagsRow.className = 'art-tags-row';
+    const addPill = (text, cls = '') => {
+      if (!text) return;
+      const t = document.createElement('span');
+      t.className = cls ? `art-tag-pill ${cls}` : 'art-tag-pill';
+      t.textContent = text;
+      tagsRow.appendChild(t);
+    };
+
+    if (item.status === 'printed') {
+      addPill(item.printedFolder ? `Impreso · ${item.printedFolder}` : 'Impreso', 'is-printed');
+    } else if (item.isUrgent) {
+      addPill('URGENTE', 'is-urgent');
+    } else if (item.agingLevel === 'overdue') {
+      addPill(`Rezagado · ${item.waitingLabel || '+24h'}`, 'is-urgent');
+    } else if (item.agingLevel === 'critical' || item.agingLevel === 'attention') {
+      addPill(`Esperando · ${item.waitingLabel}`, 'is-overdue');
+    }
+
+    if (item.materialLabel || item.materialCode) {
+      const code = String(item.materialCode || '').toUpperCase().replace(/_/g, ' ');
+      addPill(code && item.materialLabel ? `${code} · ${item.materialLabel}` : (item.materialLabel || code), 'is-material');
+    }
+    if (item.advisorName) addPill(`Asesor: ${item.advisorName}`, 'is-advisor');
+    if (item.designerName) addPill(`Diseño: ${item.designerName}`);
+    if (item.deliveryTimeText) addPill(`Entrega: ${item.deliveryTimeText}`, 'is-time');
+    for (const ft of Array.isArray(item.finishTags) ? item.finishTags.slice(0, 3) : []) {
+      addPill(ft, 'is-finish');
+    }
+    if (item.tiffMeta?.colorSpace || item.tiffMeta?.dpiX) {
+      addPill([item.tiffMeta.colorSpace, item.tiffMeta.dpiX ? `${item.tiffMeta.dpiX} DPI` : null].filter(Boolean).join(' · '));
+    }
+    return tagsRow;
+  }
+
+  function renderArtAlertsBar(items, notifications) {
+    if (!els.artQueueAlertsBar) return;
+    const pendingItems = items.filter((i) => i.status !== 'printed' && i.status !== 'archived');
+    const urgentOrOverdue = pendingItems.filter(
+      (i) => i.isUrgent || i.agingLevel === 'overdue' || i.agingLevel === 'critical'
+    );
+    const unreadNotifs = (Array.isArray(notifications) ? notifications : []).filter((n) => !n.read_at);
+
+    if (!urgentOrOverdue.length && !unreadNotifs.length) {
+      els.artQueueAlertsBar.classList.add('hidden');
+      els.artQueueAlertsBar.replaceChildren();
+      return;
+    }
+
+    const head = document.createElement('div');
+    head.className = 'art-alerts-head';
+    const title = document.createElement('strong');
+    title.textContent = `Alertas de cola e impresiones (${urgentOrOverdue.length} urgentes/esperando · ${unreadNotifs.length} avisos nuevos)`;
+    head.appendChild(title);
+
+    if (unreadNotifs.length && window.letopBridge?.markArtNotificationsRead) {
+      const markBtn = document.createElement('button');
+      markBtn.type = 'button';
+      markBtn.className = 'btn btn-ghost btn-sm';
+      markBtn.textContent = 'Marcar avisos leídos';
+      markBtn.addEventListener('click', async () => {
+        await window.letopBridge.markArtNotificationsRead(unreadNotifs.map((n) => n.id));
+        void refreshArtQueue({ scanNow: false });
+      });
+      head.appendChild(markBtn);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'art-alerts-list';
+    for (const u of urgentOrOverdue.slice(0, 5)) {
+      const chip = document.createElement('span');
+      chip.className = 'art-alert-chip';
+      const prefix = u.isUrgent ? 'URGENTE' : `Esperando ${u.waitingLabel || '+4h'}`;
+      chip.textContent = `${prefix}: ${u.jobTitle || u.fileName}${u.advisorName ? ` (${u.advisorName})` : ''}`;
+      list.appendChild(chip);
+    }
+    for (const n of unreadNotifs.slice(0, 4)) {
+      const chip = document.createElement('span');
+      chip.className = 'art-alert-chip';
+      chip.textContent = `${n.title}: ${n.message}`;
+      list.appendChild(chip);
+    }
+
+    els.artQueueAlertsBar.replaceChildren(head, list);
+    els.artQueueAlertsBar.classList.remove('hidden');
+  }
+
+  function groupArtItems(items, groupBy) {
+    if (!groupBy || groupBy === 'none') {
+      return [{ label: '', items }];
+    }
+    const groups = new Map();
+    const resolveKey = (item) => {
+      if (groupBy === 'material') {
+        return item.materialLabel || item.materialCode?.toUpperCase() || 'Material sin especificar';
+      }
+      if (groupBy === 'advisor') {
+        return item.advisorName ? `Asesor: ${item.advisorName}` : 'Sin asesor asignado';
+      }
+      if (groupBy === 'designer') {
+        return item.designerName ? `Diseño: ${item.designerName}` : 'Sin diseñador';
+      }
+      if (groupBy === 'urgency') {
+        if (item.status === 'printed') return 'Ya impresos (últimos 7 días)';
+        if (item.isUrgent) return 'URGENTES';
+        if (item.agingLevel === 'overdue') return 'Rezagados (+24 horas esperando)';
+        if (item.agingLevel === 'critical' || item.agingLevel === 'attention') return 'Con demora (+2 horas)';
+        return 'Cola normal';
+      }
+      if (groupBy === 'date') {
+        return item.status === 'printed'
+          ? `Impreso: ${String(item.printedAt || item.queueDate || '').slice(0, 10) || 'Reciente'}`
+          : `Fecha: ${item.queueDate || String(item.detectedAt || '').slice(0, 10) || 'Hoy'}`;
+      }
+      return 'Todos';
+    };
+
+    for (const item of items) {
+      const key = resolveKey(item);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    return Array.from(groups.entries()).map(([label, list]) => ({ label, items: list }));
+  }
+
+  function renderArtCards(container, list) {
+    const grid = document.createElement('div');
+    grid.className = 'art-queue-grid';
+    for (const item of list) {
+      const card = document.createElement('article');
+      card.className = 'art-card';
+      if (item.isUrgent && item.status !== 'printed') card.classList.add('is-urgent');
+      if (item.status === 'printed') card.classList.add('is-printed');
+
+      card.appendChild(buildArtThumbButton(item, false));
+
+      const title = document.createElement('h3');
+      title.className = 'art-card-title';
+      title.textContent = item.jobTitle || item.fileName;
+      title.title = item.fileName;
+      card.appendChild(title);
+
+      const sub = document.createElement('div');
+      sub.className = 'art-card-sub';
+      const timeRef = item.status === 'printed'
+        ? `Impr. ${formatArtDateShort(item.printedAt || item.detectedAt)}`
+        : `Llegó ${formatArtDateShort(item.detectedAt)}`;
+      const metaBits = [
+        timeRef,
+        formatBytesCompact(item.sizeBytes),
+        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
+        item.copies > 1 ? `${item.copies}V` : null,
+        item.totalSqm ? `${item.totalSqm} m²` : null,
+      ].filter(Boolean);
+      sub.textContent = metaBits.join(' · ');
+      card.appendChild(sub);
+
+      card.appendChild(buildArtTagsRow(item));
+
+      if (item.status === 'failed' && item.lastError) {
+        const errHint = document.createElement('small');
+        errHint.className = 'art-card-error';
+        errHint.textContent = item.lastError;
+        card.appendChild(errHint);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'art-card-actions';
+      const originLabel = document.createElement('span');
+      originLabel.className = 'meta-muted';
+      originLabel.textContent = item.workerHostname
+        ? `WebP: ${item.workerHostname}`
+        : (item.sourceHostname ? `Origen: ${item.sourceHostname}` : '');
+      actions.appendChild(originLabel);
+
+      if ((!item.thumbUrl && !item.thumbDataUrl || item.status === 'failed') && item.id && window.letopBridge?.retryArtQueueJob) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-cyan btn-sm';
+        retryBtn.textContent = 'Regenerar';
+        retryBtn.addEventListener('click', async () => {
+          retryBtn.disabled = true;
+          retryBtn.textContent = 'Reencolando…';
+          const res = await window.letopBridge.retryArtQueueJob(item.id).catch(() => null);
+          if (res?.items) renderArtQueueView(res);
+          else showToast(res?.message || 'No se pudo reintentar el archivo.', 'error');
+        });
+        actions.appendChild(retryBtn);
+      }
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-ghost btn-sm';
+      openBtn.textContent = 'Abrir ubicación';
+      openBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.openArtFile({
+          fileName: item.fileName,
+          printedFolder: item.printedFolder || '',
+        });
+        if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
+      });
+      actions.appendChild(openBtn);
+      card.appendChild(actions);
+
+      grid.appendChild(card);
+    }
+    container.appendChild(grid);
+  }
+
+  function renderArtIcons(container, list) {
+    const grid = document.createElement('div');
+    grid.className = 'art-queue-icons';
+    for (const item of list) {
+      const tile = document.createElement('article');
+      tile.className = 'art-icon-tile';
+      if (item.isUrgent && item.status !== 'printed') tile.classList.add('is-urgent');
+      tile.appendChild(buildArtThumbButton(item, false));
+
+      const name = document.createElement('strong');
+      name.className = 'art-card-title';
+      name.style.fontSize = '11.5px';
+      name.textContent = item.jobTitle || item.fileName;
+      name.title = item.fileName;
+      tile.appendChild(name);
+
+      const meta = document.createElement('small');
+      meta.className = 'art-card-sub';
+      meta.textContent = [
+        item.materialCode ? item.materialCode.toUpperCase().replace(/_/g, ' ') : null,
+        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm}` : null,
+        item.advisorName || null,
+        item.status === 'printed' ? 'Impreso' : (item.isUrgent ? 'URGENTE' : item.waitingLabel || null),
+      ].filter(Boolean).join(' · ');
+      tile.appendChild(meta);
+
+      grid.appendChild(tile);
+    }
+    container.appendChild(grid);
+  }
+
+  function renderArtTable(container, list) {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    const tbl = document.createElement('table');
+    tbl.className = 'audit-table art-queue-table';
+    tbl.innerHTML = '<thead><tr><th>Miniatura</th><th>Trabajo / Archivo</th><th>Material y Medidas</th><th>Asesor / Diseño</th><th>Estado / Espera</th><th>Acciones</th></tr></thead>';
+    const tbody = document.createElement('tbody');
+
+    for (const item of list) {
+      const tr = document.createElement('tr');
+
+      const tdThumb = document.createElement('td');
+      tdThumb.appendChild(buildArtThumbButton(item, true));
+      tr.appendChild(tdThumb);
+
+      const tdJob = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = item.jobTitle || item.fileName;
+      tdJob.appendChild(strong);
+      const fname = document.createElement('div');
+      fname.className = 'art-card-sub';
+      fname.textContent = `${item.fileName} · ${formatBytesCompact(item.sizeBytes)}`;
+      tdJob.appendChild(fname);
+      tr.appendChild(tdJob);
+
+      const tdMat = document.createElement('td');
+      tdMat.textContent = [
+        item.materialLabel || item.materialCode?.toUpperCase() || 'Sin especificar',
+        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm (${item.copies || 1}V)` : null,
+        item.totalSqm ? `${item.totalSqm} m²` : null,
+        ...(Array.isArray(item.finishTags) ? item.finishTags : []),
+      ].filter(Boolean).join(' · ');
+      tr.appendChild(tdMat);
+
+      const tdPeople = document.createElement('td');
+      tdPeople.textContent = [
+        item.advisorName ? `Asesor: ${item.advisorName}` : 'Asesor: —',
+        item.designerName ? `Diseño: ${item.designerName}` : null,
+      ].filter(Boolean).join(' · ');
+      tr.appendChild(tdPeople);
+
+      const tdState = document.createElement('td');
+      tdState.textContent = item.status === 'printed'
+        ? `Impreso ${formatArtDateShort(item.printedAt || item.detectedAt)}${item.printedFolder ? ` (${item.printedFolder})` : ''}`
+        : `${item.isUrgent ? 'URGENTE · ' : ''}Esperando ${item.waitingLabel || 'ahora'}${item.deliveryTimeText ? ` · Entrega ${item.deliveryTimeText}` : ''}`;
+      tr.appendChild(tdState);
+
+      const tdAct = document.createElement('td');
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-ghost btn-sm';
+      openBtn.textContent = 'Abrir';
+      openBtn.addEventListener('click', async () => {
+        const res = await window.letopBridge.openArtFile({
+          fileName: item.fileName,
+          printedFolder: item.printedFolder || '',
+        });
+        if (!res?.ok) showToast(res?.message || 'No se pudo abrir.', 'error');
+      });
+      tdAct.appendChild(openBtn);
+      tr.appendChild(tdAct);
+
+      tbody.appendChild(tr);
+    }
+
+    tbl.appendChild(tbody);
+    wrap.appendChild(tbl);
+    container.appendChild(wrap);
+  }
+
   function renderArtQueueView(snap) {
     if (!snap || !els.artQueueGrid) return;
     latestArtQueueSnap = snap;
     updateArtQueueBadge(snap);
 
-    const items = Array.isArray(snap.items) ? snap.items : [];
+    const allItems = Array.isArray(snap.items) ? snap.items : [];
+    const pendingItems = allItems.filter((i) => i.status !== 'printed' && i.status !== 'archived');
+    const printedItems = allItems.filter((i) => i.status === 'printed');
+    const urgentCount = pendingItems.filter((i) => i.isUrgent || i.agingLevel === 'overdue').length;
     const workers = Array.isArray(snap.activeWorkers) ? snap.activeWorkers : [];
 
+    if (els.artScopePendingCount) els.artScopePendingCount.textContent = String(pendingItems.length);
+    if (els.artScopePrintedCount) els.artScopePrintedCount.textContent = String(printedItems.length);
+    if (els.artScopeAllCount) els.artScopeAllCount.textContent = String(allItems.length);
+
+    for (const btn of els.artScopeBtns || []) {
+      btn.classList.toggle('is-active', btn.dataset.artScope === activeArtScope);
+    }
+    for (const btn of els.artViewBtns || []) {
+      btn.classList.toggle('is-active', btn.dataset.artView === activeArtViewMode);
+    }
+
     if (els.artQueueCountPill) {
-      els.artQueueCountPill.textContent = `${items.length} ${items.length === 1 ? 'arte hoy' : 'artes hoy'}`;
+      els.artQueueCountPill.textContent = `${pendingItems.length} pendientes · ${printedItems.length} impresos`;
+    }
+    if (els.artQueueUrgentPill) {
+      els.artQueueUrgentPill.textContent = `${urgentCount} urgentes / rezagados`;
+      els.artQueueUrgentPill.classList.toggle('hidden', urgentCount === 0);
     }
     if (els.artQueueWorkerSummary) {
       els.artQueueWorkerSummary.textContent = snap.dirPath
-        ? `Escaneando raíz de ${snap.dirPath} · Caché del día ${snap.todayKey || ''}`
+        ? `Escaneando ${snap.dirPath} · Historial semanal activo (${snap.todayKey || ''})`
         : 'Configura abajo la carpeta raíz de New Artes Finales para comenzar.';
     }
+
+    renderArtAlertsBar(allItems, snap.notifications);
 
     if (els.artQueueWorkersBar) {
       const wFrag = document.createDocumentFragment();
@@ -5483,7 +5893,7 @@
         const p = document.createElement('span');
         p.className = 'pill pill-neutral';
         p.textContent = snap.workerEnabled
-          ? 'Esta PC lista para procesar miniaturas WebP (CPU < 65%)'
+          ? 'Esta PC lista para procesar miniaturas WebP (CPU < 75%)'
           : 'Worker local pausado en esta PC';
         wFrag.appendChild(p);
       } else {
@@ -5497,8 +5907,31 @@
       els.artQueueWorkersBar.replaceChildren(wFrag);
     }
 
-    const advisors = [...new Set(items.map((i) => i.advisorName).filter(Boolean))].sort();
-    const designers = [...new Set(items.map((i) => i.designerName).filter(Boolean))].sort();
+    const materialLabelsMap = new Map();
+    for (const i of allItems) {
+      if (i.materialCode) {
+        materialLabelsMap.set(i.materialCode, `${i.materialCode.toUpperCase().replace(/_/g, ' ')} · ${i.materialLabel || i.materialCode}`);
+      }
+    }
+    if (els.artQueueMaterialFilter) {
+      const prevMat = els.artQueueMaterialFilter.value;
+      const fragMat = document.createDocumentFragment();
+      const defOpt = document.createElement('option');
+      defOpt.value = '';
+      defOpt.textContent = 'Todos los materiales';
+      fragMat.appendChild(defOpt);
+      for (const [code, label] of Array.from(materialLabelsMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'es'))) {
+        const opt = document.createElement('option');
+        opt.value = code;
+        opt.textContent = label;
+        fragMat.appendChild(opt);
+      }
+      els.artQueueMaterialFilter.replaceChildren(fragMat);
+      if (materialLabelsMap.has(prevMat)) els.artQueueMaterialFilter.value = prevMat;
+    }
+
+    const advisors = [...new Set(allItems.map((i) => i.advisorName).filter(Boolean))].sort();
+    const designers = [...new Set(allItems.map((i) => i.designerName).filter(Boolean))].sort();
     populateDynamicArtFilter(els.artQueueAdvisorFilter, 'Todos los asesores', advisors);
     populateDynamicArtFilter(els.artQueueDesignerFilter, 'Todos los diseñadores', designers);
 
@@ -5506,12 +5939,23 @@
     const matFilter = String(els.artQueueMaterialFilter?.value || '').trim().toLowerCase();
     const advFilter = String(els.artQueueAdvisorFilter?.value || '').trim();
     const desFilter = String(els.artQueueDesignerFilter?.value || '').trim();
-    const sortBy = String(els.artQueueSortSelect?.value || 'newest');
+    const urgFilter = String(els.artQueueUrgencyFilter?.value || 'all');
+    const onlyToday = Boolean(els.artQueueOnlyTodayCheckbox?.checked);
+    const sortBy = String(els.artQueueSortSelect?.value || 'priority');
+    const groupBy = String(els.artQueueGroupSelect?.value || 'none');
 
-    const filtered = items.filter((item) => {
+    const scoped = activeArtScope === 'pending'
+      ? pendingItems
+      : (activeArtScope === 'printed' ? printedItems : allItems);
+
+    const filtered = scoped.filter((item) => {
+      if (onlyToday && snap.todayKey && item.queueDate && item.queueDate !== snap.todayKey) return false;
       if (matFilter && String(item.materialCode || '').toLowerCase() !== matFilter) return false;
       if (advFilter && item.advisorName !== advFilter) return false;
       if (desFilter && item.designerName !== desFilter) return false;
+      if (urgFilter === 'urgent' && !item.isUrgent) return false;
+      if (urgFilter === 'wait_2h' && Number(item.waitingMinutes || 0) < 120) return false;
+      if (urgFilter === 'wait_24h' && Number(item.waitingMinutes || 0) < 1440) return false;
       if (q) {
         const hay = [
           item.fileName,
@@ -5520,6 +5964,9 @@
           item.designerName,
           item.sourceHostname,
           item.materialLabel,
+          item.printedFolder,
+          item.deliveryTimeText,
+          ...(item.finishTags || []),
           ...(item.tags || []),
         ].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
@@ -5528,154 +5975,62 @@
     });
 
     filtered.sort((a, b) => {
+      if (sortBy === 'priority') {
+        const urgDiff = Number(Boolean(b.isUrgent)) - Number(Boolean(a.isUrgent));
+        if (urgDiff !== 0) return urgDiff;
+        if (activeArtScope === 'printed') {
+          return String(b.printedAt || b.detectedAt || '').localeCompare(String(a.printedAt || a.detectedAt || ''));
+        }
+        return String(a.detectedAt || '').localeCompare(String(b.detectedAt || ''));
+      }
       if (sortBy === 'oldest') return String(a.detectedAt || '').localeCompare(String(b.detectedAt || ''));
       if (sortBy === 'size_desc') return Number(b.sizeBytes || 0) - Number(a.sizeBytes || 0);
       if (sortBy === 'sqm_desc') return Number(b.totalSqm || 0) - Number(a.totalSqm || 0);
-      if (sortBy === 'advisor') return String(a.advisorName || 'zzz').localeCompare(String(b.advisorName || 'zzz'));
-      if (sortBy === 'designer') return String(a.designerName || 'zzz').localeCompare(String(b.designerName || 'zzz'));
-      return String(b.detectedAt || '').localeCompare(String(a.detectedAt || ''));
+      if (sortBy === 'material') return String(a.materialLabel || 'zzz').localeCompare(String(b.materialLabel || 'zzz'), 'es');
+      if (sortBy === 'advisor') return String(a.advisorName || 'zzz').localeCompare(String(b.advisorName || 'zzz'), 'es');
+      if (sortBy === 'designer') return String(a.designerName || 'zzz').localeCompare(String(b.designerName || 'zzz'), 'es');
+      return String(b.printedAt || b.detectedAt || '').localeCompare(String(a.printedAt || a.detectedAt || ''));
     });
 
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-box';
       empty.textContent = snap.dirPath
-        ? 'No hay artes pendientes en la raíz que coincidan con los filtros actuales.'
-        : 'Configura la carpeta New Artes Finales abajo para ver la cola de trabajos.';
+        ? (activeArtScope === 'printed'
+          ? 'No hay trabajos impresos en los últimos 7 días con los filtros actuales.'
+          : 'No hay artes pendientes que coincidan con los filtros actuales.')
+        : 'Configura la carpeta New Artes Finales abajo para ver la cola e historial.';
       els.artQueueGrid.replaceChildren(empty);
       return;
     }
 
+    const grouped = groupArtItems(filtered, groupBy);
     const frag = document.createDocumentFragment();
-    for (const item of filtered) {
-      const card = document.createElement('article');
-      card.className = 'art-card';
-
-      const thumbBtn = document.createElement('button');
-      thumbBtn.type = 'button';
-      thumbBtn.className = 'art-thumb-btn';
-      const thumbSrc = item.thumbUrl || item.thumbDataUrl || '';
-      if (thumbSrc) {
-        const img = document.createElement('img');
-        img.className = 'art-thumb-img';
-        img.src = thumbSrc;
-        img.alt = item.jobTitle || item.fileName;
-        img.loading = 'lazy';
-        thumbBtn.appendChild(img);
-        thumbBtn.addEventListener('click', () => openArtPreviewModal(item));
+    for (const group of grouped) {
+      const section = document.createElement('section');
+      section.className = 'art-group-section';
+      if (group.label) {
+        const h = document.createElement('h4');
+        h.className = 'art-group-title';
+        h.textContent = `${group.label} (${group.items.length})`;
+        section.appendChild(h);
+      }
+      if (activeArtViewMode === 'table') {
+        renderArtTable(section, group.items);
+      } else if (activeArtViewMode === 'icons') {
+        renderArtIcons(section, group.items);
       } else {
-        thumbBtn.classList.toggle('is-failed', item.status === 'failed');
-        thumbBtn.textContent = item.status === 'processing'
-          ? `Generando WebP en ${item.workerHostname || 'equipo'}…`
-          : item.status === 'failed'
-            ? `Error lectura (${item.ext?.toUpperCase() || 'ARCHIVO'})`
-            : item.ext?.toUpperCase() || 'Sin miniatura';
-        if (item.lastError) thumbBtn.title = item.lastError;
+        renderArtCards(section, group.items);
       }
-      card.appendChild(thumbBtn);
-
-      const title = document.createElement('h3');
-      title.className = 'art-card-title';
-      title.textContent = item.jobTitle || item.fileName;
-      title.title = item.fileName;
-      card.appendChild(title);
-
-      const sub = document.createElement('div');
-      sub.className = 'art-card-sub';
-      const metaBits = [
-        formatTime(item.detectedAt),
-        formatBytesCompact(item.sizeBytes),
-        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
-        item.copies > 1 ? `${item.copies}V` : null,
-        item.totalSqm ? `${item.totalSqm} m²` : null,
-      ].filter(Boolean);
-      sub.textContent = metaBits.join(' · ');
-      card.appendChild(sub);
-
-      const tagsRow = document.createElement('div');
-      tagsRow.className = 'art-tags-row';
-      if (item.materialLabel || item.materialCode) {
-        const t = document.createElement('span');
-        t.className = 'art-tag-pill is-material';
-        t.textContent = item.materialCode ? `${item.materialCode.toUpperCase()} · ${item.materialLabel}` : item.materialLabel;
-        tagsRow.appendChild(t);
-      }
-      if (item.advisorName) {
-        const t = document.createElement('span');
-        t.className = 'art-tag-pill is-advisor';
-        t.textContent = `Asesor: ${item.advisorName}`;
-        tagsRow.appendChild(t);
-      }
-      if (item.designerName) {
-        const t = document.createElement('span');
-        t.className = 'art-tag-pill';
-        t.textContent = `Diseño: ${item.designerName}`;
-        tagsRow.appendChild(t);
-      }
-      if (item.tiffMeta?.colorSpace || item.tiffMeta?.dpiX) {
-        const t = document.createElement('span');
-        t.className = 'art-tag-pill';
-        t.textContent = [item.tiffMeta.colorSpace, item.tiffMeta.dpiX ? `${item.tiffMeta.dpiX} DPI` : null].filter(Boolean).join(' · ');
-        tagsRow.appendChild(t);
-      }
-      if (item.workerHostname) {
-        const t = document.createElement('span');
-        t.className = 'art-tag-pill';
-        t.textContent = `WebP: ${item.workerHostname}`;
-        tagsRow.appendChild(t);
-      }
-      card.appendChild(tagsRow);
-
-      if (item.status === 'failed' && item.lastError) {
-        const errHint = document.createElement('small');
-        errHint.className = 'art-card-error';
-        errHint.textContent = item.lastError;
-        card.appendChild(errHint);
-      }
-
-      const actions = document.createElement('div');
-      actions.className = 'art-card-actions';
-      const originLabel = document.createElement('span');
-      originLabel.className = 'meta-muted';
-      originLabel.textContent = item.sourceHostname ? `Origen: ${item.sourceHostname}` : '';
-      actions.appendChild(originLabel);
-
-      if (item.status === 'failed' && item.id && window.letopBridge?.retryArtQueueJob) {
-        const retryBtn = document.createElement('button');
-        retryBtn.type = 'button';
-        retryBtn.className = 'btn btn-cyan btn-sm';
-        retryBtn.textContent = 'Reintentar';
-        retryBtn.addEventListener('click', async () => {
-          retryBtn.disabled = true;
-          retryBtn.textContent = 'Reencolando...';
-          const res = await window.letopBridge.retryArtQueueJob(item.id).catch(() => null);
-          if (res?.items) renderArtQueueView(res);
-          else showToast(res?.message || 'No se pudo reintentar el archivo.', 'error');
-        });
-        actions.appendChild(retryBtn);
-      }
-
-      const openBtn = document.createElement('button');
-      openBtn.type = 'button';
-      openBtn.className = 'btn btn-ghost btn-sm';
-      openBtn.textContent = 'Abrir ubicación';
-      openBtn.addEventListener('click', async () => {
-        const res = await window.letopBridge.openArtFile({ fileName: item.fileName });
-        if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
-      });
-      actions.appendChild(openBtn);
-      card.appendChild(actions);
-
-      frag.appendChild(card);
+      frag.appendChild(section);
     }
 
     els.artQueueGrid.replaceChildren(frag);
   }
 
-  async function refreshArtQueue({ scanNow = false, includePreviousDays = false } = {}) {
+  async function refreshArtQueue({ scanNow = false, includePreviousDays = true } = {}) {
     if (!window.letopBridge?.getArtQueue) return;
-    const onlyToday = els.artQueueOnlyTodayCheckbox ? els.artQueueOnlyTodayCheckbox.checked : true;
-    const opts = { includePreviousDays: includePreviousDays || !onlyToday };
+    const opts = { includePreviousDays: Boolean(includePreviousDays) };
     const snap = scanNow
       ? await window.letopBridge.scanArtQueueNow(opts)
       : await window.letopBridge.getArtQueue(opts);
@@ -6189,12 +6544,29 @@
       if (res?.artQueue) renderArtQueueView(res.artQueue);
       showToast(enabled ? 'Esta PC compartirá rendimiento para Cola de Artes.' : 'Worker local pausado.', 'info');
     });
+    for (const btn of els.artScopeBtns || []) {
+      btn.addEventListener('click', () => {
+        activeArtScope = btn.dataset.artScope || 'pending';
+        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+      });
+    }
+    for (const btn of els.artViewBtns || []) {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.artView || 'cards';
+        activeArtViewMode = mode;
+        try { window.localStorage.setItem('vc_art_view_mode', mode); } catch {}
+        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+      });
+    }
     for (const ctrl of [
       els.artQueueSearchInput,
       els.artQueueSortSelect,
+      els.artQueueGroupSelect,
+      els.artQueueUrgencyFilter,
       els.artQueueMaterialFilter,
       els.artQueueAdvisorFilter,
       els.artQueueDesignerFilter,
+      els.artQueueOnlyTodayCheckbox,
     ]) {
       ctrl?.addEventListener('input', () => {
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
@@ -6203,9 +6575,6 @@
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
       });
     }
-    els.artQueueOnlyTodayCheckbox?.addEventListener('change', () => {
-      void refreshArtQueue({ scanNow: true });
-    });
     els.artQueueAutoDetectBtn?.addEventListener('click', async () => {
       if (!window.letopBridge?.autoDetectArtQueueDir) return;
       const res = await window.letopBridge.autoDetectArtQueueDir();

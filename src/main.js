@@ -11082,6 +11082,15 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:art-notifications-read', async (_event, ids) => {
+      try {
+        if (!artQueueService) return { ok: false };
+        return await artQueueService.markNotificationsRead(ids);
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:art-queue-autodetect', async () => {
       try {
         const mappings = await listActiveSmbMappings({ forceRefresh: true }).catch(() => []);
@@ -11193,9 +11202,16 @@ function bootstrap() {
           return { ok: false, message: 'Nombre de archivo no válido.' };
         }
         const resolvedBase = path.resolve(baseDir);
-        const resolvedFile = path.resolve(resolvedBase, rawFileName);
-        if (!resolvedFile.startsWith(resolvedBase + path.sep) || !fs.existsSync(resolvedFile)) {
-          return { ok: false, message: 'El archivo ya no se encuentra en la raíz de New Artes Finales.' };
+        const candidates = [path.resolve(resolvedBase, rawFileName)];
+        const rawFolder = String(payload?.printedFolder || '').trim().replace(/^[/\\]+|[/\\]+$/g, '');
+        if (rawFolder && !rawFolder.includes('..')) {
+          candidates.push(path.resolve(resolvedBase, rawFolder, rawFileName));
+        }
+        const resolvedFile = candidates.find(
+          (candidate) => candidate.startsWith(resolvedBase + path.sep) && fs.existsSync(candidate)
+        );
+        if (!resolvedFile) {
+          return { ok: false, message: 'El archivo ya no se encuentra en New Artes Finales ni en esa subcarpeta.' };
         }
         shell.showItemInFolder(resolvedFile);
         return { ok: true, message: `Mostrando ${rawFileName}` };
@@ -12439,6 +12455,32 @@ function bootstrap() {
       onQueueUpdated: (snap) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('bridge:art-queue-updated', snap);
+        }
+      },
+      onArtNotifications: (notifications = []) => {
+        if (!Array.isArray(notifications) || !notifications.length) return;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bridge:art-notifications', notifications);
+        }
+        const myUserId = String(config.googleUserId || '').trim();
+        const myName = String(config.operatorName || '').trim().toLowerCase();
+        const relevant = notifications.filter((n) => {
+          if (myUserId && n.recipient_user_id === myUserId) return true;
+          if (n.notification_type === 'art_urgent' || n.notification_type === 'art_overdue') return true;
+          const adv = String(n.advisor_name || '').trim().toLowerCase();
+          return Boolean(myName && adv && (myName.includes(adv) || adv.includes(myName)));
+        });
+        const top = relevant[0];
+        if (top && Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          try {
+            new Notification({
+              title: String(top.title || 'Visual Corp · Cola de Artes'),
+              body: String(top.message || ''),
+              silent: false,
+            }).show();
+          } catch {
+            // Ignore Windows toast notification errors
+          }
         }
       },
     });

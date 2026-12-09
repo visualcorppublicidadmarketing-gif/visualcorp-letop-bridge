@@ -6,6 +6,7 @@ const { execFile } = require('node:child_process');
 const {
   getLocalQueueDateKey,
   parseArtFilename,
+  computeArtAging,
   resolveOriginTags,
   readTiffHeaderMeta,
 } = require('./art-nomenclature');
@@ -29,6 +30,18 @@ function getSharp() {
   return sharpModule;
 }
 
+function getElectronNativeImage() {
+  try {
+    const { nativeImage } = require('electron');
+    if (nativeImage && typeof nativeImage.createFromPath === 'function') {
+      return nativeImage;
+    }
+  } catch {
+    // Not running inside Electron main process
+  }
+  return null;
+}
+
 function isFileReadableNow(filePath) {
   try {
     const fd = fs.openSync(filePath, 'r');
@@ -41,8 +54,7 @@ function isFileReadableNow(filePath) {
 
 /**
  * Fast Photoshop 8BIM Thumbnail Extractor (Resource ID 0x040C = 1036).
- * Scans the initial chunk (up to 512 KB) to extract embedded JPEG preview in <50ms
- * without decoding 400MB+ CMYK rasters across SMB.
+ * Scans the initial chunk (up to 512 KB) to extract embedded JPEG preview in <50ms.
  */
 function extractEmbeddedPreviewFromBuffer(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 64) return null;
@@ -52,14 +64,12 @@ function extractEmbeddedPreviewFromBuffer(buf) {
     if (idx < 0 || idx + 12 > buf.length) break;
     const resId = buf.readUInt16BE(idx + 4);
     const nameLen = buf.readUInt8(idx + 6);
-    // Pascal string length byte + name bytes, padded to even length
     const namePadded = 1 + nameLen + ((1 + nameLen) % 2);
     const sizeOff = idx + 6 + namePadded;
     if (sizeOff + 4 > buf.length) break;
     const dataSize = buf.readUInt32BE(sizeOff);
     const dataStart = sizeOff + 4;
     if (resId === 0x040c && dataSize > 28 && dataStart + dataSize <= buf.length) {
-      // Photoshop 5+ Thumbnail Resource Header is 28 bytes followed by raw JPEG bytes
       const payload = buf.subarray(dataStart, dataStart + dataSize);
       const soiOffset = payload.indexOf(Buffer.from([0xff, 0xd8, 0xff]), 28);
       const jpegStart = soiOffset >= 28 ? soiOffset : (payload[28] === 0xff && payload[29] === 0xd8 ? 28 : -1);
@@ -152,7 +162,7 @@ Write-Output 'SHELL_THUMB_OK'
           VC_THUMB_SIZE: String(sizePx),
         },
       },
-      (err, stdout, stderr) => {
+      (err, _stdout, stderr) => {
         if (err || !fs.existsSync(outputPngPath)) {
           resolve({
             ok: false,
@@ -169,7 +179,7 @@ Write-Output 'SHELL_THUMB_OK'
 const RASTER_THUMB_EXTENSIONS = new Set(['.tif', '.tiff', '.png', '.jpg', '.jpeg', '.webp', '.bmp']);
 
 /**
- * Scans ONLY top-level files in `dirPath` (ignores subdirectories where printed jobs are archived).
+ * Scans ONLY top-level files in `dirPath` (pending arts awaiting print).
  */
 function scanArtQueueRoot(dirPath) {
   const cleanDir = String(dirPath || '').trim();
@@ -204,8 +214,85 @@ function scanArtQueueRoot(dirPath) {
 }
 
 /**
- * Ensures large files copied over SMB are completely written before processing
- * (uses 6000ms for >=100 MB files and 3500ms for smaller ones, plus lock readability check).
+ * Scans recent subfolders (depth 1 and 2, e.g. `09 MIERCOLES`, `DICIEMBRE\08 MARTES`)
+ * modified within the last `maxAgeDays` (default 7) to populate Weekly Printed History.
+ */
+function scanPrintedSubfolders(dirPath, { maxAgeDays = 7, maxItems = 160, nowMs = Date.now() } = {}) {
+  const cleanDir = String(dirPath || '').trim();
+  if (!cleanDir) return [];
+  const cutoffMs = nowMs - Math.max(1, Number(maxAgeDays) || 7) * 86400000;
+  const collected = [];
+
+  const collectFilesInDir = (folderPath, relLabel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(folderPath, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const subdirs = [];
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const fullPath = path.join(folderPath, entry.name);
+      if (entry.isDirectory()) {
+        const subUpper = entry.name.toUpperCase();
+        if (!subUpper.includes('MUESTRA') && subUpper !== 'ARCHIVOS VARIOS') {
+          subdirs.push({ name: entry.name, fullPath, relLabel: relLabel ? path.join(relLabel, entry.name) : entry.name });
+        }
+        continue;
+      }
+      if (!entry.isFile() || !isPrintDesignFile(entry.name)) continue;
+      try {
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile() || stat.size <= 0) continue;
+        const mtimeMs = Number(stat.mtimeMs || 0);
+        if (mtimeMs < cutoffMs) continue;
+        collected.push({
+          fileName: entry.name,
+          fullPath,
+          printedFolder: relLabel,
+          ext: path.extname(entry.name).toLowerCase(),
+          sizeBytes: Number(stat.size || 0),
+          mtimeMs,
+          birthtimeMs: Number(stat.birthtimeMs || stat.ctimeMs || mtimeMs || 0),
+        });
+      } catch {
+        // Skip locked files
+      }
+    }
+    return subdirs;
+  };
+
+  try {
+    if (!fs.existsSync(cleanDir)) return [];
+    const topEntries = fs.readdirSync(cleanDir, { withFileTypes: true });
+    for (const entry of topEntries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith('.')) continue;
+      const upper = entry.name.toUpperCase();
+      if (upper.includes('MUESTRA') || upper === 'ARCHIVOS VARIOS') continue;
+      const subPath = path.join(cleanDir, entry.name);
+      try {
+        const stat = fs.statSync(subPath);
+        if (stat.mtimeMs < cutoffMs - 2 * 86400000) continue;
+      } catch {
+        continue;
+      }
+      const nested = collectFilesInDir(subPath, entry.name);
+      for (const n of nested) {
+        collectFilesInDir(n.fullPath, n.relLabel);
+      }
+    }
+  } catch {
+    return [];
+  }
+
+  collected.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return collected.slice(0, maxItems);
+}
+
+/**
+ * Ensures large files copied over SMB are completely written before processing.
  */
 class ArtStabilityTracker {
   constructor(stableMs = 3500, largeStableMs = 6000) {
@@ -258,19 +345,50 @@ function computeArtFileKey(fileName, sizeBytes, mtimeMs) {
 }
 
 /**
- * Deletes local cache subdirectories for past dates so only current day's thumbnails remain on disk.
+ * Removes cached thumbnail folders older than `retentionDays` (default 7),
+ * while migrating any thumbnail whose `fileKey` is still pending (`keepFileKeys`)
+ * into `keepDateKey` so unprinted arts NEVER lose their local thumbnail.
  */
-function purgeOldDailyCache(cacheRootDir, keepDateKey = getLocalQueueDateKey()) {
-  const result = { removedDirs: [], errors: [] };
+function purgeOldDailyCache(
+  cacheRootDir,
+  keepDateKey = getLocalQueueDateKey(),
+  { retentionDays = 1, keepFileKeys = new Set() } = {}
+) {
+  const result = { removedDirs: [], preservedThumbs: 0, errors: [] };
   if (!cacheRootDir) return result;
+  const keepSet = keepFileKeys instanceof Set ? keepFileKeys : new Set(keepFileKeys || []);
+  const retentionMs = Math.max(1, Number(retentionDays) || 7) * 86400000;
+  const keepDateMs = Date.parse(`${keepDateKey}T12:00:00Z`) || Date.now();
   try {
     if (!fs.existsSync(cacheRootDir)) return result;
     const entries = fs.readdirSync(cacheRootDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (entry.name === keepDateKey) continue;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(entry.name)) {
+        const dirDateMs = Date.parse(`${entry.name}T12:00:00Z`);
+        if (Number.isFinite(dirDateMs) && keepDateMs - dirDateMs < retentionMs) {
+          continue;
+        }
+      }
       const target = path.join(cacheRootDir, entry.name);
       try {
+        if (keepSet.size > 0) {
+          const destDir = path.join(cacheRootDir, keepDateKey);
+          fs.mkdirSync(destDir, { recursive: true });
+          const files = fs.readdirSync(target, { withFileTypes: true });
+          for (const f of files) {
+            if (!f.isFile()) continue;
+            const stem = path.basename(f.name, path.extname(f.name));
+            if (keepSet.has(stem)) {
+              const destFile = path.join(destDir, f.name);
+              if (!fs.existsSync(destFile)) {
+                fs.copyFileSync(path.join(target, f.name), destFile);
+                result.preservedThumbs += 1;
+              }
+            }
+          }
+        }
         fs.rmSync(target, { recursive: true, force: true });
         result.removedDirs.push(entry.name);
       } catch (err) {
@@ -281,6 +399,43 @@ function purgeOldDailyCache(cacheRootDir, keepDateKey = getLocalQueueDateKey()) 
     result.errors.push(err.message);
   }
   return result;
+}
+
+function findLocalThumbFile(cacheRootDir, fileKey, preferredDateKey = getLocalQueueDateKey()) {
+  if (!cacheRootDir || !fileKey) return null;
+  const exts = [
+    ['.webp', 'image/webp'],
+    ['.jpg', 'image/jpeg'],
+    ['.png', 'image/png'],
+  ];
+  const checkDir = (dirPath) => {
+    for (const [ext, mime] of exts) {
+      const candidate = path.join(dirPath, `${fileKey}${ext}`);
+      if (fs.existsSync(candidate)) {
+        return { path: candidate, contentType: mime };
+      }
+    }
+    return null;
+  };
+  const preferredDir = path.join(cacheRootDir, preferredDateKey);
+  const hit = checkDir(preferredDir);
+  if (hit) return hit;
+
+  try {
+    if (!fs.existsSync(cacheRootDir)) return null;
+    const dirs = fs.readdirSync(cacheRootDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name !== preferredDateKey)
+      .map((d) => d.name)
+      .sort()
+      .reverse();
+    for (const d of dirs.slice(0, 10)) {
+      const olderHit = checkDir(path.join(cacheRootDir, d));
+      if (olderHit) return olderHit;
+    }
+  } catch {
+    // Ignore read error
+  }
+  return null;
 }
 
 function readWindowsFileOwner(filePath) {
@@ -309,27 +464,179 @@ function readWindowsFileOwner(filePath) {
 async function generateWebpThumbnail(
   sourcePath,
   outputWebpPath,
-  { maxWidth = 480, quality = 72, enableShellFallback = true } = {}
+  { maxWidth = 480, quality = 74, enableShellFallback = true } = {}
 ) {
   const ext = path.extname(String(sourcePath || '')).toLowerCase();
-  if (!RASTER_THUMB_EXTENSIONS.has(ext)) {
-    return { ok: false, skipped: true, reason: `Formato ${ext || 'desconocido'} sin vista previa raster directa.` };
-  }
-
+  const isRaster = RASTER_THUMB_EXTENSIONS.has(ext);
   const sharp = getSharp();
-  if (!sharp) {
-    return { ok: false, skipped: true, reason: 'Módulo sharp no disponible.' };
-  }
 
   fs.mkdirSync(path.dirname(outputWebpPath), { recursive: true });
   const errors = [];
+  let small8BimCandidate = null;
 
-  // Motor 1: Embedded Photoshop 8BIM JPEG preview (<50ms, skips decoding 400MB+ TIFF over SMB)
-  if (ext === '.tif' || ext === '.tiff') {
+  // Motor 1: Embedded Photoshop 8BIM JPEG preview (<50ms)
+  if (ext === '.tif' || ext === '.tiff' || ext === '.psd') {
     const embeddedBuf = extractEmbeddedPreviewBuffer(sourcePath);
-    if (embeddedBuf) {
+    if (embeddedBuf && embeddedBuf.length > 0) {
+      if (sharp) {
+        try {
+          const meta = await sharp(embeddedBuf, { failOn: 'none' }).metadata();
+          const maxDim = Math.max(Number(meta?.width || 0), Number(meta?.height || 0));
+          if (maxDim >= 120) {
+            const info = await sharp(embeddedBuf, { failOn: 'none' })
+              .rotate()
+              .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+              .toColorspace('srgb')
+              .webp({ quality, effort: 3 })
+              .toFile(outputWebpPath);
+            return {
+              ok: true,
+              engine: 'embedded-8bim',
+              contentType: 'image/webp',
+              path: outputWebpPath,
+              sizeBytes: Number(info?.size || 0),
+              width: Number(info?.width || 0),
+              height: Number(info?.height || 0),
+            };
+          }
+          small8BimCandidate = embeddedBuf;
+        } catch (err1) {
+          errors.push(`8BIM: ${err1?.message || 'error'}`);
+        }
+      } else {
+        small8BimCandidate = embeddedBuf;
+      }
+    }
+  }
+
+  // Motor 2A & 2B: sharp direct decode (when sharp native addon is available)
+  if (sharp && isRaster) {
+    try {
+      const info = await sharp(sourcePath, {
+        page: 0,
+        limitInputPixels: false,
+        sequentialRead: false,
+        failOn: 'none',
+      })
+        .rotate()
+        .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+        .toColorspace('srgb')
+        .webp({ quality, effort: 3 })
+        .toFile(outputWebpPath);
+
+      return {
+        ok: true,
+        engine: 'sharp-random',
+        contentType: 'image/webp',
+        path: outputWebpPath,
+        sizeBytes: Number(info?.size || 0),
+        width: Number(info?.width || 0),
+        height: Number(info?.height || 0),
+      };
+    } catch (err2a) {
+      errors.push(`sharp: ${err2a?.message || 'error'}`);
+    }
+
+    try {
+      const info = await sharp(sourcePath, {
+        page: 0,
+        limitInputPixels: false,
+        sequentialRead: false,
+        failOn: 'none',
+      })
+        .removeAlpha()
+        .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+        .toColorspace('srgb')
+        .webp({ quality, effort: 2 })
+        .toFile(outputWebpPath);
+
+      return {
+        ok: true,
+        engine: 'sharp-flat',
+        contentType: 'image/webp',
+        path: outputWebpPath,
+        sizeBytes: Number(info?.size || 0),
+        width: Number(info?.width || 0),
+        height: Number(info?.height || 0),
+      };
+    } catch (err2b) {
+      errors.push(`flat: ${err2b?.message || 'error'}`);
+    }
+  }
+
+  // Motor 3: Windows native IShellItemImageFactory fallback (also rescues PDF/PSD/AI/CDR if previewer installed)
+  if (enableShellFallback && process.platform === 'win32') {
+    const tempPng = outputWebpPath.replace(/\.webp$/i, '.png');
+    try {
+      const shellRes = await extractWindowsShellThumbnail(sourcePath, tempPng, maxWidth);
+      if (shellRes.ok && fs.existsSync(tempPng)) {
+        if (sharp) {
+          const info = await sharp(tempPng, { failOn: 'none' })
+            .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
+            .toColorspace('srgb')
+            .webp({ quality, effort: 3 })
+            .toFile(outputWebpPath);
+          try { fs.unlinkSync(tempPng); } catch {}
+          return {
+            ok: true,
+            engine: 'windows-shell',
+            contentType: 'image/webp',
+            path: outputWebpPath,
+            sizeBytes: Number(info?.size || 0),
+            width: Number(info?.width || 0),
+            height: Number(info?.height || 0),
+          };
+        }
+        const stat = fs.statSync(tempPng);
+        return {
+          ok: true,
+          engine: 'windows-shell-png',
+          contentType: 'image/png',
+          path: tempPng,
+          sizeBytes: Number(stat.size || 0),
+          width: maxWidth,
+          height: maxWidth,
+        };
+      }
+      if (shellRes.reason) errors.push(`shell: ${shellRes.reason}`);
+    } catch (err3) {
+      errors.push(`shell: ${err3?.message || 'error'}`);
+    }
+  }
+
+  // Motor 4: Electron nativeImage fallback (guaranteed built-in on Windows without sharp)
+  const nativeImg = getElectronNativeImage();
+  if (nativeImg && (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.bmp')) {
+    try {
+      let img = nativeImg.createFromPath(sourcePath);
+      if (img && !img.isEmpty()) {
+        const size = img.getSize();
+        if (size.width > maxWidth || size.height > maxWidth) {
+          img = img.resize(size.width >= size.height ? { width: maxWidth } : { height: maxWidth });
+        }
+        const jpgBuf = img.toJPEG(80);
+        const outJpg = outputWebpPath.replace(/\.webp$/i, '.jpg');
+        fs.writeFileSync(outJpg, jpgBuf);
+        return {
+          ok: true,
+          engine: 'electron-native-jpg',
+          contentType: 'image/jpeg',
+          path: outJpg,
+          sizeBytes: jpgBuf.length,
+          width: img.getSize().width,
+          height: img.getSize().height,
+        };
+      }
+    } catch (err4) {
+      errors.push(`nativeImage: ${err4?.message || 'error'}`);
+    }
+  }
+
+  // Motor 5: Rescue small embedded 8BIM JPEG if all full-res decoders failed or sharp is absent
+  if (small8BimCandidate && small8BimCandidate.length > 0) {
+    if (sharp) {
       try {
-        const info = await sharp(embeddedBuf, { failOn: 'none' })
+        const info = await sharp(small8BimCandidate, { failOn: 'none' })
           .rotate()
           .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
           .toColorspace('srgb')
@@ -337,100 +644,32 @@ async function generateWebpThumbnail(
           .toFile(outputWebpPath);
         return {
           ok: true,
-          engine: 'embedded-8bim',
+          engine: 'embedded-8bim-rescue',
+          contentType: 'image/webp',
           path: outputWebpPath,
           sizeBytes: Number(info?.size || 0),
           width: Number(info?.width || 0),
           height: Number(info?.height || 0),
         };
-      } catch (err1) {
-        errors.push(`8BIM: ${err1?.message || 'error'}`);
-      }
-    }
-  }
-
-  // Motor 2A: sharp direct decode WITHOUT sequentialRead (prevents SMB/TIFF tiled seek failures)
-  try {
-    const info = await sharp(sourcePath, {
-      page: 0,
-      limitInputPixels: false,
-      sequentialRead: false,
-      failOn: 'none',
-    })
-      .rotate()
-      .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
-      .toColorspace('srgb')
-      .webp({ quality, effort: 3 })
-      .toFile(outputWebpPath);
-
-    return {
-      ok: true,
-      engine: 'sharp-random',
-      path: outputWebpPath,
-      sizeBytes: Number(info?.size || 0),
-      width: Number(info?.width || 0),
-      height: Number(info?.height || 0),
-    };
-  } catch (err2a) {
-    errors.push(`sharp: ${err2a?.message || 'error'}`);
-  }
-
-  // Motor 2B: sharp pass without EXIF rotate & stripping extra channels (5+ channel CMYK/spot)
-  try {
-    const info = await sharp(sourcePath, {
-      page: 0,
-      limitInputPixels: false,
-      sequentialRead: false,
-      failOn: 'none',
-    })
-      .removeAlpha()
-      .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
-      .toColorspace('srgb')
-      .webp({ quality, effort: 2 })
-      .toFile(outputWebpPath);
-
-    return {
-      ok: true,
-      engine: 'sharp-flat',
-      path: outputWebpPath,
-      sizeBytes: Number(info?.size || 0),
-      width: Number(info?.width || 0),
-      height: Number(info?.height || 0),
-    };
-  } catch (err2b) {
-    errors.push(`flat: ${err2b?.message || 'error'}`);
-  }
-
-  // Motor 3: Windows native IShellItemImageFactory fallback (same thumbnail engine as Explorer)
-  if (enableShellFallback && process.platform === 'win32') {
-    const tempPng = `${outputWebpPath}.shell.png`;
-    try {
-      const shellRes = await extractWindowsShellThumbnail(sourcePath, tempPng, maxWidth);
-      if (shellRes.ok && fs.existsSync(tempPng)) {
-        const info = await sharp(tempPng, { failOn: 'none' })
-          .resize({ width: maxWidth, height: maxWidth, fit: 'inside', withoutEnlargement: true })
-          .toColorspace('srgb')
-          .webp({ quality, effort: 3 })
-          .toFile(outputWebpPath);
-        return {
-          ok: true,
-          engine: 'windows-shell',
-          path: outputWebpPath,
-          sizeBytes: Number(info?.size || 0),
-          width: Number(info?.width || 0),
-          height: Number(info?.height || 0),
-        };
-      }
-      if (shellRes.reason) errors.push(`shell: ${shellRes.reason}`);
-    } catch (err3) {
-      errors.push(`shell: ${err3?.message || 'error'}`);
-    } finally {
-      try {
-        if (fs.existsSync(tempPng)) fs.unlinkSync(tempPng);
       } catch {
-        // Ignore cleanup failure
+        // Fall through to raw JPEG save
       }
     }
+    const outJpg = outputWebpPath.replace(/\.webp$/i, '.jpg');
+    fs.writeFileSync(outJpg, small8BimCandidate);
+    return {
+      ok: true,
+      engine: 'raw-8bim-jpg',
+      contentType: 'image/jpeg',
+      path: outJpg,
+      sizeBytes: small8BimCandidate.length,
+      width: 0,
+      height: 0,
+    };
+  }
+
+  if (!isRaster) {
+    return { ok: false, skipped: true, reason: `Formato ${ext || 'desconocido'} sin vista previa directa.` };
   }
 
   return {
@@ -454,28 +693,45 @@ function autoDetectArtQueueDir(activeMappings = [], smbMounts = []) {
 
   for (const preferredLetter of ['W:', 'Z:', 'Y:', 'X:', 'V:', 'U:']) {
     pushCandidate(`${preferredLetter}\\New Artes Finales`);
+    pushCandidate(`${preferredLetter}\\`);
   }
   for (const m of Array.isArray(activeMappings) ? activeMappings : []) {
     if (m?.letter && /^[A-Z]:$/i.test(String(m.letter).trim())) {
-      pushCandidate(`${String(m.letter).trim().toUpperCase()}\\New Artes Finales`);
+      const ltr = String(m.letter).trim().toUpperCase();
+      pushCandidate(`${ltr}\\New Artes Finales`);
+      pushCandidate(`${ltr}\\`);
     }
     if (m?.uncPath) {
-      pushCandidate(`${String(m.uncPath).replace(/\\+$/, '')}\\New Artes Finales`);
+      const unc = String(m.uncPath).replace(/\\+$/, '');
+      pushCandidate(`${unc}\\New Artes Finales`);
+      pushCandidate(unc);
     }
   }
   for (const m of Array.isArray(smbMounts) ? smbMounts : []) {
     if (m?.letter && /^[A-Z]:$/i.test(String(m.letter).trim())) {
-      pushCandidate(`${String(m.letter).trim().toUpperCase()}\\New Artes Finales`);
+      const ltr = String(m.letter).trim().toUpperCase();
+      pushCandidate(`${ltr}\\New Artes Finales`);
+      pushCandidate(`${ltr}\\`);
     }
     if (m?.uncPath) {
-      pushCandidate(`${String(m.uncPath).replace(/\\+$/, '')}\\New Artes Finales`);
+      const unc = String(m.uncPath).replace(/\\+$/, '');
+      pushCandidate(`${unc}\\New Artes Finales`);
+      pushCandidate(unc);
     }
   }
 
   for (const candidate of candidates) {
     try {
       if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-        return { found: true, dirPath: candidate };
+        if (/new artes finales/i.test(candidate)) {
+          return { found: true, dirPath: candidate };
+        }
+        const letterPrefix = candidate.slice(0, 2).toUpperCase();
+        const mappedMatch = [...(Array.isArray(activeMappings) ? activeMappings : []), ...(Array.isArray(smbMounts) ? smbMounts : [])]
+          .some((m) => String(m?.letter || '').toUpperCase() === letterPrefix && /new artes finales/i.test(String(m?.uncPath || m?.shareName || m?.name || '')));
+        if (mappedMatch) {
+          return { found: true, dirPath: candidate };
+        }
       }
     } catch {
       // Skip inaccessible candidate
@@ -493,25 +749,32 @@ function createArtQueueService({
   cacheRootDir,
   appendLog = () => {},
   onQueueUpdated = () => {},
+  onArtNotifications = () => {},
 }) {
   const tracker = new ArtStabilityTracker(3500, 6000);
   const localItemsByKey = new Map();
   const signedUrlCache = new Map();
+  const seenNotifIds = new Set();
   let lastPurgedDate = '';
+  let lastSubfolderScanAt = 0;
+  let cachedPrintedSubfolderItems = [];
   let pollTimer = null;
   let workerBusy = false;
   let scanBusy = false;
   let pcRoleMappings = [];
   let activeWorkersInfo = [];
+  let recentNotifications = [];
   let lastSyncError = '';
 
   function ensureTodayCacheDir() {
     const todayKey = getLocalQueueDateKey();
     if (lastPurgedDate !== todayKey) {
-      purgeOldDailyCache(cacheRootDir, todayKey);
-      for (const [k, item] of localItemsByKey.entries()) {
-        if (item.queueDate !== todayKey) localItemsByKey.delete(k);
-      }
+      const pendingKeys = new Set(
+        Array.from(localItemsByKey.values())
+          .filter((item) => item.status !== 'printed' && item.status !== 'archived')
+          .map((item) => item.fileKey)
+      );
+      purgeOldDailyCache(cacheRootDir, todayKey, { retentionDays: 7, keepFileKeys: pendingKeys });
       signedUrlCache.clear();
       lastPurgedDate = todayKey;
     }
@@ -549,17 +812,80 @@ function createArtQueueService({
         p_organization_id: organizationId,
         p_branch_id: branchId,
         p_keep_date: todayKey,
+        p_retention_days: 7,
       });
       if (!error && Array.isArray(data?.deleted_thumb_paths) && data.deleted_thumb_paths.length) {
         await sb.storage.from('art-queue-thumbs').remove(data.deleted_thumb_paths);
-        appendLog('info', `Cola de Artes: depurados ${data.deleted_count} registros y miniaturas de días anteriores.`);
+        appendLog('info', `Cola de Artes: depurados ${data.deleted_count} impresos antiguos (>7 días) y sus miniaturas.`);
       }
     } catch {
       // Non-fatal cleanup
     }
   }
 
-  async function buildLocalSnapshot(dirPath, { includePreviousDays = false } = {}) {
+  function createItemRecord(file, {
+    shareKey,
+    hostname,
+    owner,
+    combinedMappings,
+    fallbackDesigner,
+    fallbackAdvisor,
+    status = 'pending',
+    printedAt = null,
+    printedFolder = '',
+  }) {
+    const parsed = parseArtFilename(file.fileName);
+    const tiffMeta = readTiffHeaderMeta(file.fullPath) || {};
+    const origin = resolveOriginTags({
+      parsed,
+      sourceHostname: hostname,
+      sourceOwner: owner,
+      pcRoleMappings: combinedMappings,
+      fallbackDesigner,
+      fallbackAdvisor,
+    });
+    const fileDateKey = getLocalQueueDateKey(new Date(file.mtimeMs || Date.now()));
+    const fileKey = computeArtFileKey(file.fileName, file.sizeBytes, file.mtimeMs);
+    const detectedAtIso = new Date(file.birthtimeMs || file.mtimeMs || Date.now()).toISOString();
+
+    return {
+      fileKey,
+      queueDate: fileDateKey,
+      shareKey,
+      fileName: file.fileName,
+      fullPath: file.fullPath,
+      ext: file.ext,
+      sizeBytes: file.sizeBytes,
+      mtimeAt: new Date(file.mtimeMs || Date.now()).toISOString(),
+      detectedAt: detectedAtIso,
+      materialCode: parsed.materialCode,
+      materialLabel: parsed.materialLabel,
+      jobTitle: parsed.jobTitle,
+      widthCm: parsed.widthCm ?? tiffMeta.realWidthCm ?? null,
+      heightCm: parsed.heightCm ?? tiffMeta.realHeightCm ?? null,
+      copies: parsed.copies,
+      totalSqm: parsed.totalSqm,
+      advisorName: origin.advisorName,
+      designerName: origin.designerName,
+      sourceHostname: hostname,
+      sourceOwner: owner,
+      tags: origin.tags,
+      isUrgent: Boolean(parsed.isUrgent),
+      deliveryTimeText: parsed.deliveryTimeText || '',
+      finishTags: Array.isArray(parsed.finishTags) ? parsed.finishTags : [],
+      printedAt,
+      printedFolder,
+      tiffMeta,
+      status,
+      localThumbPath: '',
+      thumbPath: '',
+      thumbDataUrl: '',
+      thumbUrl: '',
+      workerHostname: '',
+    };
+  }
+
+  async function buildLocalSnapshot(dirPath, { forceSubfolderScan = false } = {}) {
     const cfg = getConfig?.() || {};
     const { todayKey } = ensureTodayCacheDir();
     const dirReadable = Boolean(dirPath && fs.existsSync(dirPath));
@@ -575,70 +901,86 @@ function createArtQueueService({
       ...(Array.isArray(pcRoleMappings) ? pcRoleMappings : []),
     ];
 
-    const presentKeys = new Set();
+    const nowMs = Date.now();
+    if (dirReadable && (forceSubfolderScan || nowMs - lastSubfolderScanAt >= 30000)) {
+      cachedPrintedSubfolderItems = scanPrintedSubfolders(dirPath, { maxAgeDays: 7, maxItems: 120, nowMs });
+      lastSubfolderScanAt = nowMs;
+    }
+
+    const presentPendingKeys = new Set();
     for (const file of stableFiles) {
-      const fileDateKey = getLocalQueueDateKey(new Date(file.mtimeMs || Date.now()));
-      if (!includePreviousDays && fileDateKey !== todayKey) {
-        continue;
-      }
       const fileKey = computeArtFileKey(file.fileName, file.sizeBytes, file.mtimeMs);
-      presentKeys.add(fileKey);
+      presentPendingKeys.add(fileKey);
 
       if (!localItemsByKey.has(fileKey)) {
-        const parsed = parseArtFilename(file.fileName);
         const owner = await readWindowsFileOwner(file.fullPath);
-        const tiffMeta = readTiffHeaderMeta(file.fullPath) || {};
-        const origin = resolveOriginTags({
-          parsed,
-          sourceHostname: hostname,
-          sourceOwner: owner,
-          pcRoleMappings: combinedMappings,
+        const rec = createItemRecord(file, {
+          shareKey,
+          hostname,
+          owner,
+          combinedMappings,
           fallbackDesigner: cfg.artQueueDesignerName || '',
           fallbackAdvisor: cfg.artQueueDefaultAdvisor || '',
-        });
-
-        localItemsByKey.set(fileKey, {
-          fileKey,
-          queueDate: fileDateKey,
-          shareKey,
-          fileName: file.fileName,
-          fullPath: file.fullPath,
-          ext: file.ext,
-          sizeBytes: file.sizeBytes,
-          mtimeAt: new Date(file.mtimeMs || Date.now()).toISOString(),
-          detectedAt: new Date(file.birthtimeMs || file.mtimeMs || Date.now()).toISOString(),
-          materialCode: parsed.materialCode,
-          materialLabel: parsed.materialLabel,
-          jobTitle: parsed.jobTitle,
-          widthCm: parsed.widthCm ?? tiffMeta.realWidthCm ?? null,
-          heightCm: parsed.heightCm ?? tiffMeta.realHeightCm ?? null,
-          copies: parsed.copies,
-          totalSqm: parsed.totalSqm,
-          advisorName: origin.advisorName,
-          designerName: origin.designerName,
-          sourceHostname: hostname,
-          sourceOwner: owner,
-          tags: origin.tags,
-          tiffMeta,
           status: 'pending',
-          localThumbPath: '',
-          thumbPath: '',
-          thumbDataUrl: '',
-          thumbUrl: '',
-          workerHostname: '',
         });
+        const cachedThumb = findLocalThumbFile(cacheRootDir, fileKey, todayKey);
+        if (cachedThumb) {
+          rec.localThumbPath = cachedThumb.path;
+        }
+        localItemsByKey.set(fileKey, rec);
       }
     }
 
-    // Remove entries that were printed/moved into subfolders or deleted
-    for (const [k, existing] of localItemsByKey.entries()) {
-      if (existing.queueDate === todayKey && !presentKeys.has(k)) {
-        localItemsByKey.delete(k);
+    // Track recently printed files from weekly subfolders
+    const printedRecords = [];
+    for (const pf of cachedPrintedSubfolderItems) {
+      const fileKey = computeArtFileKey(pf.fileName, pf.sizeBytes, pf.mtimeMs);
+      if (presentPendingKeys.has(fileKey)) continue;
+      const existing = localItemsByKey.get(fileKey);
+      const printedAtIso = new Date(pf.mtimeMs || nowMs).toISOString();
+      if (existing) {
+        existing.status = 'printed';
+        existing.printedAt = existing.printedAt || printedAtIso;
+        existing.printedFolder = pf.printedFolder || existing.printedFolder;
+        existing.fullPath = pf.fullPath;
+        printedRecords.push(existing);
+      } else {
+        const rec = createItemRecord(pf, {
+          shareKey,
+          hostname,
+          owner: '',
+          combinedMappings,
+          fallbackDesigner: cfg.artQueueDesignerName || '',
+          fallbackAdvisor: cfg.artQueueDefaultAdvisor || '',
+          status: 'printed',
+          printedAt: printedAtIso,
+          printedFolder: pf.printedFolder || '',
+        });
+        const cachedThumb = findLocalThumbFile(cacheRootDir, fileKey, todayKey);
+        if (cachedThumb) {
+          rec.localThumbPath = cachedThumb.path;
+        }
+        localItemsByKey.set(fileKey, rec);
+        printedRecords.push(rec);
+      }
+    }
+
+    // Any local item no longer in root and not in printed subfolders -> mark as printed locally
+    for (const [, existing] of localItemsByKey.entries()) {
+      if (existing.status !== 'printed' && existing.status !== 'archived' && !presentPendingKeys.has(existing.fileKey)) {
+        const matchSub = cachedPrintedSubfolderItems.find(
+          (pf) => pf.fileName.toLowerCase() === existing.fileName.toLowerCase()
+        );
+        existing.status = 'printed';
+        existing.printedAt = existing.printedAt || (matchSub ? new Date(matchSub.mtimeMs).toISOString() : new Date().toISOString());
+        existing.printedFolder = matchSub?.printedFolder || existing.printedFolder || 'Movido de raíz';
       }
     }
 
     return {
-      items: Array.from(localItemsByKey.values()),
+      items: Array.from(localItemsByKey.values()).filter((i) => i.status !== 'printed' && i.status !== 'archived'),
+      printedItems: printedRecords,
+      printedSubfolderItems: cachedPrintedSubfolderItems,
       rawKeys,
       shareKey,
       dirReadable,
@@ -646,42 +988,67 @@ function createArtQueueService({
     };
   }
 
-  async function syncDiscoveredToSupabase({ items = [], rawKeys = new Set(), shareKey = 'default', dirReadable = false, todayKey = getLocalQueueDateKey() } = {}) {
+  async function safeNotifyEvent(sb, artId, eventType) {
+    if (!sb || !artId) return;
+    try {
+      await sb.rpc('notify_art_queue_event', {
+        p_art_queue_id: artId,
+        p_event_type: eventType,
+      });
+    } catch {
+      // Non-fatal notification dispatch
+    }
+  }
+
+  async function syncDiscoveredToSupabase({
+    items = [],
+    printedItems = [],
+    printedSubfolderItems = [],
+    rawKeys = new Set(),
+    shareKey = 'default',
+    dirReadable = false,
+  } = {}) {
     const sb = getSupabaseClient?.();
     const { organizationId, branchId } = getDeviceIds?.() || {};
     if (!sb || !organizationId || !branchId) return;
 
-    if (items.length) {
-      const rows = items.map((item) => ({
-        organization_id: organizationId,
-        branch_id: branchId,
-        queue_date: item.queueDate,
-        share_key: item.shareKey,
-        file_key: item.fileKey,
-        file_name: item.fileName,
-        file_ext: item.ext,
-        file_size_bytes: item.sizeBytes,
-        file_mtime_at: item.mtimeAt,
-        detected_at: item.detectedAt,
-        material_code: item.materialCode || '',
-        material_label: item.materialLabel || '',
-        job_title: item.jobTitle || item.fileName,
-        width_cm: item.widthCm,
-        height_cm: item.heightCm,
-        copies: item.copies || 1,
-        total_sqm: item.totalSqm,
-        advisor_name: item.advisorName || '',
-        designer_name: item.designerName || '',
-        source_hostname: item.sourceHostname || '',
-        source_owner: item.sourceOwner || '',
-        tags: item.tags || [],
-        tiff_meta: item.tiffMeta || {},
-        updated_at: new Date().toISOString(),
-      }));
+    const toRow = (item, initialStatus = 'pending') => ({
+      organization_id: organizationId,
+      branch_id: branchId,
+      queue_date: item.queueDate,
+      share_key: item.shareKey,
+      file_key: item.fileKey,
+      file_name: item.fileName,
+      file_ext: item.ext,
+      file_size_bytes: item.sizeBytes,
+      file_mtime_at: item.mtimeAt,
+      detected_at: item.detectedAt,
+      material_code: item.materialCode || '',
+      material_label: item.materialLabel || '',
+      job_title: item.jobTitle || item.fileName,
+      width_cm: item.widthCm,
+      height_cm: item.heightCm,
+      copies: item.copies || 1,
+      total_sqm: item.totalSqm,
+      advisor_name: item.advisorName || '',
+      designer_name: item.designerName || '',
+      source_hostname: item.sourceHostname || '',
+      source_owner: item.sourceOwner || '',
+      tags: item.tags || [],
+      is_urgent: Boolean(item.isUrgent),
+      delivery_time_text: item.deliveryTimeText || '',
+      finish_tags: item.finishTags || [],
+      printed_at: item.printedAt || null,
+      printed_folder: item.printedFolder || '',
+      status: initialStatus,
+      tiff_meta: item.tiffMeta || {},
+      updated_at: new Date().toISOString(),
+    });
 
+    if (items.length) {
       const { error } = await sb
         .from('fleet_art_queue')
-        .upsert(rows, {
+        .upsert(items.map((i) => toRow(i, 'pending')), {
           onConflict: 'organization_id,branch_id,queue_date,file_key',
           ignoreDuplicates: true,
         });
@@ -692,27 +1059,65 @@ function createArtQueueService({
       }
     }
 
+    if (printedItems.length) {
+      await sb
+        .from('fleet_art_queue')
+        .upsert(printedItems.slice(0, 80).map((i) => toRow(i, 'printed')), {
+          onConflict: 'organization_id,branch_id,queue_date,file_key',
+          ignoreDuplicates: true,
+        })
+        .catch(() => {});
+    }
+
+    // Detect unprinted items that left the root -> mark printed + notify assigned advisor
     if (dirReadable) {
       try {
-        const { data: existingRemote } = await sb
+        const { data: existingPending } = await sb
           .from('fleet_art_queue')
-          .select('id, file_key')
+          .select('id, file_key, file_name, is_urgent, detected_at, urgency_notified_at, printed_notified_at')
           .eq('organization_id', organizationId)
           .eq('branch_id', branchId)
-          .eq('queue_date', todayKey)
           .eq('share_key', shareKey)
-          .neq('status', 'archived');
-        const missingIds = (existingRemote || [])
-          .filter((r) => !rawKeys.has(r.file_key))
-          .map((r) => r.id);
-        if (missingIds.length) {
-          await sb
-            .from('fleet_art_queue')
-            .update({ status: 'archived', updated_at: new Date().toISOString() })
-            .in('id', missingIds);
+          .in('status', ['pending', 'processing', 'ready', 'failed']);
+
+        const nowIso = new Date().toISOString();
+        const nowMs = Date.now();
+        for (const row of existingPending || []) {
+          if (!rawKeys.has(row.file_key)) {
+            const subMatch = printedSubfolderItems.find(
+              (pf) =>
+                computeArtFileKey(pf.fileName, pf.sizeBytes, pf.mtimeMs) === row.file_key ||
+                pf.fileName.toLowerCase() === String(row.file_name || '').toLowerCase()
+            );
+            const printedAt = subMatch?.mtimeMs ? new Date(subMatch.mtimeMs).toISOString() : nowIso;
+            const printedFolder = subMatch?.printedFolder || 'Impreso / Movido de raíz';
+
+            await sb
+              .from('fleet_art_queue')
+              .update({
+                status: 'printed',
+                printed_at: printedAt,
+                printed_folder: printedFolder,
+                updated_at: nowIso,
+              })
+              .eq('id', row.id);
+
+            if (!row.printed_notified_at) {
+              await safeNotifyEvent(sb, row.id, 'art_printed');
+            }
+          } else if (!row.urgency_notified_at) {
+            if (row.is_urgent) {
+              await safeNotifyEvent(sb, row.id, 'art_urgent');
+            } else {
+              const detectedMs = Date.parse(String(row.detected_at || ''));
+              if (Number.isFinite(detectedMs) && nowMs - detectedMs >= 4 * 3600 * 1000) {
+                await safeNotifyEvent(sb, row.id, 'art_overdue');
+              }
+            }
+          }
         }
       } catch {
-        // Non-fatal archive sync
+        // Non-fatal archive/notification sync
       }
     }
   }
@@ -720,24 +1125,44 @@ function createArtQueueService({
   async function processLocalFallbackThumbnails(items = []) {
     const { dir } = ensureTodayCacheDir();
     for (const item of items) {
-      if (item.status === 'ready' || item.localThumbPath) continue;
-      const outPath = path.join(dir, `${item.fileKey}.webp`);
-      if (fs.existsSync(outPath)) {
-        item.localThumbPath = outPath;
+      if (item.status === 'ready' && item.localThumbPath && fs.existsSync(item.localThumbPath)) continue;
+      const existing = findLocalThumbFile(cacheRootDir, item.fileKey, item.queueDate);
+      if (existing) {
+        item.localThumbPath = existing.path;
         item.status = 'ready';
         continue;
       }
+      const outPath = path.join(dir, `${item.fileKey}.webp`);
       const res = await generateWebpThumbnail(item.fullPath, outPath);
       if (res.ok) {
-        item.localThumbPath = outPath;
+        item.localThumbPath = res.path;
         item.status = 'ready';
         item.workerHostname = item.sourceHostname;
       } else if (res.skipped) {
         item.status = 'ready';
       } else {
         item.status = 'failed';
+        item.lastError = res.reason || 'Error leyendo archivo';
       }
     }
+  }
+
+  async function uploadThumbWithFallback(sb, storagePath, filePath, contentType) {
+    const fileBuffer = fs.readFileSync(filePath);
+    const { error: upErr } = await sb.storage
+      .from('art-queue-thumbs')
+      .upload(storagePath, fileBuffer, { contentType, upsert: true });
+
+    if (!upErr) return { ok: true, sizeBytes: fileBuffer.length };
+
+    // Retry once by removing first then inserting (avoids potential UPDATE RLS conflict during upsert)
+    await sb.storage.from('art-queue-thumbs').remove([storagePath]).catch(() => {});
+    const { error: retryErr } = await sb.storage
+      .from('art-queue-thumbs')
+      .upload(storagePath, fileBuffer, { contentType, upsert: false });
+
+    if (!retryErr) return { ok: true, sizeBytes: fileBuffer.length };
+    return { ok: false, error: retryErr.message || upErr.message || 'Storage upload failed' };
   }
 
   async function claimAndProcessDistributedJob() {
@@ -752,8 +1177,8 @@ function createArtQueueService({
 
     const metrics = getSystemMetrics?.() || {};
     const cpuPct = Number(metrics.cpuPercent || 0);
-    if (cpuPct >= 65) return;
-    if (isPrinterBusy?.() && cpuPct >= 40) return;
+    if (cpuPct >= 75) return;
+    if (isPrinterBusy?.() && cpuPct >= 45) return;
 
     workerBusy = true;
     try {
@@ -771,12 +1196,16 @@ function createArtQueueService({
       if (claimErr || !Array.isArray(claimedRows) || !claimedRows.length) return;
 
       const job = claimedRows[0];
-      const sourcePath = path.join(cfg.artQueueDirPath, job.file_name);
+      let sourcePath = path.join(cfg.artQueueDirPath, job.file_name);
+      if (!fs.existsSync(sourcePath) && job.printed_folder) {
+        const subCandidate = path.join(cfg.artQueueDirPath, job.printed_folder, job.file_name);
+        if (fs.existsSync(subCandidate)) sourcePath = subCandidate;
+      }
       if (!fs.existsSync(sourcePath)) {
         await sb
           .from('fleet_art_queue')
           .update({
-            status: 'archived',
+            status: job.printed_at ? 'printed' : 'archived',
             last_error: 'Archivo movido o archivado antes de procesar.',
             updated_at: new Date().toISOString(),
           })
@@ -785,40 +1214,58 @@ function createArtQueueService({
       }
 
       const { todayKey, dir } = ensureTodayCacheDir();
+      const targetQueueDate = job.queue_date || todayKey;
       const outWebp = path.join(dir, `${job.file_key}.webp`);
       const thumbRes = await generateWebpThumbnail(sourcePath, outWebp);
 
       let uploadedPath = null;
       let thumbBytes = null;
-      if (thumbRes.ok && fs.existsSync(outWebp)) {
-        const storagePath = `${organizationId}/${branchId}/${todayKey}/${job.file_key}.webp`;
-        const webpBuffer = fs.readFileSync(outWebp);
-        const { error: upErr } = await sb.storage
-          .from('art-queue-thumbs')
-          .upload(storagePath, webpBuffer, {
-            contentType: 'image/webp',
-            upsert: true,
-          });
-        if (!upErr) {
+      let uploadErrorMsg = '';
+      if (thumbRes.ok && thumbRes.path && fs.existsSync(thumbRes.path)) {
+        const localMatch = localItemsByKey.get(job.file_key);
+        if (localMatch) {
+          localMatch.localThumbPath = thumbRes.path;
+        }
+        const uploadExt = path.extname(thumbRes.path).toLowerCase() || '.webp';
+        const contentType = thumbRes.contentType || (uploadExt === '.png' ? 'image/png' : uploadExt === '.jpg' ? 'image/jpeg' : 'image/webp');
+        const storagePath = `${organizationId}/${branchId}/${targetQueueDate}/${job.file_key}${uploadExt}`;
+        const upRes = await uploadThumbWithFallback(sb, storagePath, thumbRes.path, contentType);
+        if (upRes.ok) {
           uploadedPath = storagePath;
-          thumbBytes = webpBuffer.length;
+          thumbBytes = upRes.sizeBytes;
+        } else {
+          uploadErrorMsg = upRes.error;
+          appendLog('warn', `Subida miniatura ${job.file_name}: ${uploadErrorMsg}`);
         }
       }
 
       const attemptsSoFar = Number(job.attempts || 1);
-      const shouldRetryLater = !thumbRes.ok && !thumbRes.skipped && attemptsSoFar < 3;
-      const finalStatus = thumbRes.ok || thumbRes.skipped
-        ? 'ready'
-        : (shouldRetryLater ? 'pending' : 'failed');
+      const extLower = path.extname(job.file_name || '').toLowerCase();
+      const isRaster = RASTER_THUMB_EXTENSIONS.has(extLower);
+      const thumbReady = Boolean(uploadedPath) || (!isRaster && thumbRes.skipped);
+      const shouldRetryLater = !thumbReady && attemptsSoFar < 4;
+
+      let finalStatus;
+      if (job.printed_at) {
+        finalStatus = 'printed';
+      } else if (thumbReady) {
+        finalStatus = 'ready';
+      } else {
+        finalStatus = shouldRetryLater ? 'pending' : 'failed';
+      }
+
+      const errorText = thumbReady
+        ? ''
+        : String(uploadErrorMsg || thumbRes.reason || 'Error generando miniatura').slice(0, 220);
 
       await sb
         .from('fleet_art_queue')
         .update({
           status: finalStatus,
-          thumb_path: uploadedPath,
+          thumb_path: uploadedPath || job.thumb_path || null,
           thumb_size_bytes: thumbBytes,
           lease_expires_at: shouldRetryLater ? null : job.lease_expires_at,
-          last_error: thumbRes.ok || thumbRes.skipped ? '' : String(thumbRes.reason || 'Error').slice(0, 220),
+          last_error: errorText,
           processed_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
@@ -830,30 +1277,57 @@ function createArtQueueService({
     }
   }
 
+  async function refreshNotifications() {
+    const sb = getSupabaseClient?.();
+    const { organizationId, branchId } = getDeviceIds?.() || {};
+    if (!sb || !organizationId || !branchId) return recentNotifications;
+    try {
+      const { data, error } = await sb
+        .from('fleet_art_notifications')
+        .select('id, art_queue_id, recipient_user_id, notification_type, advisor_name, title, message, metadata, created_at, read_at')
+        .eq('organization_id', organizationId)
+        .eq('branch_id', branchId)
+        .order('created_at', { ascending: false })
+        .limit(40);
+      if (!error && Array.isArray(data)) {
+        const fresh = data.filter((n) => !n.read_at && !seenNotifIds.has(n.id));
+        for (const n of data) seenNotifIds.add(n.id);
+        recentNotifications = data;
+        if (fresh.length) {
+          onArtNotifications(fresh);
+        }
+      }
+    } catch {
+      // Non-fatal notifications query
+    }
+    return recentNotifications;
+  }
+
   async function fetchRemoteQueueItems() {
     const sb = getSupabaseClient?.();
     const { organizationId, branchId } = getDeviceIds?.() || {};
     if (!sb || !organizationId || !branchId) return null;
 
-    const todayKey = getLocalQueueDateKey();
+    const cutoff7dIso = new Date(Date.now() - 7 * 86400000).toISOString();
     const { data, error } = await sb
       .from('fleet_art_queue')
       .select('*')
       .eq('organization_id', organizationId)
       .eq('branch_id', branchId)
-      .eq('queue_date', todayKey)
-      .neq('status', 'archived')
+      .or(`status.in.(pending,processing,ready,failed),and(status.eq.printed,printed_at.gte.${cutoff7dIso})`)
+      .order('is_urgent', { ascending: false })
       .order('detected_at', { ascending: false })
-      .limit(200);
+      .limit(300);
 
     if (error || !Array.isArray(data)) return null;
 
+    const todayKey = getLocalQueueDateKey();
     const workersMap = new Map();
     const out = [];
     for (const row of data) {
       if (row.worker_hostname) {
         const prev = workersMap.get(row.worker_hostname) || { hostname: row.worker_hostname, processedCount: 0, busy: false };
-        if (row.status === 'ready') prev.processedCount += 1;
+        if (row.status === 'ready' || row.status === 'printed') prev.processedCount += 1;
         if (row.status === 'processing') prev.busy = true;
         workersMap.set(row.worker_hostname, prev);
       }
@@ -867,26 +1341,35 @@ function createArtQueueService({
           try {
             const { data: signed } = await sb.storage
               .from('art-queue-thumbs')
-              .createSignedUrl(row.thumb_path, 900);
+              .createSignedUrl(row.thumb_path, 3600);
             if (signed?.signedUrl) {
               thumbUrl = signed.signedUrl;
-              signedUrlCache.set(row.thumb_path, { url: thumbUrl, expiresAt: Date.now() + 900000 });
+              signedUrlCache.set(row.thumb_path, { url: thumbUrl, expiresAt: Date.now() + 3600000 });
             }
           } catch {
-            // Fall back to local cache if present
+            // Fall back to local disk cache
           }
         }
       }
 
       const localMatch = localItemsByKey.get(row.file_key);
+      let localThumbHit = null;
+      if (localMatch?.localThumbPath && fs.existsSync(localMatch.localThumbPath)) {
+        localThumbHit = { path: localMatch.localThumbPath, contentType: 'image/webp' };
+      } else {
+        localThumbHit = findLocalThumbFile(cacheRootDir, row.file_key, row.queue_date || todayKey);
+      }
+
       let thumbDataUrl = '';
-      if (!thumbUrl && localMatch?.localThumbPath && fs.existsSync(localMatch.localThumbPath)) {
+      if (localThumbHit?.path && fs.existsSync(localThumbHit.path)) {
         try {
-          thumbDataUrl = `data:image/webp;base64,${fs.readFileSync(localMatch.localThumbPath).toString('base64')}`;
+          thumbDataUrl = `data:${localThumbHit.contentType};base64,${fs.readFileSync(localThumbHit.path).toString('base64')}`;
         } catch {
           thumbDataUrl = '';
         }
       }
+
+      const aging = computeArtAging(row.detected_at, row.status, Boolean(row.is_urgent));
 
       out.push({
         id: row.id,
@@ -899,6 +1382,8 @@ function createArtQueueService({
         sizeBytes: Number(row.file_size_bytes || 0),
         mtimeAt: row.file_mtime_at,
         detectedAt: row.detected_at,
+        printedAt: row.printed_at || null,
+        printedFolder: row.printed_folder || '',
         materialCode: row.material_code,
         materialLabel: row.material_label,
         jobTitle: row.job_title,
@@ -911,6 +1396,12 @@ function createArtQueueService({
         sourceHostname: row.source_hostname,
         sourceOwner: row.source_owner,
         tags: Array.isArray(row.tags) ? row.tags : [],
+        isUrgent: Boolean(row.is_urgent),
+        deliveryTimeText: row.delivery_time_text || '',
+        finishTags: Array.isArray(row.finish_tags) ? row.finish_tags : [],
+        waitingMinutes: aging.waitingMinutes,
+        waitingLabel: aging.waitingLabel,
+        agingLevel: aging.agingLevel,
         tiffMeta: row.tiff_meta || {},
         status: row.status,
         lastError: row.last_error || '',
@@ -928,21 +1419,43 @@ function createArtQueueService({
   async function getSnapshot() {
     const cfg = getConfig?.() || {};
     const { todayKey } = ensureTodayCacheDir();
-    const remoteItems = await fetchRemoteQueueItems();
+    const [remoteItems, notifications] = await Promise.all([
+      fetchRemoteQueueItems(),
+      refreshNotifications(),
+    ]);
+    const cutoff7dMs = Date.now() - 7 * 86400000;
     const items =
       remoteItems !== null
         ? remoteItems
-        : Array.from(localItemsByKey.values()).map((item) => {
-            let thumbDataUrl = item.thumbDataUrl || '';
-            if (!thumbDataUrl && item.localThumbPath && fs.existsSync(item.localThumbPath)) {
-              try {
-                thumbDataUrl = `data:image/webp;base64,${fs.readFileSync(item.localThumbPath).toString('base64')}`;
-              } catch {
-                thumbDataUrl = '';
+        : Array.from(localItemsByKey.values())
+            .filter((item) => {
+              if (item.status !== 'printed') return item.status !== 'archived';
+              const pMs = Date.parse(item.printedAt || item.mtimeAt || item.detectedAt || '');
+              return !Number.isFinite(pMs) || pMs >= cutoff7dMs;
+            })
+            .map((item) => {
+              let thumbDataUrl = item.thumbDataUrl || '';
+              if (!thumbDataUrl) {
+                const hit = item.localThumbPath && fs.existsSync(item.localThumbPath)
+                  ? { path: item.localThumbPath, contentType: 'image/webp' }
+                  : findLocalThumbFile(cacheRootDir, item.fileKey, item.queueDate || todayKey);
+                if (hit?.path && fs.existsSync(hit.path)) {
+                  try {
+                    thumbDataUrl = `data:${hit.contentType};base64,${fs.readFileSync(hit.path).toString('base64')}`;
+                  } catch {
+                    thumbDataUrl = '';
+                  }
+                }
               }
-            }
-            return { ...item, thumbDataUrl };
-          });
+              const aging = computeArtAging(item.detectedAt, item.status, Boolean(item.isUrgent));
+              return {
+                ...item,
+                waitingMinutes: aging.waitingMinutes,
+                waitingLabel: aging.waitingLabel,
+                agingLevel: aging.agingLevel,
+                thumbDataUrl,
+              };
+            });
 
     return {
       ok: true,
@@ -954,12 +1467,13 @@ function createArtQueueService({
       defaultAdvisor: cfg.artQueueDefaultAdvisor || '',
       pcRoleMappings,
       activeWorkers: activeWorkersInfo,
+      notifications: notifications || [],
       lastSyncError,
       items,
     };
   }
 
-  async function scanAndProcessOnce({ includePreviousDays = false } = {}) {
+  async function scanAndProcessOnce({ includePreviousDays = true } = {}) {
     if (scanBusy) return getSnapshot();
     scanBusy = true;
     try {
@@ -969,14 +1483,19 @@ function createArtQueueService({
       await purgeRemoteIfNeeded(todayKey);
 
       if (cfg.artQueueEnabled !== false && cfg.artQueueDirPath) {
-        const snapshotResult = await buildLocalSnapshot(cfg.artQueueDirPath, { includePreviousDays });
+        const snapshotResult = await buildLocalSnapshot(cfg.artQueueDirPath, {
+          forceSubfolderScan: Boolean(includePreviousDays),
+        });
         const sb = getSupabaseClient?.();
         const { organizationId, branchId } = getDeviceIds?.() || {};
         if (sb && organizationId && branchId) {
           await syncDiscoveredToSupabase(snapshotResult);
           await claimAndProcessDistributedJob();
         } else {
-          await processLocalFallbackThumbnails(snapshotResult.items);
+          await processLocalFallbackThumbnails([
+            ...snapshotResult.items,
+            ...snapshotResult.printedItems.slice(0, 30),
+          ]);
         }
       }
       const snap = await getSnapshot();
@@ -1027,7 +1546,25 @@ function createArtQueueService({
         item.localThumbPath = '';
       }
     }
-    return scanAndProcessOnce();
+    return scanAndProcessOnce({ includePreviousDays: true });
+  }
+
+  async function markNotificationsRead(ids = []) {
+    const sb = getSupabaseClient?.();
+    if (!sb) return { ok: false };
+    const cleanIds = (Array.isArray(ids) ? ids : []).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0);
+    if (!cleanIds.length) return { ok: true, count: 0 };
+    const nowIso = new Date().toISOString();
+    const { error } = await sb
+      .from('fleet_art_notifications')
+      .update({ read_at: nowIso })
+      .in('id', cleanIds);
+    if (!error) {
+      recentNotifications = recentNotifications.map((n) =>
+        cleanIds.includes(n.id) ? { ...n, read_at: nowIso } : n
+      );
+    }
+    return { ok: !error };
   }
 
   return {
@@ -1035,6 +1572,7 @@ function createArtQueueService({
     stop,
     scanAndProcessOnce,
     retryJob,
+    markNotificationsRead,
     getSnapshot,
     refreshPcRoleMappings,
   };
@@ -1042,9 +1580,11 @@ function createArtQueueService({
 
 module.exports = {
   scanArtQueueRoot,
+  scanPrintedSubfolders,
   ArtStabilityTracker,
   computeArtFileKey,
   purgeOldDailyCache,
+  findLocalThumbFile,
   extractEmbeddedPreviewFromBuffer,
   extractEmbeddedPreviewBuffer,
   generateWebpThumbnail,

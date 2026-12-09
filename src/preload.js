@@ -117,6 +117,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   getArtQueue: (options) => ipcRenderer.invoke('bridge:get-art-queue', options),
   scanArtQueueNow: (options) => ipcRenderer.invoke('bridge:scan-art-queue-now', options),
   retryArtQueueJob: (jobId) => ipcRenderer.invoke('bridge:art-queue-retry', jobId),
+  markArtNotificationsRead: (ids) => ipcRenderer.invoke('bridge:art-notifications-read', ids),
   autoDetectArtQueueDir: () => ipcRenderer.invoke('bridge:art-queue-autodetect'),
   runDiskPreflight: () => ipcRenderer.invoke('bridge:disk-preflight'),
   saveArtQueueConfig: (payload) => ipcRenderer.invoke('bridge:save-art-queue-config', payload),
@@ -136,6 +137,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onFleetMessage: (callback) => subscribe('bridge:fleet-message', callback),
   onHotFolderEvent: (callback) => subscribe('bridge:hotfolder-event', callback),
   onArtQueueUpdate: (callback) => subscribe('bridge:art-queue-updated', callback),
+  onArtNotifications: (callback) => subscribe('bridge:art-notifications', callback),
   onFleetPresenceUpdate: (callback) => subscribe('bridge:fleet-presence-updated', callback),
 });
 
@@ -174,6 +176,7 @@ contextBridge.exposeInMainWorld('vcBridge', {
   getArtQueue: (options) => ipcRenderer.invoke('bridge:get-art-queue', options),
   scanArtQueueNow: (options) => ipcRenderer.invoke('bridge:scan-art-queue-now', options),
   retryArtQueueJob: (jobId) => ipcRenderer.invoke('bridge:art-queue-retry', jobId),
+  markArtNotificationsRead: (ids) => ipcRenderer.invoke('bridge:art-notifications-read', ids),
   autoDetectArtQueueDir: () => ipcRenderer.invoke('bridge:art-queue-autodetect'),
   runDiskPreflight: () => ipcRenderer.invoke('bridge:disk-preflight'),
   saveArtQueueConfig: (payload) => ipcRenderer.invoke('bridge:save-art-queue-config', payload),

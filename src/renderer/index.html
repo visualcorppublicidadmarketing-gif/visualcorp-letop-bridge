@@ -268,8 +268,8 @@
         <section id="view-art-queue" class="view-pane" role="tabpanel" aria-label="Cola de Artes Finales">
           <header class="view-header">
             <div>
-              <h1>Cola de Artes Finales</h1>
-              <p class="view-subtitle">Archivos actuales en la raíz de New Artes Finales con etiquetas automáticas y miniaturas WebP</p>
+              <h1>Cola de Artes e Historial Semanal</h1>
+              <p class="view-subtitle">Pendientes en la raíz de New Artes Finales e impresos de los últimos 7 días con miniaturas protegidas</p>
             </div>
             <div class="header-actions">
               <button id="artQueueRefreshBtn" type="button" class="btn btn-primary btn-sm">Escanear ahora</button>
@@ -283,7 +283,8 @@
                 <p id="artQueueWorkerSummary" class="card-desc">Esperando configuración de carpeta...</p>
               </div>
               <div class="header-actions">
-                <span id="artQueueCountPill" class="pill pill-cyan">0 artes hoy</span>
+                <span id="artQueueCountPill" class="pill pill-cyan">0 pendientes</span>
+                <span id="artQueueUrgentPill" class="pill pill-amber hidden">0 urgentes</span>
                 <label class="toggle-inline">
                   <input id="artQueueWorkerToggle" type="checkbox" checked />
                   <span>Compartir rendimiento de esta PC</span>
@@ -293,24 +294,50 @@
             <div id="artQueueWorkersBar" class="art-workers-bar"></div>
           </div>
 
+          <div id="artQueueAlertsBar" class="glass-card art-alerts-bar hidden"></div>
+
           <div class="glass-card">
+            <div class="art-controls-header">
+              <div class="art-scope-tabs" role="tablist" aria-label="Alcance de Cola de Artes">
+                <button type="button" class="art-scope-btn is-active" data-art-scope="pending">Pendientes (<span id="artScopePendingCount">0</span>)</button>
+                <button type="button" class="art-scope-btn" data-art-scope="printed">Impresos 7 días (<span id="artScopePrintedCount">0</span>)</button>
+                <button type="button" class="art-scope-btn" data-art-scope="all">Todos (<span id="artScopeAllCount">0</span>)</button>
+              </div>
+              <div class="art-view-switcher" role="group" aria-label="Modo de vista">
+                <button type="button" class="art-view-btn is-active" data-art-view="cards">Tarjetas</button>
+                <button type="button" class="art-view-btn" data-art-view="table">Tabla</button>
+                <button type="button" class="art-view-btn" data-art-view="icons">Iconos</button>
+              </div>
+            </div>
+
             <div class="art-queue-toolbar">
-              <input id="artQueueSearchInput" type="search" class="input input-compact" placeholder="Buscar por trabajo, asesor, diseñador o PC..." aria-label="Buscar arte" />
+              <input id="artQueueSearchInput" type="search" class="input input-compact" placeholder="Buscar trabajo, acabado, asesor, carpeta..." aria-label="Buscar arte" />
               <select id="artQueueSortSelect" class="input select-input input-compact" aria-label="Ordenar cola">
-                <option value="newest">Llegada: más reciente primero</option>
-                <option value="oldest">Llegada: más antiguo primero</option>
-                <option value="size_desc">Peso: mayor a menor</option>
+                <option value="priority">Urgentes y espera primero</option>
+                <option value="oldest">Más tiempo esperando</option>
+                <option value="newest">Más reciente primero</option>
                 <option value="sqm_desc">Área (m²): mayor a menor</option>
+                <option value="size_desc">Peso: mayor a menor</option>
+                <option value="material">Material (A-Z)</option>
                 <option value="advisor">Asesor (A-Z)</option>
                 <option value="designer">Diseñador (A-Z)</option>
               </select>
+              <select id="artQueueGroupSelect" class="input select-input input-compact" aria-label="Agrupar por">
+                <option value="none">Sin agrupar</option>
+                <option value="material">Agrupar: Material</option>
+                <option value="advisor">Agrupar: Asesor</option>
+                <option value="designer">Agrupar: Diseñador</option>
+                <option value="urgency">Agrupar: Urgencia / Espera</option>
+                <option value="date">Agrupar: Día</option>
+              </select>
+              <select id="artQueueUrgencyFilter" class="input select-input input-compact" aria-label="Filtrar por urgencia o espera">
+                <option value="all">Toda prioridad</option>
+                <option value="urgent">Solo urgentes</option>
+                <option value="wait_2h">Esperando +2 horas</option>
+                <option value="wait_24h">Rezagados +24 horas</option>
+              </select>
               <select id="artQueueMaterialFilter" class="input select-input input-compact" aria-label="Filtrar por material">
                 <option value="">Todos los materiales</option>
-                <option value="vn">VN · Vinil adhesivo</option>
-                <option value="ec">EC · Lona económica</option>
-                <option value="lc">LC · Lona de campaña</option>
-                <option value="bl">BL · Backlight</option>
-                <option value="tl">TL · Traslúcida</option>
               </select>
               <select id="artQueueAdvisorFilter" class="input select-input input-compact" aria-label="Filtrar por asesor">
                 <option value="">Todos los asesores</option>
@@ -319,12 +346,12 @@
                 <option value="">Todos los diseñadores</option>
               </select>
               <label class="toggle-inline">
-                <input id="artQueueOnlyTodayCheckbox" type="checkbox" checked />
+                <input id="artQueueOnlyTodayCheckbox" type="checkbox" />
                 <span>Solo hoy</span>
               </label>
             </div>
 
-            <div id="artQueueGrid" class="art-queue-grid">
+            <div id="artQueueGrid" class="art-queue-container">
               <div class="empty-box">Configura la carpeta de New Artes Finales abajo para ver los trabajos en tiempo real.</div>
             </div>
           </div>
@@ -333,7 +360,7 @@
             <summary class="card-head art-config-summary">
               <div>
                 <h2>Configuración de carpeta y detección automática (Diseñador / Asesor)</h2>
-                <p class="card-desc">Solo se escanean archivos en la raíz; las subcarpetas de trabajos ya impresos se ignoran.</p>
+                <p class="card-desc">Los archivos en la raíz se muestran como pendientes sin borrarse nunca; las subcarpetas alimentan el historial impreso de 7 días.</p>
               </div>
               <span class="pill pill-neutral">Configurar ▾</span>
             </summary>

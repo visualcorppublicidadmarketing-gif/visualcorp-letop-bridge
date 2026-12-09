@@ -27,7 +27,9 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -165,6 +167,44 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var tvMaintenanceDetail: TextView
     private lateinit var tvLogEmpty: TextView
     private lateinit var llLogContainer: LinearLayout
+
+    // Pestaña 3: Cola de Artes e Historial Semanal
+    private lateinit var tvArtQueueSummary: TextView
+    private lateinit var btnArtRefresh: MaterialButton
+    private lateinit var cardArtNotifications: LinearLayout
+    private lateinit var tvArtNotificationsText: TextView
+    private lateinit var btnArtMarkNotifsRead: MaterialButton
+    private lateinit var btnArtScopePending: MaterialButton
+    private lateinit var btnArtScopePrinted: MaterialButton
+    private lateinit var btnArtScopeAll: MaterialButton
+    private lateinit var btnArtViewCards: MaterialButton
+    private lateinit var btnArtViewTable: MaterialButton
+    private lateinit var btnArtViewIcons: MaterialButton
+    private lateinit var btnArtFilterMaterial: MaterialButton
+    private lateinit var btnArtFilterAdvisor: MaterialButton
+    private lateinit var btnArtSortMode: MaterialButton
+    private lateinit var btnArtGroupMode: MaterialButton
+    private lateinit var etArtSearch: EditText
+    private lateinit var tvArtQueueEmpty: TextView
+    private lateinit var llArtQueueContainer: LinearLayout
+
+    private var artItems: List<ArtQueueItem> = emptyList()
+    private var artNotifications: List<ArtNotificationItem> = emptyList()
+    private val seenArtNotificationIds = HashSet<Long>()
+    private var artScopeMode: String = "pending"
+    private var artViewMode: String = "cards"
+    private var artMaterialFilter: String = ""
+    private var artAdvisorFilter: String = ""
+    private var artSortMode: String = "priority"
+    private var artGroupMode: String = "none"
+    private val artPollRunnable = object : Runnable {
+        override fun run() {
+            if (configStore.isPaired()) {
+                refreshArtQueueAndNotifications()
+                mainHandler.postDelayed(this, 25_000L)
+            }
+        }
+    }
 
     // Pestaña 4: Ajustes
     private lateinit var etOperatorName: EditText
@@ -305,9 +345,14 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         if (configStore.isPaired() || configStore.hasPendingEnrollment()) {
             realtimeClient.connect()
         }
+        mainHandler.removeCallbacks(artPollRunnable)
+        if (configStore.isPaired()) {
+            mainHandler.post(artPollRunnable)
+        }
     }
 
     override fun onStop() {
+        mainHandler.removeCallbacks(artPollRunnable)
         unregisterNetworkCallback()
         try {
             unregisterReceiver(serviceStatusReceiver)
@@ -430,6 +475,25 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         tvLogEmpty = findViewById(R.id.tvLogEmpty)
         llLogContainer = findViewById(R.id.llLogContainer)
 
+        tvArtQueueSummary = findViewById(R.id.tvArtQueueSummary)
+        btnArtRefresh = findViewById(R.id.btnArtRefresh)
+        cardArtNotifications = findViewById(R.id.cardArtNotifications)
+        tvArtNotificationsText = findViewById(R.id.tvArtNotificationsText)
+        btnArtMarkNotifsRead = findViewById(R.id.btnArtMarkNotifsRead)
+        btnArtScopePending = findViewById(R.id.btnArtScopePending)
+        btnArtScopePrinted = findViewById(R.id.btnArtScopePrinted)
+        btnArtScopeAll = findViewById(R.id.btnArtScopeAll)
+        btnArtViewCards = findViewById(R.id.btnArtViewCards)
+        btnArtViewTable = findViewById(R.id.btnArtViewTable)
+        btnArtViewIcons = findViewById(R.id.btnArtViewIcons)
+        btnArtFilterMaterial = findViewById(R.id.btnArtFilterMaterial)
+        btnArtFilterAdvisor = findViewById(R.id.btnArtFilterAdvisor)
+        btnArtSortMode = findViewById(R.id.btnArtSortMode)
+        btnArtGroupMode = findViewById(R.id.btnArtGroupMode)
+        etArtSearch = findViewById(R.id.etArtSearch)
+        tvArtQueueEmpty = findViewById(R.id.tvArtQueueEmpty)
+        llArtQueueContainer = findViewById(R.id.llArtQueueContainer)
+
         etOperatorName = findViewById(R.id.etOperatorName)
         btnSaveOperator = findViewById(R.id.btnSaveOperator)
         switchTtsEnabled = findViewById(R.id.switchTtsEnabled)
@@ -521,7 +585,90 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             showScreenshotFullDialog()
         }
 
-        // Pestaña 3: Taller
+        // Pestaña 3: Taller & Cola de Artes
+        btnArtRefresh.setOnClickListener {
+            refreshArtQueueAndNotifications()
+        }
+        btnArtMarkNotifsRead.setOnClickListener {
+            val unreadIds = artNotifications.filter { it.readAt.isBlank() }.map { it.id }
+            if (unreadIds.isNotEmpty()) {
+                ArtQueueClient.markNotificationsRead(configStore, unreadIds) {
+                    refreshArtQueueAndNotifications()
+                }
+            }
+        }
+        btnArtScopePending.setOnClickListener { artScopeMode = "pending"; renderArtQueueUi() }
+        btnArtScopePrinted.setOnClickListener { artScopeMode = "printed"; renderArtQueueUi() }
+        btnArtScopeAll.setOnClickListener { artScopeMode = "all"; renderArtQueueUi() }
+        btnArtViewCards.setOnClickListener { artViewMode = "cards"; renderArtQueueUi() }
+        btnArtViewTable.setOnClickListener { artViewMode = "table"; renderArtQueueUi() }
+        btnArtViewIcons.setOnClickListener { artViewMode = "icons"; renderArtQueueUi() }
+        etArtSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { renderArtQueueUi() }
+        })
+        btnArtFilterMaterial.setOnClickListener {
+            val mats = artItems.map { it.materialCode }.filter { it.isNotBlank() }.distinct().sorted()
+            val labels = listOf("Todos") + mats.map { code ->
+                val sample = artItems.firstOrNull { it.materialCode == code }?.materialLabel.orEmpty()
+                if (sample.isNotBlank()) "${code.uppercase()} · $sample" else code.uppercase()
+            }
+            val values = listOf("") + mats
+            AlertDialog.Builder(this)
+                .setTitle("Filtrar por material")
+                .setItems(labels.toTypedArray()) { _, which ->
+                    artMaterialFilter = values[which]
+                    btnArtFilterMaterial.text = if (artMaterialFilter.isBlank()) "Mat: Todos" else "Mat: ${artMaterialFilter.uppercase()}"
+                    renderArtQueueUi()
+                }.show()
+        }
+        btnArtFilterAdvisor.setOnClickListener {
+            val advs = artItems.map { it.advisorName }.filter { it.isNotBlank() }.distinct().sorted()
+            val labels = listOf("Todos") + advs
+            val values = listOf("") + advs
+            AlertDialog.Builder(this)
+                .setTitle("Filtrar por asesor")
+                .setItems(labels.toTypedArray()) { _, which ->
+                    artAdvisorFilter = values[which]
+                    btnArtFilterAdvisor.text = if (artAdvisorFilter.isBlank()) "Asesor: Todos" else "Asesor: $artAdvisorFilter"
+                    renderArtQueueUi()
+                }.show()
+        }
+        btnArtSortMode.setOnClickListener {
+            val opts = listOf(
+                "priority" to "Urgentes y espera",
+                "oldest" to "Más tiempo esperando",
+                "newest" to "Más reciente",
+                "sqm_desc" to "Mayor área (m²)",
+                "material" to "Material (A-Z)",
+                "advisor" to "Asesor (A-Z)"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("Ordenar cola")
+                .setItems(opts.map { it.second }.toTypedArray()) { _, which ->
+                    artSortMode = opts[which].first
+                    btnArtSortMode.text = "Orden: ${opts[which].second.take(12)}"
+                    renderArtQueueUi()
+                }.show()
+        }
+        btnArtGroupMode.setOnClickListener {
+            val opts = listOf(
+                "none" to "Sin agrupar",
+                "material" to "Por Material",
+                "advisor" to "Por Asesor",
+                "urgency" to "Por Urgencia",
+                "date" to "Por Día"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("Agrupar artes")
+                .setItems(opts.map { it.second }.toTypedArray()) { _, which ->
+                    artGroupMode = opts[which].first
+                    btnArtGroupMode.text = if (artGroupMode == "none") "Agrupar: No" else opts[which].second
+                    renderArtQueueUi()
+                }.show()
+        }
+
         btnPingPrinters.setOnClickListener {
             if (!configStore.isPaired()) {
                 setStatus("Primero aplica tu clave rápida en Ajustes para descubrir impresoras.")
@@ -678,6 +825,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         updateNavItemStyle(navTabVista, tvNavVistaIcon, tvNavVistaLabel, tab == MainTab.VISTA)
         updateNavItemStyle(navTabTaller, tvNavTallerIcon, tvNavTallerLabel, tab == MainTab.TALLER)
         updateNavItemStyle(navTabAjustes, tvNavAjustesIcon, tvNavAjustesLabel, tab == MainTab.AJUSTES)
+        if (tab == MainTab.TALLER && configStore.isPaired()) {
+            refreshArtQueueAndNotifications()
+        }
     }
 
     private fun updateNavItemStyle(
@@ -2252,6 +2402,394 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 setStatus(err)
             }
         )
+    }
+
+    private fun refreshArtQueueAndNotifications() {
+        if (!configStore.isPaired()) return
+        ArtQueueClient.fetchArtQueue(configStore) { ok, list, err ->
+            if (isFinishing || isDestroyed) return@fetchArtQueue
+            if (ok) {
+                artItems = list
+                renderArtQueueUi()
+            } else if (err.isNotBlank()) {
+                tvArtQueueSummary.text = err
+            }
+        }
+        ArtQueueClient.fetchNotifications(configStore) { notifs ->
+            if (isFinishing || isDestroyed) return@fetchNotifications
+            val fresh = notifs.filter { it.readAt.isBlank() && !seenArtNotificationIds.contains(it.id) }
+            notifs.forEach { seenArtNotificationIds.add(it.id) }
+            artNotifications = notifs
+            fresh.firstOrNull()?.let { showArtQueuePushNotification(it) }
+            renderArtNotificationsUi()
+        }
+    }
+
+    private fun renderArtNotificationsUi() {
+        val unread = artNotifications.filter { it.readAt.isBlank() }
+        if (unread.isEmpty()) {
+            cardArtNotifications.visibility = View.GONE
+            return
+        }
+        cardArtNotifications.visibility = View.VISIBLE
+        tvArtNotificationsText.text = unread.take(3).joinToString("\n") { "• ${it.title}: ${it.message}" }
+    }
+
+    private fun showArtQueuePushNotification(n: ArtNotificationItem) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                5200 + (n.id % 500).toInt(),
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_letop)
+                .setContentTitle(n.title)
+                .setContentText(n.message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(n.message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            getSystemService(NotificationManager::class.java)?.notify(5200 + (n.id % 500).toInt(), notification)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun renderArtQueueUi() {
+        val pendingAll = artItems.filter { !it.isPrinted() && it.status != "archived" }
+        val printedAll = artItems.filter { it.isPrinted() }
+        val urgentCount = pendingAll.count { it.isUrgent || it.waitingMinutes() >= 1440L }
+        tvArtQueueSummary.text = "${pendingAll.size} pendientes ($urgentCount urg/rez) · ${printedAll.size} impresos 7d"
+        btnArtScopePending.text = "Pendientes (${pendingAll.size})"
+        btnArtScopePrinted.text = "Impresos 7d (${printedAll.size})"
+        btnArtScopeAll.text = "Todos (${artItems.size})"
+
+        val cyan = ContextCompat.getColor(this, R.color.brand_cyan_soft)
+        val muted = ContextCompat.getColor(this, R.color.text_secondary)
+        btnArtScopePending.setTextColor(if (artScopeMode == "pending") cyan else muted)
+        btnArtScopePrinted.setTextColor(if (artScopeMode == "printed") cyan else muted)
+        btnArtScopeAll.setTextColor(if (artScopeMode == "all") cyan else muted)
+        btnArtViewCards.setTextColor(if (artViewMode == "cards") cyan else muted)
+        btnArtViewTable.setTextColor(if (artViewMode == "table") cyan else muted)
+        btnArtViewIcons.setTextColor(if (artViewMode == "icons") cyan else muted)
+
+        val q = etArtSearch.text.toString().trim().lowercase(Locale.ROOT)
+        val scoped = when (artScopeMode) {
+            "printed" -> printedAll
+            "all" -> artItems
+            else -> pendingAll
+        }
+        val filtered = scoped.filter { item ->
+            if (artMaterialFilter.isNotBlank() && !item.materialCode.equals(artMaterialFilter, ignoreCase = true)) return@filter false
+            if (artAdvisorFilter.isNotBlank() && !item.advisorName.equals(artAdvisorFilter, ignoreCase = true)) return@filter false
+            if (q.isNotBlank()) {
+                val hay = listOf(
+                    item.fileName, item.jobTitle, item.materialLabel, item.advisorName,
+                    item.designerName, item.printedFolder, item.deliveryTimeText,
+                    item.finishTags.joinToString(" ")
+                ).joinToString(" ").lowercase(Locale.ROOT)
+                if (!hay.contains(q)) return@filter false
+            }
+            true
+        }.sortedWith { a, b ->
+            when (artSortMode) {
+                "oldest" -> a.detectedAt.compareTo(b.detectedAt)
+                "newest" -> b.detectedAt.compareTo(a.detectedAt)
+                "sqm_desc" -> (b.totalSqm ?: 0.0).compareTo(a.totalSqm ?: 0.0)
+                "material" -> a.materialLabel.compareTo(b.materialLabel, ignoreCase = true)
+                "advisor" -> a.advisorName.compareTo(b.advisorName, ignoreCase = true)
+                else -> {
+                    val uDiff = (if (b.isUrgent) 1 else 0) - (if (a.isUrgent) 1 else 0)
+                    if (uDiff != 0) uDiff
+                    else if (artScopeMode == "printed") b.printedAt.compareTo(a.printedAt)
+                    else a.detectedAt.compareTo(b.detectedAt)
+                }
+            }
+        }
+
+        llArtQueueContainer.removeAllViews()
+        if (filtered.isEmpty()) {
+            tvArtQueueEmpty.visibility = View.VISIBLE
+            tvArtQueueEmpty.text = "No hay artes que coincidan con el filtro actual."
+            return
+        }
+        tvArtQueueEmpty.visibility = View.GONE
+
+        val groups: List<Pair<String, List<ArtQueueItem>>> = when (artGroupMode) {
+            "material" -> filtered.groupBy { it.materialLabel.ifBlank { "Sin especificar" } }.toList()
+            "advisor" -> filtered.groupBy { it.advisorName.ifBlank { "Sin asesor" } }.toList()
+            "urgency" -> filtered.groupBy {
+                when {
+                    it.isPrinted() -> "Impresos (7d)"
+                    it.isUrgent -> "URGENTES"
+                    it.waitingMinutes() >= 1440L -> "Rezagados (+24h)"
+                    it.waitingMinutes() >= 120L -> "Con demora (+2h)"
+                    else -> "Cola normal"
+                }
+            }.toList()
+            "date" -> filtered.groupBy { (if (it.isPrinted()) it.printedAt else it.queueDate).take(10).ifBlank { "Hoy" } }.toList()
+            else -> listOf("" to filtered.take(80))
+        }
+
+        val dp = resources.displayMetrics.density
+        for ((gTitle, gItems) in groups) {
+            if (gTitle.isNotBlank()) {
+                val hdr = TextView(this).apply {
+                    text = "$gTitle (${gItems.size})"
+                    setTextColor(cyan)
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+                }
+                llArtQueueContainer.addView(hdr)
+            }
+            when (artViewMode) {
+                "table" -> renderArtTableAndroid(gItems, dp)
+                "icons" -> renderArtIconsAndroid(gItems, dp)
+                else -> renderArtCardsAndroid(gItems, dp)
+            }
+        }
+    }
+
+    private fun bindArtThumb(iv: ImageView, item: ArtQueueItem) {
+        iv.setImageDrawable(null)
+        iv.tag = item.thumbPath
+        if (item.thumbPath.isBlank()) return
+        val cached = ArtQueueClient.getCachedThumbnail(item.thumbPath)
+        if (cached != null) {
+            iv.setImageBitmap(cached)
+            return
+        }
+        ArtQueueClient.loadThumbnail(configStore, item.thumbPath) { bmp ->
+            if (bmp != null && iv.tag == item.thumbPath) {
+                iv.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    private fun showArtZoomDialog(item: ArtQueueItem) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
+            setBackgroundColor(Color.parseColor("#0B0F1A"))
+        }
+        val iv = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (340 * resources.displayMetrics.density).toInt()
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        bindArtThumb(iv, item)
+        val info = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setPadding(0, 16, 0, 0)
+            text = listOfNotNull(
+                item.fileName,
+                item.materialLabel.ifBlank { null },
+                if (item.widthCm != null && item.heightCm != null) "${item.widthCm}×${item.heightCm} cm (${item.copies}V)" else null,
+                item.advisorName.takeIf { it.isNotBlank() }?.let { "Asesor: $it" },
+                item.printedFolder.takeIf { it.isNotBlank() }?.let { "Carpeta: $it" }
+            ).joinToString("\n")
+        }
+        container.addView(iv)
+        container.addView(info)
+        AlertDialog.Builder(this)
+            .setTitle(item.jobTitle.ifBlank { item.fileName })
+            .setView(container)
+            .setPositiveButton("Cerrar", null)
+            .apply {
+                if (item.thumbPath.isBlank() || item.status == "failed") {
+                    setNeutralButton("Regenerar WebP") { _, _ ->
+                        ArtQueueClient.retryThumbnailJob(configStore, item.id) { refreshArtQueueAndNotifications() }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun renderArtCardsAndroid(items: List<ArtQueueItem>, dp: Float) {
+        for (item in items) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setBackgroundResource(R.drawable.bg_printer_card)
+                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * dp).toInt() }
+                isClickable = true
+                setOnClickListener { showArtZoomDialog(item) }
+            }
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams((84 * dp).toInt(), (84 * dp).toInt())
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#080B14"))
+            }
+            bindArtThumb(iv, item)
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = (10 * dp).toInt()
+                }
+            }
+            val title = TextView(this).apply {
+                text = item.jobTitle.ifBlank { item.fileName }
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val meta = TextView(this).apply {
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                textSize = 11.5f
+                text = listOfNotNull(
+                    item.materialLabel.ifBlank { item.materialCode.uppercase().ifBlank { "Sin material" } },
+                    if (item.widthCm != null && item.heightCm != null) "${item.widthCm}×${item.heightCm}cm (${item.copies}V)" else null,
+                    item.advisorName.takeIf { it.isNotBlank() }?.let { "Asesor: $it" }
+                ).joinToString(" · ")
+            }
+            val statusLine = TextView(this).apply {
+                textSize = 11f
+                val badge = when {
+                    item.isPrinted() -> "✅ Impreso${if (item.printedFolder.isNotBlank()) " · ${item.printedFolder}" else ""}"
+                    item.isUrgent -> "🔴 URGENTE · Esperando ${item.waitingLabel()}"
+                    item.waitingMinutes() >= 240L -> "🟠 Esperando ${item.waitingLabel()}"
+                    else -> "⏱ ${item.waitingLabel()}"
+                }
+                val extra = (item.finishTags + listOfNotNull(item.deliveryTimeText.takeIf { it.isNotBlank() }?.let { "Entrega $it" }))
+                    .joinToString(" · ")
+                text = if (extra.isNotBlank()) "$badge · $extra" else badge
+                setTextColor(
+                    when {
+                        item.isPrinted() -> Color.parseColor("#6EE7B7")
+                        item.isUrgent -> Color.parseColor("#FCA5A5")
+                        else -> ContextCompat.getColor(this@MainActivity, R.color.brand_cyan_soft)
+                    }
+                )
+            }
+            col.addView(title)
+            col.addView(meta)
+            col.addView(statusLine)
+            card.addView(iv)
+            card.addView(col)
+            llArtQueueContainer.addView(card)
+        }
+    }
+
+    private fun renderArtIconsAndroid(items: List<ArtQueueItem>, dp: Float) {
+        var row: LinearLayout? = null
+        items.forEachIndexed { index, item ->
+            if (index % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (8 * dp).toInt() }
+                }
+                llArtQueueContainer.addView(row)
+            }
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_printer_card)
+                setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (index % 2 == 0) marginEnd = (4 * dp).toInt() else marginStart = (4 * dp).toInt()
+                }
+                setOnClickListener { showArtZoomDialog(item) }
+            }
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (110 * dp).toInt())
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#080B14"))
+            }
+            bindArtThumb(iv, item)
+            val tvTitle = TextView(this).apply {
+                text = item.jobTitle.ifBlank { item.fileName }
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, (4 * dp).toInt(), 0, 0)
+            }
+            val tvSub = TextView(this).apply {
+                text = listOfNotNull(
+                    item.materialCode.uppercase().ifBlank { null },
+                    item.advisorName.ifBlank { null },
+                    if (item.isPrinted()) "Impreso" else if (item.isUrgent) "URG" else item.waitingLabel()
+                ).joinToString(" · ")
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                textSize = 10.5f
+                maxLines = 1
+            }
+            tile.addView(iv)
+            tile.addView(tvTitle)
+            tile.addView(tvSub)
+            row?.addView(tile)
+        }
+    }
+
+    private fun renderArtTableAndroid(items: List<ArtQueueItem>, dp: Float) {
+        val hScroll = HorizontalScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val tbl = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (item in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_printer_card)
+                setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (4 * dp).toInt() }
+                setOnClickListener { showArtZoomDialog(item) }
+            }
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams((44 * dp).toInt(), (36 * dp).toInt())
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#080B14"))
+            }
+            bindArtThumb(iv, item)
+            val makeCol = { txt: String, widthDp: Int ->
+                TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams((widthDp * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = (10 * dp).toInt()
+                    }
+                    text = txt
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    textSize = 11.5f
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+            }
+            row.addView(iv)
+            row.addView(makeCol(item.jobTitle.ifBlank { item.fileName }, 140))
+            row.addView(makeCol(item.materialLabel.ifBlank { item.materialCode.uppercase() }, 110))
+            row.addView(makeCol(if (item.widthCm != null && item.heightCm != null) "${item.widthCm}×${item.heightCm} (${item.copies}V)" else "—", 95))
+            row.addView(makeCol(item.advisorName.ifBlank { "—" }, 75))
+            row.addView(makeCol(if (item.isPrinted()) "Impreso" else "${if (item.isUrgent) "URG " else ""}${item.waitingLabel()}", 95))
+            tbl.addView(row)
+        }
+        hScroll.addView(tbl)
+        llArtQueueContainer.addView(hScroll)
     }
 
     private fun requestNotificationsPermissionIfNeeded() {

@@ -2412,11 +2412,156 @@ code {
   min-width: 0;
 }
 
+.art-queue-container {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.art-controls-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.art-scope-tabs,
+.art-view-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.art-scope-btn,
+.art-view-btn {
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.art-scope-btn.is-active,
+.art-view-btn.is-active {
+  background: rgba(0, 158, 226, 0.18);
+  border-color: rgba(0, 158, 226, 0.55);
+  color: var(--ink);
+}
+
+.art-alerts-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.art-alerts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.art-alerts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.art-alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  border: 1px solid var(--glass-border);
+  background: rgba(10, 12, 20, 0.65);
+  color: var(--ink);
+}
+
+.art-group-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.art-group-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .art-queue-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
   gap: 12px;
   min-width: 0;
+}
+
+.art-queue-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.art-icon-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--glass-soft);
+  border: 1px solid var(--glass-border);
+  min-width: 0;
+}
+
+.art-icon-tile.is-urgent {
+  border-color: rgba(239, 68, 68, 0.58);
+}
+
+.art-icon-tile .art-thumb-btn {
+  aspect-ratio: 1 / 1;
+}
+
+.art-table-thumb {
+  width: 56px;
+  height: 40px;
+  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  background: rgba(7, 8, 13, 0.78);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.art-table-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .art-card {
@@ -2428,6 +2573,15 @@ code {
   background: var(--glass-soft);
   border: 1px solid var(--glass-border);
   min-width: 0;
+}
+
+.art-card.is-urgent {
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.16);
+}
+
+.art-card.is-printed {
+  border-color: rgba(16, 185, 129, 0.35);
 }
 
 .art-thumb-btn {
@@ -2497,6 +2651,36 @@ code {
   border-color: rgba(229, 0, 126, 0.38);
   background: rgba(229, 0, 126, 0.14);
   color: #f9a8d4;
+}
+
+.art-tag-pill.is-urgent {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.art-tag-pill.is-overdue {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.art-tag-pill.is-printed {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.art-tag-pill.is-finish {
+  border-color: rgba(168, 85, 247, 0.4);
+  background: rgba(168, 85, 247, 0.15);
+  color: #d8b4fe;
+}
+
+.art-tag-pill.is-time {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
 }
 
 .art-card-actions {

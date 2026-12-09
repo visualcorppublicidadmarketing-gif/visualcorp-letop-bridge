@@ -3,15 +3,130 @@ const path = require('node:path');
 
 const MATERIAL_CODES = {
   vn: 'Vinil adhesivo',
+  vn_trans: 'Vinil transparente',
+  vn_lam: 'Vinil laminado',
+  vn_mate: 'Vinil mate',
+  vn_arenado: 'Vinil arenado',
+  vn_ref: 'Vinil reflectivo',
+  vn_3d: 'Vinil impreso 3D',
   ec: 'Lona económica',
+  ec_lam: 'Lona económica laminada',
   lc: 'Lona de campaña',
-  bl: 'Backlight caja de luz',
-  tl: 'Traslúcida',
-  micro: 'Microperforado',
-  dtf: 'DTF Textil',
-  canvas: 'Canvas',
   lona: 'Lona',
+  bl: 'Backlight caja de luz',
+  tl: 'Lona traslúcida',
+  micro: 'Microperforado',
+  tela: 'Tela / Sintética',
+  canvas: 'Lienzo / Canvas',
+  papel: 'Papel fotográfico',
+  dtf: 'DTF Textil',
 };
+
+// Ordered from longest/most specific phrase to shortest code
+const MATERIAL_PREFIX_RULES = [
+  { re: /^(?:vn|vin|vinil)\s*trans(?:parente)?\b/i, code: 'vn_trans' },
+  { re: /^vntrans(?:parente)?\b/i, code: 'vn_trans' },
+  { re: /^vinil\s+transparente\b/i, code: 'vn_trans' },
+  { re: /^(?:vn|vin|vinil)\s*(?:lam(?:inado|inada)?|ldo)\b/i, code: 'vn_lam' },
+  { re: /^vn(?:laminado|lam|ldo)\b/i, code: 'vn_lam' },
+  { re: /^(?:vn|vin|vinil)\s*mate\b/i, code: 'vn_mate' },
+  { re: /^op\s*mate\b/i, code: 'vn_mate' },
+  { re: /^(?:vn\s+|vinil\s+)?arenado\b/i, code: 'vn_arenado' },
+  { re: /^(?:vn\s+|vinil\s+)?reflectivo\b/i, code: 'vn_ref' },
+  { re: /^vinil\s+impreso\s+3d\b/i, code: 'vn_3d' },
+  { re: /^vn\s*3d\b/i, code: 'vn_3d' },
+  { re: /^ec\s*(?:lam(?:inada|inado)?|ldo)\b/i, code: 'ec_lam' },
+  { re: /^tela\s*(?:sintetica|sintética|solvente)?\b/i, code: 'tela' },
+  { re: /^telasintetica\b/i, code: 'tela' },
+  { re: /^back\s*film\b/i, code: 'bl' },
+  { re: /^back\s*light\b/i, code: 'bl' },
+  { re: /^lona\s*trasl[uú]cida\b/i, code: 'tl' },
+  { re: /^lona\s*campa[nñ]a\b/i, code: 'lc' },
+  { re: /^lona\s*(?:premium|standard|estandar|estándar)?\b/i, code: 'lona' },
+  { re: /^lienzo\s*canva?s?\b/i, code: 'canvas' },
+  { re: /^canva?s\b/i, code: 'canvas' },
+  { re: /^(?:papel\s*fotogr[aá]fico|paper\s*blue)\b/i, code: 'papel' },
+  { re: /^micro(?:perforad[oa]|s)?\b/i, code: 'micro' },
+  { re: /^tras(?:l[uú]cida|l)?\b/i, code: 'tl' },
+  { re: /^tl\b/i, code: 'tl' },
+  { re: /^bl\b/i, code: 'bl' },
+  { re: /^lc\b/i, code: 'lc' },
+  { re: /^dtf\b/i, code: 'dtf' },
+  { re: /^ecc?\b/i, code: 'ec' },
+  { re: /^(?:vinil|vin|vn)\b/i, code: 'vn' },
+  { re: /^(?:op|mate)\b/i, code: 'vn_mate' },
+];
+
+const KNOWN_ADVISOR_ALIASES = new Map([
+  ['vic', 'Vicky'],
+  ['vick', 'Vicky'],
+  ['vicky', 'Vicky'],
+  ['vicc', 'Vicky'],
+  ['viccc', 'Vicky'],
+  ['vicccc', 'Vicky'],
+  ['viccccc', 'Vicky'],
+  ['vicccccc', 'Vicky'],
+  ['victoria', 'Vicky'],
+  ['karla', 'Karla'],
+  ['karala', 'Karla'],
+  ['karl', 'Karla'],
+  ['jessy', 'Jessy'],
+  ['jessica', 'Jessica'],
+  ['jesica', 'Jessica'],
+  ['esteban', 'Esteban'],
+  ['arianna', 'Arianna'],
+  ['ariana', 'Arianna'],
+  ['camila', 'Camila'],
+  ['cami', 'Camila'],
+  ['billy', 'Billy'],
+  ['jonathan', 'Jonathan'],
+  ['jona', 'Jonathan'],
+  ['diana', 'Diana'],
+  ['gonza', 'Gonza'],
+  ['gonzalo', 'Gonza'],
+  ['jefferson', 'Jefferson'],
+  ['geovanny', 'Geovanny'],
+  ['omar', 'Omar'],
+  ['sandro', 'Sandro'],
+  ['david', 'David'],
+  ['pedro', 'Pedro'],
+]);
+
+const STUCK_PREFIX_CANDIDATES = [
+  { prefix: 'vntransparente', code: 'vn_trans' },
+  { prefix: 'vntrans', code: 'vn_trans' },
+  { prefix: 'vnlaminado', code: 'vn_lam' },
+  { prefix: 'vnlam', code: 'vn_lam' },
+  { prefix: 'vnldo', code: 'vn_lam' },
+  { prefix: 'tras', code: 'tl' },
+  { prefix: 'micro', code: 'micro' },
+  { prefix: 'ec', code: 'ec' },
+  { prefix: 'vn', code: 'vn' },
+  { prefix: 'bl', code: 'bl' },
+  { prefix: 'lc', code: 'lc' },
+  { prefix: 'tl', code: 'tl' },
+];
+
+const FINISH_TAG_RULES = [
+  { re: /\bpvc\s*3\s*mm?\b/i, label: 'PVC 3mm' },
+  { re: /\bcintra\s*(?:3\s*mm?|3m)?\b/i, label: 'Cintra 3mm' },
+  { re: /\broll\s*-?\s*up\b/i, label: 'Roll Up' },
+  { re: /\bfilo\s*a\s*filo\b/i, label: 'Filo a filo' },
+  { re: /\b(?:laminad[oa]|lam|ldo)\b/i, label: 'Laminado' },
+  { re: /\bojales\b/i, label: 'Ojales' },
+  { re: /\bbolsillo\b/i, label: 'Bolsillo' },
+  { re: /\btroquel(?:ado)?\b/i, label: 'Troquel' },
+  { re: /\bespejo\b/i, label: 'Modo espejo' },
+  { re: /\bcancela(?:o|do)\b/i, label: 'Cancelado' },
+];
+
+const NON_ADVISOR_TOKENS = new Set([
+  'real', 'nuev', 'nuevo', 'nueva', 'final', 'hoy', 'urgente', 'urgnte', 'urgent', 'urg',
+  'ahora', 'express', 'prioridad', 'ok', 'listo', 'impre', 'impresion', 'impresión',
+  'pvc', '3mm', '3m', 'cintra', 'roll', 'up', 'filo', 'lam', 'ldo', 'laminado',
+  'laminada', 'ojales', 'bolsillo', 'troquel', 'espejo', 'cancelao', 'cancelado',
+  'am', 'pm', 'amm', 'pmm', 'hora', 'veces', 'v', 'giga', 'tif', 'tiff', 'jpg', 'png',
+]);
 
 function getLocalQueueDateKey(date = new Date()) {
   try {
@@ -34,45 +149,169 @@ function normalizeToken(value) {
     .replace(/\s+/g, ' ');
 }
 
+function stripAccents(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 function titleCaseName(value) {
   const cleaned = normalizeToken(value).toLowerCase();
   if (!cleaned) return '';
   return cleaned.replace(/\b\p{L}/gu, (ch) => ch.toUpperCase());
 }
 
+function normalizeAdvisorAlias(token) {
+  const clean = stripAccents(token).replace(/[^a-z0-9]/g, '');
+  if (!clean) return '';
+  if (KNOWN_ADVISOR_ALIASES.has(clean)) {
+    return KNOWN_ADVISOR_ALIASES.get(clean);
+  }
+  if (/^vic{2,}$/.test(clean)) return 'Vicky';
+  return '';
+}
+
+function detectMaterialPrefix(input) {
+  const working = normalizeToken(input);
+  for (const rule of MATERIAL_PREFIX_RULES) {
+    const m = working.match(rule.re);
+    if (m) {
+      return {
+        materialCode: rule.code,
+        materialLabel: MATERIAL_CODES[rule.code] || rule.code.toUpperCase(),
+        rest: normalizeToken(working.slice(m[0].length)),
+      };
+    }
+  }
+
+  // Stuck prefix followed directly by advisor alias (e.g. "ECKARLA", "ECKARALA", "ECDAVID", "VNKARLA")
+  const firstWordMatch = working.match(/^([^\s]+)(?:\s+(.*))?$/);
+  if (firstWordMatch) {
+    const firstWord = stripAccents(firstWordMatch[1]).replace(/[^a-z]/g, '');
+    const trailing = normalizeToken(firstWordMatch[2] || '');
+    for (const { prefix, code } of STUCK_PREFIX_CANDIDATES) {
+      if (firstWord.length > prefix.length + 1 && firstWord.startsWith(prefix)) {
+        const tailToken = firstWord.slice(prefix.length);
+        const mappedAdvisor = normalizeAdvisorAlias(tailToken);
+        if (mappedAdvisor) {
+          return {
+            materialCode: code,
+            materialLabel: MATERIAL_CODES[code] || code.toUpperCase(),
+            rest: normalizeToken(`${mappedAdvisor} ${trailing}`),
+          };
+        }
+      }
+    }
+  }
+
+  // Fallback: detect compound material keywords anywhere inside early tokens
+  const lower = stripAccents(working);
+  if (/\b(?:vn\s*trans(?:parente)?|vntrans(?:parente)?|vinil\s+transparente)\b/.test(lower)) {
+    return { materialCode: 'vn_trans', materialLabel: MATERIAL_CODES.vn_trans, rest: working };
+  }
+  if (/\b(?:vn\s*lam(?:inado)?|vnlaminado|vn\s*ldo|vnldo|vinil\s+laminado)\b/.test(lower)) {
+    return { materialCode: 'vn_lam', materialLabel: MATERIAL_CODES.vn_lam, rest: working };
+  }
+
+  return { materialCode: '', materialLabel: '', rest: working };
+}
+
+function extractCopies(working) {
+  let copies = 1;
+  let foundCopies = false;
+  let cleaned = working;
+  // Matches "(3V)", "(164v)", "( 2 veces )", "(4 VECES)", "(2 V)" anywhere in stem
+  const re = /\(\s*(\d{1,4})\s*(?:veces|v)\s*\)/gi;
+  const matches = [...working.matchAll(re)];
+  if (matches.length) {
+    foundCopies = true;
+    const nums = matches.map((m) => Math.max(1, Math.min(9999, Number(m[1]) || 1)));
+    copies = nums[nums.length - 1];
+    cleaned = normalizeToken(working.replace(re, ' '));
+  }
+  return { copies, foundCopies, cleaned };
+}
+
+function extractDeliveryTime(working) {
+  let deliveryTimeText = '';
+  let cleaned = working;
+
+  const patterns = [
+    /\(\s*(?:hora\s*)?(\d{1,2})\s*(?:[:.\s]|y)\s*(\d{2})\s*(am+|pm+)\s*\)/i,
+    /\(\s*(?:hora\s*)?(\d{1,2})\s*(am+|pm+)\s*\)/i,
+    /\bhora\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am+|pm+)?\b/i,
+    /\b(\d{1,2})\s*y\s*(\d{2})\b/i,
+    /\b(\d{1,2})\s*(am+|pm+)\b/i,
+  ];
+
+  for (const pat of patterns) {
+    const m = cleaned.match(pat);
+    if (m) {
+      const hour = m[1];
+      let min = '';
+      let mer = '';
+      if (m[3]) {
+        min = m[2] || '00';
+        mer = m[3];
+      } else if (m[2] && /^\d{2}$/.test(m[2])) {
+        min = m[2];
+      } else if (m[2]) {
+        mer = m[2];
+      }
+      const merNorm = mer ? ` ${mer[0].toUpperCase()}M` : '';
+      deliveryTimeText = min ? `${hour}:${min}${merNorm}` : `${hour}${merNorm}`;
+      cleaned = normalizeToken(cleaned.replace(pat, ' '));
+      break;
+    }
+  }
+
+  // Fallback empty parenthesis left behind e.g. "(6Y30)"
+  if (!deliveryTimeText) {
+    const m2 = cleaned.match(/\(\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*\)/);
+    if (m2) {
+      deliveryTimeText = `${m2[1]}:${m2[2]}`;
+      cleaned = normalizeToken(cleaned.replace(m2[0], ' '));
+    }
+  }
+
+  return { deliveryTimeText, cleaned };
+}
+
 /**
- * Parses filenames following Visual Corp's strict convention:
- *   <material> <nombre> <ancho>x<alto> <asesor> (<N>V)
- * Examples:
- *   "vn foto recuerdo 40x50 jessy (3V).tif"
- *   "ec se alquila 100x100 vicky (10V).tif"
- *   "bl farmacia menu 60x90 pedro (2V).pdf"
+ * Intelligent parser for Visual Corp's real filename variations in NEW ARTES FINALES
+ * plus strict convention: <material> <nombre> <ancho>x<alto> <asesor> (<N>V)
  */
 function parseArtFilename(fileName) {
   const rawName = String(fileName || '').trim();
   const ext = path.extname(rawName).toLowerCase();
   const stem = normalizeToken(path.basename(rawName, ext));
 
-  let copies = 1;
-  let working = stem;
-  const copiesMatch = working.match(/\(\s*(\d{1,4})\s*[vV]\s*\)\s*$/);
-  if (copiesMatch) {
-    copies = Math.max(1, Math.min(9999, Number(copiesMatch[1]) || 1));
-    working = working.slice(0, copiesMatch.index).trim();
-  }
+  // 1. Copies anywhere
+  const copiesInfo = extractCopies(stem);
+  let working = copiesInfo.cleaned;
 
-  let materialCode = '';
-  let materialLabel = '';
-  const firstSpaceIdx = working.indexOf(' ');
-  if (firstSpaceIdx > 0) {
-    const candidate = working.slice(0, firstSpaceIdx).toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(MATERIAL_CODES, candidate)) {
-      materialCode = candidate;
-      materialLabel = MATERIAL_CODES[candidate];
-      working = working.slice(firstSpaceIdx + 1).trim();
+  // 2. Urgency & Finishes detection
+  const isUrgent = /\b(?:urgente|urgnte|urgent|urg|express|prioridad|hoy)\b/i.test(stem);
+  const finishTags = [];
+  for (const rule of FINISH_TAG_RULES) {
+    if (rule.re.test(stem) && !finishTags.includes(rule.label)) {
+      finishTags.push(rule.label);
     }
   }
 
+  // 3. Delivery time extraction (for clean title & display badge)
+  const timeInfo = extractDeliveryTime(working);
+  const deliveryTimeText = timeInfo.deliveryTimeText;
+  working = timeInfo.cleaned;
+
+  // 4. Material detection (compound first, stuck prefixes, single codes)
+  const matInfo = detectMaterialPrefix(working);
+  const materialCode = matInfo.materialCode;
+  const materialLabel = matInfo.materialLabel;
+  working = matInfo.rest || working;
+
+  // 5. Dimensions WxH (accepts decimals with comma/dot and spaces around x)
   let widthCm = null;
   let heightCm = null;
   let advisorName = '';
@@ -87,22 +326,70 @@ function parseArtFilename(fileName) {
       widthCm = Number(w.toFixed(2));
       heightCm = Number(h.toFixed(2));
     }
-    const beforeDim = working.slice(0, dimMatch.index).trim();
+    const beforeDim = normalizeToken(working.slice(0, dimMatch.index));
     const afterDim = normalizeToken(dimMatch[3] || '');
-    if (beforeDim) {
-      jobTitle = beforeDim;
-    }
+
+    // Check advisor after dimensions first
     if (afterDim) {
-      const advisorToken = afterDim.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ0-9 _-]/g, '').trim();
-      if (advisorToken) {
-        advisorName = titleCaseName(advisorToken.split(' ')[0]);
+      const afterTokens = afterDim.split(' ').filter(Boolean);
+      for (const tok of afterTokens) {
+        const alias = normalizeAdvisorAlias(tok);
+        if (alias) {
+          advisorName = alias;
+          break;
+        }
       }
+      if (!advisorName) {
+        for (const tok of afterTokens) {
+          const stripped = stripAccents(tok).replace(/[^a-z0-9]/g, '');
+          if (
+            stripped &&
+            stripped.length >= 2 &&
+            !/^\d+$/.test(stripped) &&
+            !NON_ADVISOR_TOKENS.has(stripped)
+          ) {
+            advisorName = titleCaseName(tok.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ0-9_-]/g, ''));
+            break;
+          }
+        }
+      }
+    }
+
+    // Also inspect tokens before dimensions for known team advisors (e.g. "KARLA comercial perez")
+    if (beforeDim) {
+      const beforeTokens = beforeDim.split(' ');
+      const keptTokens = [];
+      let extractedLeadingAdvisor = '';
+      for (let i = 0; i < beforeTokens.length; i += 1) {
+        const alias = normalizeAdvisorAlias(beforeTokens[i]);
+        if (!advisorName && !extractedLeadingAdvisor && alias && beforeTokens.length >= 2) {
+          extractedLeadingAdvisor = alias;
+          continue;
+        }
+        keptTokens.push(beforeTokens[i]);
+      }
+      if (!advisorName && extractedLeadingAdvisor) {
+        advisorName = extractedLeadingAdvisor;
+      }
+      jobTitle = normalizeToken(keptTokens.join(' ')) || beforeDim;
+    }
+  } else {
+    // Non-strict filename without explicit dimensions: detect known advisor anywhere, preserve full title if no copies stripped
+    for (const tok of working.split(' ')) {
+      const alias = normalizeAdvisorAlias(tok);
+      if (alias) {
+        advisorName = alias;
+        break;
+      }
+    }
+    if (!materialCode && !copiesInfo.foundCopies && !deliveryTimeText) {
+      jobTitle = stem;
     }
   }
 
   const totalSqm =
     widthCm !== null && heightCm !== null
-      ? Number((((widthCm / 100) * (heightCm / 100)) * copies).toFixed(4))
+      ? Number((((widthCm / 100) * (heightCm / 100)) * copiesInfo.copies).toFixed(4))
       : null;
 
   return {
@@ -114,11 +401,47 @@ function parseArtFilename(fileName) {
     jobTitle: jobTitle || stem,
     widthCm,
     heightCm,
-    copies,
+    copies: copiesInfo.copies,
     totalSqm,
     advisorName,
+    isUrgent,
+    deliveryTimeText,
+    finishTags,
     strictMatched: Boolean(materialCode && widthCm !== null && heightCm !== null),
   };
+}
+
+function computeArtAging(detectedAt, status = 'pending', isUrgent = false, nowMs = Date.now()) {
+  if (status === 'printed' || status === 'archived') {
+    return { waitingMinutes: 0, waitingLabel: '', agingLevel: 'normal' };
+  }
+  const ts = Date.parse(String(detectedAt || ''));
+  if (!Number.isFinite(ts)) {
+    return {
+      waitingMinutes: 0,
+      waitingLabel: '',
+      agingLevel: isUrgent ? 'urgent' : 'normal',
+    };
+  }
+  const diffMin = Math.max(0, Math.floor((nowMs - ts) / 60000));
+  let waitingLabel = `${diffMin}m`;
+  if (diffMin >= 1440) {
+    const days = Math.floor(diffMin / 1440);
+    const hrs = Math.floor((diffMin % 1440) / 60);
+    waitingLabel = hrs > 0 ? `${days}d ${hrs}h` : `${days}d`;
+  } else if (diffMin >= 60) {
+    const hrs = Math.floor(diffMin / 60);
+    const mins = diffMin % 60;
+    waitingLabel = mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  }
+
+  let agingLevel = 'normal';
+  if (isUrgent) agingLevel = 'urgent';
+  else if (diffMin >= 1440) agingLevel = 'overdue';
+  else if (diffMin >= 240) agingLevel = 'critical';
+  else if (diffMin >= 120) agingLevel = 'attention';
+
+  return { waitingMinutes: diffMin, waitingLabel, agingLevel };
 }
 
 function matchPcRoleMapping(mappings = [], candidates = []) {
@@ -145,10 +468,6 @@ function matchPcRoleMapping(mappings = [], candidates = []) {
   return null;
 }
 
-/**
- * Resolves automatic designer, advisor and searchable tags from filename + origin PC/owner.
- * Supports future `assignment_mode === 'dynamic_pool'` by keeping designer and advisor decoupled.
- */
 function resolveOriginTags({
   parsed,
   sourceHostname = '',
@@ -169,11 +488,10 @@ function resolveOriginTags({
     matched?.designer_name || matched?.designerName || fallbackDesigner || ownerShort || ''
   );
 
-  let advisorName = titleCaseName(p.advisorName || '');
+  let advisorName = normalizeAdvisorAlias(p.advisorName) || titleCaseName(p.advisorName || '');
   if (!advisorName && assignmentMode !== 'dynamic_pool') {
-    advisorName = titleCaseName(
-      matched?.default_advisor_name || matched?.defaultAdvisorName || fallbackAdvisor || ''
-    );
+    const defAdv = matched?.default_advisor_name || matched?.defaultAdvisorName || fallbackAdvisor || '';
+    advisorName = normalizeAdvisorAlias(defAdv) || titleCaseName(defAdv);
   }
 
   const tags = [];
@@ -182,10 +500,15 @@ function resolveOriginTags({
     if (clean && !tags.includes(clean)) tags.push(clean);
   };
 
+  if (p.isUrgent) pushTag('URGENTE');
   if (p.materialCode) pushTag(p.materialCode.toUpperCase());
   if (p.materialLabel) pushTag(p.materialLabel);
   if (p.widthCm && p.heightCm) pushTag(`${p.widthCm}x${p.heightCm} cm`);
   if (p.copies > 1) pushTag(`${p.copies}V`);
+  if (p.deliveryTimeText) pushTag(`Entrega ${p.deliveryTimeText}`);
+  for (const ft of Array.isArray(p.finishTags) ? p.finishTags : []) {
+    pushTag(ft);
+  }
   if (advisorName) pushTag(`Asesor: ${advisorName}`);
   if (designerName) pushTag(`Diseño: ${designerName}`);
   if (sourceHostname) pushTag(`PC: ${sourceHostname}`);
@@ -199,10 +522,6 @@ function resolveOriginTags({
   };
 }
 
-/**
- * Fast binary TIFF header reader (first 64 KB only) so multi-GB CMYK TIFFs
- * yield pixel dimensions, DPI and color space without loading into RAM.
- */
 function readTiffHeaderFromBuffer(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 16) return null;
   const byteOrder = buf.toString('ascii', 0, 2);
@@ -302,7 +621,9 @@ function readTiffHeaderMeta(filePath) {
 module.exports = {
   MATERIAL_CODES,
   getLocalQueueDateKey,
+  normalizeAdvisorAlias,
   parseArtFilename,
+  computeArtAging,
   matchPcRoleMapping,
   resolveOriginTags,
   readTiffHeaderFromBuffer,
