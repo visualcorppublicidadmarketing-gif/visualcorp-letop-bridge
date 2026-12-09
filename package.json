@@ -1,6 +1,6 @@
 {
   "name": "visualcorp-letop-bridge",
-  "version": "2.24.0",
+  "version": "2.25.0",
   "description": "Centro de control Windows de Visual Corp para impresoras, equipos, red/oficina remota y operación",
   "main": "src/main.js",
   "scripts": {

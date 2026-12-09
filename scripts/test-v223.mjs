@@ -142,3 +142,33 @@ test('v2.24.0: main.js sin recordAuditEntry/artQueueWorker, acciones remotas y A
   const ndSrc = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
   assert.ok(ndSrc.includes('Disco_${'), 'shareLocalFolderOverSmb debe normalizar unidades raíz como Disco_X');
 });
+
+test('v2.25.0: APK incluye FleetAdminClient, CustomTabs, SwipeRefresh, Flota y Cerrar sesión', () => {
+  const gradle = fs.readFileSync(path.join(ROOT, 'android', 'app', 'build.gradle.kts'), 'utf8');
+  assert.ok(gradle.includes('androidx.browser:browser:'));
+  assert.ok(gradle.includes('androidx.swiperefreshlayout:swiperefreshlayout:'));
+
+  const fleetKt = fs.readFileSync(
+    path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'visualcorp', 'letopremote', 'FleetAdminClient.kt'),
+    'utf8',
+  );
+  assert.ok(fleetKt.includes('get_admin_executive_summary_for_bridge'));
+  assert.ok(fleetKt.includes('fleet_remote_scripts'));
+  assert.ok(fleetKt.includes('printer_remote_commands'));
+
+  const xml = fs.readFileSync(
+    path.join(ROOT, 'android', 'app', 'src', 'main', 'res', 'layout', 'activity_main.xml'),
+    'utf8',
+  );
+  assert.ok(xml.includes('@+id/navTabFlota'));
+  assert.ok(xml.includes('@+id/swipeFlota'));
+  assert.ok(xml.includes('@+id/btnSignOut'));
+  assert.equal(xml.includes('@drawable/bg_card_subtle'), false, 'No referenciar drawable inexistente bg_card_subtle');
+
+  const mainKt = fs.readFileSync(
+    path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'visualcorp', 'letopremote', 'MainActivity.kt'),
+    'utf8',
+  );
+  assert.ok(mainKt.includes('CustomTabsIntent'));
+  assert.ok(mainKt.includes('MainTab.FLOTA'));
+});

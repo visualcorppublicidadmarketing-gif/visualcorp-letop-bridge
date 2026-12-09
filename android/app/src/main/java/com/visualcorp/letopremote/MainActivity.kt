@@ -28,6 +28,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Base64
@@ -44,10 +45,14 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
+import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -63,6 +68,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         MANDO,
         VISTA,
         TALLER,
+        FLOTA,
         AJUSTES
     }
 
@@ -96,13 +102,17 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     // Contenedores de pestañas
     private lateinit var tabMando: ScrollView
     private lateinit var tabVista: ScrollView
+    private lateinit var swipeTaller: SwipeRefreshLayout
     private lateinit var tabTaller: ScrollView
+    private lateinit var swipeFlota: SwipeRefreshLayout
+    private lateinit var tabFlota: ScrollView
     private lateinit var tabAjustes: ScrollView
 
     // Barra inferior
     private lateinit var navTabMando: LinearLayout
     private lateinit var navTabVista: LinearLayout
     private lateinit var navTabTaller: LinearLayout
+    private lateinit var navTabFlota: LinearLayout
     private lateinit var navTabAjustes: LinearLayout
     private lateinit var tvNavMandoIcon: TextView
     private lateinit var tvNavMandoLabel: TextView
@@ -110,6 +120,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var tvNavVistaLabel: TextView
     private lateinit var tvNavTallerIcon: TextView
     private lateinit var tvNavTallerLabel: TextView
+    private lateinit var tvNavFlotaIcon: TextView
+    private lateinit var tvNavFlotaLabel: TextView
     private lateinit var tvNavAjustesIcon: TextView
     private lateinit var tvNavAjustesLabel: TextView
 
@@ -174,6 +186,20 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var cardArtNotifications: LinearLayout
     private lateinit var tvArtNotificationsText: TextView
     private lateinit var btnArtMarkNotifsRead: MaterialButton
+    private lateinit var btnArtToggleNotifs: MaterialButton
+    private var artNotifsCollapsed: Boolean = false
+
+    // Pestaña 4: Flota y Admin
+    private lateinit var tvExecSales: TextView
+    private lateinit var tvExecCollected: TextView
+    private lateinit var tvExecPendingArts: TextView
+    private lateinit var tvExecOnlinePcs: TextView
+    private lateinit var btnOpenPosWeb: MaterialButton
+    private lateinit var btnOpenSuiteAdminWeb: MaterialButton
+    private lateinit var tvFlotaSummary: TextView
+    private lateinit var btnRefreshFlota: MaterialButton
+    private lateinit var tvFlotaEmpty: TextView
+    private lateinit var llFlotaContainer: LinearLayout
     private lateinit var btnArtScopePending: MaterialButton
     private lateinit var btnArtScopePrinted: MaterialButton
     private lateinit var btnArtScopeAll: MaterialButton
@@ -214,6 +240,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnDoubleTapAction: MaterialButton
     private lateinit var btnTripleTapAction: MaterialButton
     private lateinit var btnGoogleSignIn: MaterialButton
+    private lateinit var btnSignOut: MaterialButton
     private lateinit var etSetupPayload: EditText
     private lateinit var btnApplySetup: MaterialButton
     private lateinit var etOrgId: EditText
@@ -407,12 +434,16 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         tabMando = findViewById(R.id.tabMando)
         tabVista = findViewById(R.id.tabVista)
+        swipeTaller = findViewById(R.id.swipeTaller)
         tabTaller = findViewById(R.id.tabTaller)
+        swipeFlota = findViewById(R.id.swipeFlota)
+        tabFlota = findViewById(R.id.tabFlota)
         tabAjustes = findViewById(R.id.tabAjustes)
 
         navTabMando = findViewById(R.id.navTabMando)
         navTabVista = findViewById(R.id.navTabVista)
         navTabTaller = findViewById(R.id.navTabTaller)
+        navTabFlota = findViewById(R.id.navTabFlota)
         navTabAjustes = findViewById(R.id.navTabAjustes)
         tvNavMandoIcon = findViewById(R.id.tvNavMandoIcon)
         tvNavMandoLabel = findViewById(R.id.tvNavMandoLabel)
@@ -420,6 +451,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         tvNavVistaLabel = findViewById(R.id.tvNavVistaLabel)
         tvNavTallerIcon = findViewById(R.id.tvNavTallerIcon)
         tvNavTallerLabel = findViewById(R.id.tvNavTallerLabel)
+        tvNavFlotaIcon = findViewById(R.id.tvNavFlotaIcon)
+        tvNavFlotaLabel = findViewById(R.id.tvNavFlotaLabel)
         tvNavAjustesIcon = findViewById(R.id.tvNavAjustesIcon)
         tvNavAjustesLabel = findViewById(R.id.tvNavAjustesLabel)
 
@@ -480,6 +513,18 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         cardArtNotifications = findViewById(R.id.cardArtNotifications)
         tvArtNotificationsText = findViewById(R.id.tvArtNotificationsText)
         btnArtMarkNotifsRead = findViewById(R.id.btnArtMarkNotifsRead)
+        btnArtToggleNotifs = findViewById(R.id.btnArtToggleNotifs)
+
+        tvExecSales = findViewById(R.id.tvExecSales)
+        tvExecCollected = findViewById(R.id.tvExecCollected)
+        tvExecPendingArts = findViewById(R.id.tvExecPendingArts)
+        tvExecOnlinePcs = findViewById(R.id.tvExecOnlinePcs)
+        btnOpenPosWeb = findViewById(R.id.btnOpenPosWeb)
+        btnOpenSuiteAdminWeb = findViewById(R.id.btnOpenSuiteAdminWeb)
+        tvFlotaSummary = findViewById(R.id.tvFlotaSummary)
+        btnRefreshFlota = findViewById(R.id.btnRefreshFlota)
+        tvFlotaEmpty = findViewById(R.id.tvFlotaEmpty)
+        llFlotaContainer = findViewById(R.id.llFlotaContainer)
         btnArtScopePending = findViewById(R.id.btnArtScopePending)
         btnArtScopePrinted = findViewById(R.id.btnArtScopePrinted)
         btnArtScopeAll = findViewById(R.id.btnArtScopeAll)
@@ -501,6 +546,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnDoubleTapAction = findViewById(R.id.btnDoubleTapAction)
         btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
         btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn)
+        btnSignOut = findViewById(R.id.btnSignOut)
         etSetupPayload = findViewById(R.id.etSetupPayload)
         btnApplySetup = findViewById(R.id.btnApplySetup)
         etOrgId = findViewById(R.id.etOrgId)
@@ -524,6 +570,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         navTabMando.setOnClickListener { selectTab(MainTab.MANDO) }
         navTabVista.setOnClickListener { selectTab(MainTab.VISTA) }
         navTabTaller.setOnClickListener { selectTab(MainTab.TALLER) }
+        navTabFlota.setOnClickListener { selectTab(MainTab.FLOTA) }
         navTabAjustes.setOnClickListener { selectTab(MainTab.AJUSTES) }
 
         // Pestaña 1: Mando
@@ -586,8 +633,20 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
 
         // Pestaña 3: Taller & Cola de Artes
+        swipeTaller.setOnRefreshListener {
+            if (configStore.isPaired()) {
+                refreshArtQueueAndNotifications()
+                realtimeClient.sendCommand(action = "ping", targetPrinterId = configStore.selectedPrinterId, triggerLabel = "android-refresh")
+            } else {
+                swipeTaller.isRefreshing = false
+            }
+        }
         btnArtRefresh.setOnClickListener {
             refreshArtQueueAndNotifications()
+        }
+        btnArtToggleNotifs.setOnClickListener {
+            artNotifsCollapsed = !artNotifsCollapsed
+            renderArtNotificationsUi()
         }
         btnArtMarkNotifsRead.setOnClickListener {
             val unreadIds = artNotifications.filter { it.readAt.isBlank() }.map { it.id }
@@ -596,6 +655,24 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     refreshArtQueueAndNotifications()
                 }
             }
+        }
+
+        // Pestaña 4: Flota y Admin
+        swipeFlota.setOnRefreshListener {
+            refreshFlotaTab()
+        }
+        btnRefreshFlota.setOnClickListener {
+            refreshFlotaTab()
+        }
+        btnOpenPosWeb.setOnClickListener {
+            openSuiteRoute("/operaciones/pos")
+        }
+        btnOpenSuiteAdminWeb.setOnClickListener {
+            openSuiteRoute("/operaciones/herramientas/control-impresora")
+        }
+
+        btnSignOut.setOnClickListener {
+            confirmAndSignOut()
         }
         btnArtScopePending.setOnClickListener { artScopeMode = "pending"; renderArtQueueUi() }
         btnArtScopePrinted.setOnClickListener { artScopeMode = "printed"; renderArtQueueUi() }
@@ -818,15 +895,19 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         currentTab = tab
         tabMando.visibility = if (tab == MainTab.MANDO) View.VISIBLE else View.GONE
         tabVista.visibility = if (tab == MainTab.VISTA) View.VISIBLE else View.GONE
-        tabTaller.visibility = if (tab == MainTab.TALLER) View.VISIBLE else View.GONE
+        swipeTaller.visibility = if (tab == MainTab.TALLER) View.VISIBLE else View.GONE
+        swipeFlota.visibility = if (tab == MainTab.FLOTA) View.VISIBLE else View.GONE
         tabAjustes.visibility = if (tab == MainTab.AJUSTES) View.VISIBLE else View.GONE
 
         updateNavItemStyle(navTabMando, tvNavMandoIcon, tvNavMandoLabel, tab == MainTab.MANDO)
         updateNavItemStyle(navTabVista, tvNavVistaIcon, tvNavVistaLabel, tab == MainTab.VISTA)
         updateNavItemStyle(navTabTaller, tvNavTallerIcon, tvNavTallerLabel, tab == MainTab.TALLER)
+        updateNavItemStyle(navTabFlota, tvNavFlotaIcon, tvNavFlotaLabel, tab == MainTab.FLOTA)
         updateNavItemStyle(navTabAjustes, tvNavAjustesIcon, tvNavAjustesLabel, tab == MainTab.AJUSTES)
         if (tab == MainTab.TALLER && configStore.isPaired()) {
             refreshArtQueueAndNotifications()
+        } else if (tab == MainTab.FLOTA && configStore.isPaired()) {
+            refreshFlotaTab()
         }
     }
 
@@ -2096,6 +2177,37 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
     }
 
+    private fun openInCustomTab(url: String, statusOnOpen: String = "") {
+        val uri = Uri.parse(url)
+        try {
+            val darkParams = CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(ContextCompat.getColor(this, R.color.bg_deep))
+                .build()
+            val customTabsIntent = CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(darkParams)
+                .setShowTitle(true)
+                .build()
+            customTabsIntent.launchUrl(this, uri)
+            if (statusOnOpen.isNotBlank()) setStatus(statusOnOpen)
+            return
+        } catch (_: Exception) {
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            if (statusOnOpen.isNotBlank()) setStatus(statusOnOpen)
+        } catch (_: ActivityNotFoundException) {
+            setStatus("No se encontró un navegador instalado.")
+        } catch (_: Exception) {
+            setStatus("No se pudo abrir el enlace.")
+        }
+    }
+
+    private fun openSuiteRoute(routePath: String) {
+        val base = configStore.webUrl.trim().trimEnd('/').ifBlank { "https://visualcorp-suite.vercel.app" }
+        val cleanPath = if (routePath.startsWith("/")) routePath else "/$routePath"
+        openInCustomTab("$base$cleanPath", "Abriendo Visual Corp Suite…")
+    }
+
     private fun openWebController() {
         val rawUrl = etWebUrl.text.toString().trim()
         if (rawUrl.isEmpty()) {
@@ -2114,21 +2226,13 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         configStore.webUrl = normalizedUrl
         etWebUrl.setText(normalizedUrl)
-
-        try {
-            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl))
-            startActivity(browserIntent)
-            setStatus("Abriendo mando visual en el navegador…")
-        } catch (_: ActivityNotFoundException) {
-            setStatus("No se encontró un navegador instalado para abrir esa URL.")
-        } catch (_: Exception) {
-            setStatus("La URL ingresada no es válida.")
-        }
+        openInCustomTab(normalizedUrl, "Abriendo mando visual en navegador…")
     }
 
     private fun refreshConfigUi() {
         val paired = configStore.isPaired()
         cardUnpairedGoogleSignIn.visibility = if (paired) View.GONE else View.VISIBLE
+        btnSignOut.visibility = if (paired) View.VISIBLE else View.GONE
 
         if (paired) {
             tvPairBadge.text = if (configStore.isGoogleStaffMode()) {
@@ -2196,14 +2300,28 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             .appendQueryParameter("code_challenge_method", "S256")
             .build()
 
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, authUrl))
-            setStatus("Abriendo Google para iniciar sesión…")
-        } catch (_: ActivityNotFoundException) {
-            setStatus("No se encontró un navegador instalado para continuar con Google.")
-        } catch (_: Exception) {
-            setStatus("No se pudo iniciar el acceso con Google.")
-        }
+        openInCustomTab(authUrl.toString(), "Abriendo Google para iniciar sesión…")
+    }
+
+    private fun confirmAndSignOut() {
+        AlertDialog.Builder(this)
+            .setTitle("¿Cerrar sesión en este teléfono?")
+            .setMessage("Se cerrará la sesión actual para que puedas volver a entrar con otra cuenta de Google o código.")
+            .setPositiveButton("Sí, salir") { _, _ ->
+                configStore.clearAuthSession()
+                realtimeClient.disconnect()
+                livePrinters = emptyList()
+                artItems = emptyList()
+                artNotifications = emptyList()
+                renderAllPrinterViews()
+                renderArtQueueUi()
+                renderArtNotificationsUi()
+                refreshConfigUi()
+                selectTab(MainTab.MANDO)
+                setStatus("Sesión cerrada. Inicia con Google cuando estés listo.")
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -2408,9 +2526,13 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     private fun refreshArtQueueAndNotifications() {
-        if (!configStore.isPaired()) return
+        if (!configStore.isPaired()) {
+            swipeTaller.isRefreshing = false
+            return
+        }
         ArtQueueClient.fetchArtQueue(configStore) { ok, list, err ->
             if (isFinishing || isDestroyed) return@fetchArtQueue
+            swipeTaller.isRefreshing = false
             if (ok) {
                 artItems = list
                 renderArtQueueUi()
@@ -2435,7 +2557,305 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             return
         }
         cardArtNotifications.visibility = View.VISIBLE
-        tvArtNotificationsText.text = unread.take(3).joinToString("\n") { "• ${it.title}: ${it.message}" }
+        if (artNotifsCollapsed) {
+            tvArtNotificationsText.text = "Avisos minimizados (${unread.size} sin leer)"
+            tvArtNotificationsText.maxLines = 1
+            btnArtToggleNotifs.text = "Expandir"
+        } else {
+            tvArtNotificationsText.maxLines = 8
+            tvArtNotificationsText.text = unread.take(3).joinToString("\n") { "• ${it.title}: ${it.message}" }
+            btnArtToggleNotifs.text = "Minimizar"
+        }
+    }
+
+    private fun refreshFlotaTab() {
+        if (!configStore.isPaired()) {
+            swipeFlota.isRefreshing = false
+            tvFlotaSummary.text = "Inicia sesión para ver la flota de PCs"
+            return
+        }
+        tvFlotaSummary.text = "Cargando estaciones y métricas en vivo…"
+        FleetAdminClient.fetchExecutiveSummary(configStore) { summary ->
+            if (isFinishing || isDestroyed) return@fetchExecutiveSummary
+            if (summary.ok) {
+                tvExecSales.text = "${summary.salesCount} (\$${String.format(Locale.US, "%.2f", summary.salesTotal)})"
+                tvExecCollected.text = "\$${String.format(Locale.US, "%.2f", summary.paidToday)}"
+                tvExecPendingArts.text = "${summary.artPending} (${summary.artUrgent} urg)"
+                tvExecOnlinePcs.text = summary.onlinePcs.toString()
+            } else if (summary.message.isNotBlank()) {
+                tvExecSales.text = "Admin"
+                tvExecCollected.text = "—"
+            }
+        }
+        FleetAdminClient.fetchFleetNodes(configStore) { ok, nodes, err ->
+            if (isFinishing || isDestroyed) return@fetchFleetNodes
+            swipeFlota.isRefreshing = false
+            if (!ok) {
+                tvFlotaSummary.text = err.ifBlank { "No se pudo cargar la flota." }
+                return@fetchFleetNodes
+            }
+            val onlineCount = nodes.count { it.online }
+            tvFlotaSummary.text = "$onlineCount/${nodes.size} PCs en línea · Control remoto listo"
+            renderFlotaNodes(nodes)
+        }
+    }
+
+    private fun renderFlotaNodes(nodes: List<FleetPcNode>) {
+        llFlotaContainer.removeAllViews()
+        if (nodes.isEmpty()) {
+            tvFlotaEmpty.visibility = View.VISIBLE
+            return
+        }
+        tvFlotaEmpty.visibility = View.GONE
+        val dp = resources.displayMetrics.density
+
+        for (node in nodes) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_printer_card)
+                setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (10 * dp).toInt() }
+            }
+
+            val headRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tvTitle = TextView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                text = node.displayName
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+            }
+            val tvBadge = TextView(this).apply {
+                text = if (node.online) "En línea" else "Offline"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setPadding((8 * dp).toInt(), (3 * dp).toInt(), (8 * dp).toInt(), (3 * dp).toInt())
+                setBackgroundResource(if (node.online) R.drawable.bg_pill_connected else R.drawable.bg_pill_neutral)
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (node.online) R.color.pill_connected_text else R.color.text_secondary
+                    )
+                )
+            }
+            headRow.addView(tvTitle)
+            headRow.addView(tvBadge)
+            card.addView(headRow)
+
+            val metaParts = listOfNotNull(
+                node.assignedPerson.takeIf { it.isNotBlank() },
+                node.assignedArea.takeIf { it.isNotBlank() },
+                node.bridgeVersion.takeIf { it.isNotBlank() }?.let { "v$it" },
+                node.lanIp.takeIf { it.isNotBlank() }?.let { "LAN $it" },
+                node.tailscaleIp.takeIf { it.isNotBlank() }?.let { "TS $it" }
+            )
+            if (metaParts.isNotEmpty()) {
+                val tvMeta = TextView(this).apply {
+                    text = metaParts.joinToString(" · ")
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                    textSize = 11.5f
+                    setPadding(0, (4 * dp).toInt(), 0, 0)
+                }
+                card.addView(tvMeta)
+            }
+
+            val sysParts = listOfNotNull(
+                node.cpuPercent?.let { "CPU $it%" },
+                node.ramPercent?.let { "RAM $it%" },
+                node.diskFreeGb?.let { "C: ${String.format(Locale.US, "%.1f", it)} GB" },
+                if (node.mountedDrives.isNotEmpty()) "Discos: ${node.mountedDrives.joinToString(", ")}" else "Sin discos montados"
+            )
+            val tvSys = TextView(this).apply {
+                text = sysParts.joinToString(" · ")
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.brand_cyan_soft))
+                textSize = 11f
+                setPadding(0, (3 * dp).toInt(), 0, (6 * dp).toInt())
+            }
+            card.addView(tvSys)
+
+            val actionsScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+            }
+            val actionsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+
+            fun addActionBtn(label: String, strokeColorRes: Int, onClick: (MaterialButton) -> Unit) {
+                val btn = MaterialButton(
+                    this,
+                    null,
+                    com.google.android.material.R.attr.materialButtonOutlinedStyle
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        (38 * dp).toInt()
+                    ).apply { marginEnd = (6 * dp).toInt() }
+                    text = label
+                    isAllCaps = false
+                    textSize = 11.5f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    strokeColor = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, strokeColorRes))
+                    strokeWidth = (1 * dp).toInt().coerceAtLeast(1)
+                    cornerRadius = (10 * dp).toInt()
+                    setOnClickListener { onClick(this) }
+                }
+                actionsRow.addView(btn)
+            }
+
+            addActionBtn("PowerShell", R.color.brand_blue) {
+                showRemotePsDialog(node)
+            }
+            addActionBtn("Mensaje", R.color.bg_card_border) {
+                showSendFleetMessageDialog(node)
+            }
+            if (node.linkedTargetId.isNotBlank() && node.linkedPrinterAssetId.isNotBlank()) {
+                addActionBtn("1-Clic SMB", R.color.brand_cyan_soft) { btn ->
+                    btn.isEnabled = false
+                    val p = JSONObject().put("includeRustDesk", true).put("forceMigrate", false)
+                    FleetAdminClient.sendAdminCommand(
+                        configStore, node.linkedTargetId, node.linkedPrinterAssetId, node.deviceId, "one_click_setup", p
+                    ) { _, msg ->
+                        btn.isEnabled = true
+                        setStatus(msg)
+                        appendLog(msg, isError = false)
+                    }
+                }
+                addActionBtn("Actualizar App", R.color.brand_green) { btn ->
+                    btn.isEnabled = false
+                    FleetAdminClient.sendAdminCommand(
+                        configStore, node.linkedTargetId, node.linkedPrinterAssetId, node.deviceId, "trigger_update"
+                    ) { _, msg ->
+                        btn.isEnabled = true
+                        setStatus(msg)
+                        appendLog(msg, isError = false)
+                    }
+                }
+                addActionBtn("Cola W:", R.color.brand_magenta) { btn ->
+                    btn.isEnabled = false
+                    val p = JSONObject().put("artQueueDirPath", "W:\\").put("artQueueWorkerEnabled", true)
+                    FleetAdminClient.sendAdminCommand(
+                        configStore, node.linkedTargetId, node.linkedPrinterAssetId, node.deviceId, "configure_bridge", p
+                    ) { _, msg ->
+                        btn.isEnabled = true
+                        setStatus(msg)
+                        appendLog(msg, isError = false)
+                    }
+                }
+            }
+
+            actionsScroll.addView(actionsRow)
+            card.addView(actionsScroll)
+            llFlotaContainer.addView(card)
+        }
+    }
+
+    private fun showRemotePsDialog(node: FleetPcNode) {
+        val options = FleetAdminClient.PRESETS.map { it.label }.toMutableList()
+        options.add("Escribir comando PowerShell personalizado…")
+        AlertDialog.Builder(this)
+            .setTitle("PowerShell Admin → ${node.displayName}")
+            .setItems(options.toTypedArray()) { _, which ->
+                if (which < FleetAdminClient.PRESETS.size) {
+                    val preset = FleetAdminClient.PRESETS[which]
+                    executeAndWatchRemotePs(node, preset.title, preset.scriptBody, preset.runAsAdmin)
+                } else {
+                    val input = EditText(this).apply {
+                        hint = "Ej. Get-SmbMapping; tailscale status"
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        minLines = 3
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Comando personalizado → ${node.displayName}")
+                        .setView(input)
+                        .setPositiveButton("Ejecutar Admin") { _, _ ->
+                            val cmd = input.text.toString().trim()
+                            if (cmd.isNotBlank()) {
+                                executeAndWatchRemotePs(node, "PowerShell móvil", cmd, true)
+                            }
+                        }
+                        .setNegativeButton(R.string.confirm_cancel_negative, null)
+                        .show()
+                }
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
+    }
+
+    private fun executeAndWatchRemotePs(node: FleetPcNode, title: String, scriptBody: String, runAsAdmin: Boolean) {
+        setStatus("Enviando \"$title\" a ${node.displayName}…")
+        FleetAdminClient.dispatchRemoteScript(configStore, node.deviceId, title, scriptBody, runAsAdmin) { ok, scriptId, msg ->
+            if (isFinishing || isDestroyed) return@dispatchRemoteScript
+            setStatus(msg)
+            appendLog(msg, isError = !ok)
+            if (!ok || scriptId.isBlank()) return@dispatchRemoteScript
+
+            val outputTv = TextView(this).apply {
+                text = "Esperando ejecución en ${node.displayName}…"
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                setPadding(24, 16, 24, 16)
+            }
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("${node.displayName} · $title")
+                .setView(ScrollView(this).apply { addView(outputTv) })
+                .setPositiveButton("Cerrar", null)
+                .create()
+            dialog.show()
+
+            fun pollAttempt(attempt: Int) {
+                if (!dialog.isShowing || isFinishing || isDestroyed) return
+                FleetAdminClient.pollRemoteScript(configStore, scriptId) { pOk, res, pErr ->
+                    if (!dialog.isShowing || isFinishing || isDestroyed) return@pollRemoteScript
+                    if (!pOk || res == null) {
+                        outputTv.text = "Error consultando resultado: $pErr"
+                        return@pollRemoteScript
+                    }
+                    val done = res.status in setOf("completed", "failed", "timeout")
+                    if (done) {
+                        val out = buildString {
+                            append("Estado: ${res.status} (código ${res.exitCode ?: "--"})\n\n")
+                            if (res.stdout.isNotBlank()) append("=== STDOUT ===\n${res.stdout}\n\n")
+                            if (res.stderr.isNotBlank()) append("=== STDERR ===\n${res.stderr}")
+                        }
+                        outputTv.text = out.trim()
+                        refreshFlotaTab()
+                    } else if (attempt < 16) {
+                        outputTv.text = "Ejecutando en ${node.displayName} (${res.status}) · intento ${attempt + 1}…"
+                        mainHandler.postDelayed({ pollAttempt(attempt + 1) }, 2500L)
+                    } else {
+                        outputTv.text = "Sigue en ejecución (${res.status}). Actualiza Flota en unos segundos."
+                    }
+                }
+            }
+            mainHandler.postDelayed({ pollAttempt(0) }, 2000L)
+        }
+    }
+
+    private fun showSendFleetMessageDialog(node: FleetPcNode) {
+        val input = EditText(this).apply {
+            hint = "Escribe el aviso para ${node.displayName}…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Enviar mensaje → ${node.displayName}")
+            .setView(input)
+            .setPositiveButton("Enviar") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isNotBlank()) {
+                    FleetAdminClient.sendFleetMessage(configStore, node.deviceId, node.displayName, text) { ok, detail ->
+                        setStatus(detail)
+                        appendLog(detail, isError = !ok)
+                    }
+                }
+            }
+            .setNegativeButton(R.string.confirm_cancel_negative, null)
+            .show()
     }
 
     private fun showArtQueuePushNotification(n: ArtNotificationItem) {

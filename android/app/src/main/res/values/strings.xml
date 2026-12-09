@@ -3,10 +3,11 @@
     <string name="app_name">Visual Corp Control</string>
     <string name="app_subtitle">Visual Corp · Control de Taller</string>
 
-    <!-- Navegación inferior (4 pestañas) -->
+    <!-- Navegación inferior (5 pestañas) -->
     <string name="nav_mando">Mando</string>
     <string name="nav_vista">Vista</string>
     <string name="nav_taller">Taller</string>
+    <string name="nav_flota">Flota</string>
     <string name="nav_ajustes">Ajustes</string>
 
     <!-- Estados y badges -->
@@ -79,6 +80,7 @@
     <string name="section_setup_title">Emparejar con Visual Corp</string>
     <string name="section_setup_desc">Inicia sesión con tu cuenta Google de Visual Corp o pega una clave rápida / enlace vc-lan://...</string>
     <string name="btn_google_sign_in">Continuar con Google</string>
+    <string name="btn_sign_out">Cerrar sesión / Cambiar cuenta</string>
     <string name="unpaired_quick_title">Conecta este teléfono al taller</string>
     <string name="unpaired_quick_desc">Inicia sesión con Google en 1 toque para controlar impresoras sin copiar códigos.</string>
     <string name="hint_setup_payload">vc-control://setup?d=... o vc-impresoras://...</string>

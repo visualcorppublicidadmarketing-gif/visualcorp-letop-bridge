@@ -127,7 +127,7 @@ object ArtQueueClient {
         return null
     }
 
-    private fun ensureFreshToken(configStore: ConfigStore): Boolean {
+    internal fun ensureFreshToken(configStore: ConfigStore): Boolean {
         if (!configStore.isPaired()) return false
         val expiresAt = configStore.accessTokenExpiresAt
         if (expiresAt <= 0L || System.currentTimeMillis() < expiresAt - 45_000L) {
