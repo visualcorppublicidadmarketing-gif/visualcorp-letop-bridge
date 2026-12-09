@@ -89,3 +89,27 @@ test('v2.23.0: ui 1-Clic y bóveda Vault presentes y sin .catch() directo en Pos
     );
   });
 });
+
+test('v2.23.1: preload expone APIs zero-touch en letopBridge y extractLivePresencePrinters está fuera de registerIpcHandlers', () => {
+  const preloadJs = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const letopMarker = "contextBridge.exposeInMainWorld('letopBridge', {";
+  const vcMarker = "contextBridge.exposeInMainWorld('vcBridge', {";
+  const letopStart = preloadJs.indexOf(letopMarker);
+  const vcStart = preloadJs.indexOf(vcMarker);
+  assert.ok(letopStart >= 0 && vcStart > letopStart);
+  const letopBlock = preloadJs.slice(letopStart, vcStart);
+  for (const method of [
+    'oneClickSetup',
+    'getZeroTouchStatus',
+    'saveZeroTouchSecrets',
+    'launchRemoteDesktop',
+    'provisionRemoteRustDesk',
+  ]) {
+    assert.ok(letopBlock.includes(`${method}:`), `letopBridge debe exponer ${method}`);
+  }
+
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const helperPos = mainJs.indexOf('function extractLivePresencePrinters()');
+  const regPos = mainJs.indexOf('function registerIpcHandlers()');
+  assert.ok(helperPos >= 0 && regPos > helperPos, 'extractLivePresencePrinters debe declararse antes de registerIpcHandlers()');
+});

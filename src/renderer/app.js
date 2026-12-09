@@ -112,6 +112,7 @@
     vaultRustdeskPassInput: document.getElementById('vaultRustdeskPassInput'),
     saveVaultSecretsBtn: document.getElementById('saveVaultSecretsBtn'),
     vaultStatusPill: document.getElementById('vaultStatusPill'),
+    vaultFeedbackText: document.getElementById('vaultFeedbackText'),
     oneClickSetupPcBtn: document.getElementById('oneClickSetupPcBtn'),
     migrateTailnetBtn: document.getElementById('migrateTailnetBtn'),
     oneClickIncludeRustdeskCheckbox: document.getElementById('oneClickIncludeRustdeskCheckbox'),
@@ -6933,10 +6934,16 @@
 
   async function refreshZeroTouchVaultStatus() {
     if (!els.vaultStatusPill || !window.letopBridge?.getZeroTouchStatus) return;
-    const res = await window.letopBridge.getZeroTouchStatus().catch(() => null);
+    const res = await window.letopBridge.getZeroTouchStatus().catch((err) => ({
+      ok: false,
+      message: err?.message || 'Error consultando Supabase Vault.',
+    }));
     if (!res?.ok) {
       els.vaultStatusPill.className = 'pill pill-neutral';
       els.vaultStatusPill.textContent = 'Sin conexión Vault';
+      if (els.vaultFeedbackText && res?.message) {
+        els.vaultFeedbackText.textContent = res.message;
+      }
       return;
     }
     if (els.vaultSmbUserInput && !els.vaultSmbUserInput.value && res.smbUsername) {
@@ -6946,6 +6953,9 @@
     const rdOk = Boolean(res.hasRustdeskPassword);
     els.vaultStatusPill.className = smbOk && rdOk ? 'pill pill-success' : (smbOk || rdOk ? 'pill pill-amber' : 'pill pill-neutral');
     els.vaultStatusPill.textContent = `SMB ${smbOk ? '✓' : '—'} · RustDesk ${rdOk ? '✓' : '—'}`;
+    if (els.vaultFeedbackText && res.updatedAt) {
+      els.vaultFeedbackText.textContent = `Última actualización Vault: ${formatTime(res.updatedAt)}`;
+    }
   }
 
   const REMOTE_SCRIPT_PRESETS = {
@@ -7443,27 +7453,41 @@
     });
     els.zeroTouchVaultForm?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!window.letopBridge?.saveZeroTouchSecrets) return;
+      if (!window.letopBridge?.saveZeroTouchSecrets) {
+        const msg = 'La API local saveZeroTouchSecrets no está disponible; reinicia la app tras actualizar.';
+        if (els.vaultFeedbackText) els.vaultFeedbackText.textContent = msg;
+        showToast(msg, 'error');
+        return;
+      }
       const smbUsername = els.vaultSmbUserInput?.value?.trim() || '';
       const smbPassword = els.vaultSmbPassInput?.value || '';
       const rustdeskPassword = els.vaultRustdeskPassInput?.value || '';
       if (!smbUsername && !smbPassword && !rustdeskPassword) {
-        showToast('Ingresa al menos un usuario SMB o una contraseña para guardar en Vault.', 'error');
+        const msg = 'Ingresa al menos un usuario SMB o una contraseña para guardar en Vault.';
+        if (els.vaultFeedbackText) els.vaultFeedbackText.textContent = msg;
+        showToast(msg, 'error');
         return;
       }
       if (els.saveVaultSecretsBtn) els.saveVaultSecretsBtn.disabled = true;
+      if (els.vaultFeedbackText) els.vaultFeedbackText.textContent = 'Guardando en Bóveda...';
       try {
         const res = await window.letopBridge.saveZeroTouchSecrets({
           smbUsername,
           smbPassword,
           rustdeskPassword,
         });
+        const msg = res?.message || (res?.ok ? 'Guardado en Bóveda.' : 'No se pudo guardar.');
+        if (els.vaultFeedbackText) els.vaultFeedbackText.textContent = msg;
         if (res?.ok) {
           if (els.vaultSmbPassInput) els.vaultSmbPassInput.value = '';
           if (els.vaultRustdeskPassInput) els.vaultRustdeskPassInput.value = '';
           void refreshZeroTouchVaultStatus();
         }
-        showToast(res?.message || (res?.ok ? 'Guardado en Bóveda.' : 'No se pudo guardar.'), res?.ok ? 'success' : 'error');
+        showToast(msg, res?.ok ? 'success' : 'error');
+      } catch (error) {
+        const msg = error?.message || 'Error inesperado guardando en Bóveda.';
+        if (els.vaultFeedbackText) els.vaultFeedbackText.textContent = msg;
+        showToast(msg, 'error');
       } finally {
         if (els.saveVaultSecretsBtn) els.saveVaultSecretsBtn.disabled = false;
       }

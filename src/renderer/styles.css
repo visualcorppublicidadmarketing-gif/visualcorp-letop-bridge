@@ -1329,6 +1329,9 @@ code {
 }
 
 .toast-banner {
+  position: sticky;
+  top: 10px;
+  z-index: 60;
   padding: 10px 14px;
   border-radius: 12px;
   font-size: 12.5px;

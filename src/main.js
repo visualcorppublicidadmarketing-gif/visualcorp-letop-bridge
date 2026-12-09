@@ -8696,6 +8696,48 @@ function bootstrap() {
     };
   }
 
+  function extractLivePresencePrinters() {
+    if (!realtimeChannel || typeof realtimeChannel.presenceState !== 'function') return [];
+    const stateMap = realtimeChannel.presenceState() || {};
+    const byTargetId = new Map();
+    for (const [presenceKey, entries] of Object.entries(stateMap)) {
+      const list = Array.isArray(entries) ? entries : [];
+      for (const rawEntry of list) {
+        if (!rawEntry || typeof rawEntry !== 'object') continue;
+        if (rawEntry.role && rawEntry.role !== 'bridge') continue;
+        const deviceId = String(rawEntry.deviceId || presenceKey || '').trim();
+        const machineName = String(rawEntry.machineName || rawEntry.deviceName || '').trim();
+        const bridgeVersion = String(rawEntry.appVersion || '').trim();
+        const targetList = Array.isArray(rawEntry.targets) && rawEntry.targets.length
+          ? rawEntry.targets
+          : (rawEntry.targetId ? [rawEntry] : []);
+        for (const t of targetList) {
+          if (!t || !t.targetId) continue;
+          const tele = t.telemetry && typeof t.telemetry === 'object' ? t.telemetry : {};
+          byTargetId.set(String(t.targetId), {
+            targetId: String(t.targetId),
+            printerId: String(t.printerId || ''),
+            deviceId,
+            printerName: String(t.printerName || rawEntry.printerName || 'Impresora'),
+            machineName,
+            bridgeVersion,
+            targetProcessName: String(t.targetProcessName || t.processName || ''),
+            appRunning: Boolean(t.appRunning ?? t.letopRunning),
+            uipiBlocked: Boolean(t.uipiBlocked),
+            status: String(t.status || rawEntry.status || 'ready'),
+            activeJobTitle: String(tele.activeJobTitle || t.letopWindowTitle || t.letopTitle || ''),
+            progressPercent: typeof tele.progressPercent === 'number' ? tele.progressPercent : null,
+            detectedStatusText: String(tele.detectedStatusText || ''),
+            activeAlert: t.activeAlert || null,
+            updatedAt: String(t.updatedAt || rawEntry.updatedAt || new Date().toISOString()),
+            livePresence: true,
+          });
+        }
+      }
+    }
+    return Array.from(byTargetId.values());
+  }
+
   function registerIpcHandlers() {
     ipcMain.handle('bridge:get-daily-print-log', async () => {
       try {
@@ -11229,48 +11271,6 @@ function bootstrap() {
         return { ok: false, message: error.message };
       }
     });
-
-    function extractLivePresencePrinters() {
-      if (!realtimeChannel || typeof realtimeChannel.presenceState !== 'function') return [];
-      const stateMap = realtimeChannel.presenceState() || {};
-      const byTargetId = new Map();
-      for (const [presenceKey, entries] of Object.entries(stateMap)) {
-        const list = Array.isArray(entries) ? entries : [];
-        for (const rawEntry of list) {
-          if (!rawEntry || typeof rawEntry !== 'object') continue;
-          if (rawEntry.role && rawEntry.role !== 'bridge') continue;
-          const deviceId = String(rawEntry.deviceId || presenceKey || '').trim();
-          const machineName = String(rawEntry.machineName || rawEntry.deviceName || '').trim();
-          const bridgeVersion = String(rawEntry.appVersion || '').trim();
-          const targetList = Array.isArray(rawEntry.targets) && rawEntry.targets.length
-            ? rawEntry.targets
-            : (rawEntry.targetId ? [rawEntry] : []);
-          for (const t of targetList) {
-            if (!t || !t.targetId) continue;
-            const tele = t.telemetry && typeof t.telemetry === 'object' ? t.telemetry : {};
-            byTargetId.set(String(t.targetId), {
-              targetId: String(t.targetId),
-              printerId: String(t.printerId || ''),
-              deviceId,
-              printerName: String(t.printerName || rawEntry.printerName || 'Impresora'),
-              machineName,
-              bridgeVersion,
-              targetProcessName: String(t.targetProcessName || t.processName || ''),
-              appRunning: Boolean(t.appRunning ?? t.letopRunning),
-              uipiBlocked: Boolean(t.uipiBlocked),
-              status: String(t.status || rawEntry.status || 'ready'),
-              activeJobTitle: String(tele.activeJobTitle || t.letopWindowTitle || t.letopTitle || ''),
-              progressPercent: typeof tele.progressPercent === 'number' ? tele.progressPercent : null,
-              detectedStatusText: String(tele.detectedStatusText || ''),
-              activeAlert: t.activeAlert || null,
-              updatedAt: String(t.updatedAt || rawEntry.updatedAt || new Date().toISOString()),
-              livePresence: true,
-            });
-          }
-        }
-      }
-      return Array.from(byTargetId.values());
-    }
 
     ipcMain.handle('bridge:get-admin-fleet-overview', async () => {
       try {
