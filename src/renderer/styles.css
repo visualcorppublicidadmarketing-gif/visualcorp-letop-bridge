@@ -3214,3 +3214,239 @@ code {
   border: 1px solid var(--glass-border);
   background: var(--glass-soft);
 }
+
+/* Fase A: Trazabilidad POS + Preflight */
+.art-tag-pill.is-pos-order {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  cursor: pointer;
+}
+
+.art-tag-pill.is-pos-paid {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.art-tag-pill.is-pos-partial {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.art-tag-pill.is-pos-unpaid {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.art-tag-pill.is-preflight-warn {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+/* Fase B & C: POS embebido, Suite Admin y Consola Remota */
+.suite-embed-pane.active {
+  min-height: calc(100vh - 44px);
+}
+
+.suite-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.suite-subnav .btn.is-active {
+  background: linear-gradient(135deg, rgba(0, 158, 226, 0.28), rgba(229, 0, 126, 0.24));
+  border-color: rgba(0, 158, 226, 0.55);
+  color: #ffffff;
+}
+
+.suite-embed-host {
+  flex: 1 1 560px;
+  min-height: 540px;
+  min-width: 0;
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: rgba(7, 9, 15, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.suite-embed-placeholder {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 20px;
+  text-align: center;
+}
+
+.pos-orders-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pos-order-chip {
+  flex: 1 1 250px;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.pos-order-chip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pos-order-chip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.admin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.03);
+  min-width: 0;
+}
+
+.admin-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.admin-kpi-value {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.admin-kpi-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.remote-console-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+.remote-console-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.025);
+  min-width: 0;
+}
+
+.remote-preset-bar,
+.form-row-inline,
+.remote-console-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.form-row-inline > .field-group {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.remote-script-textarea {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.remote-history-head {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.remote-script-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.remote-script-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(7, 9, 15, 0.65);
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.remote-script-output {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 90px;
+  overflow-y: auto;
+}
+
+.fleet-assign-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+}

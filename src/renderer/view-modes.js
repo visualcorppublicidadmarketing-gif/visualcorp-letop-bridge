@@ -6,7 +6,9 @@
       views: [
         'control',
         'art-queue',
+        'pos-suite',
         'fleet-tower',
+        'admin-suite',
         'daily-print',
         'marketing',
         'macros',
@@ -25,7 +27,7 @@
     taller: {
       label: 'Taller',
       defaultView: 'daily-print',
-      views: ['daily-print', 'art-queue', 'control', 'maintenance', 'network', 'hardware', 'settings'],
+      views: ['daily-print', 'art-queue', 'pos-suite', 'control', 'maintenance', 'network', 'hardware', 'settings'],
     },
     inventario: {
       label: 'Inventario',
@@ -48,7 +50,7 @@
     {
       id: 'operacion',
       label: 'Operación e Impresión',
-      views: ['control', 'art-queue', 'fleet-tower', 'daily-print', 'macros', 'telemetry', 'maintenance'],
+      views: ['control', 'art-queue', 'pos-suite', 'fleet-tower', 'admin-suite', 'daily-print', 'macros', 'telemetry', 'maintenance'],
     },
     {
       id: 'equipo-red',

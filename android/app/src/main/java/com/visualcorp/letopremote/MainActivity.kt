@@ -2493,9 +2493,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             if (artAdvisorFilter.isNotBlank() && !item.advisorName.equals(artAdvisorFilter, ignoreCase = true)) return@filter false
             if (q.isNotBlank()) {
                 val hay = listOf(
-                    item.fileName, item.jobTitle, item.materialLabel, item.advisorName,
+                    item.fileName, item.jobTitle, item.orderCode, item.customerName,
+                    item.paymentStatus, item.materialLabel, item.advisorName,
                     item.designerName, item.printedFolder, item.deliveryTimeText,
-                    item.finishTags.joinToString(" ")
+                    item.finishTags.joinToString(" "), item.preflightWarnings.joinToString(" ")
                 ).joinToString(" ").lowercase(Locale.ROOT)
                 if (!hay.contains(q)) return@filter false
             }
@@ -2595,11 +2596,20 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             textSize = 12f
             setPadding(0, 16, 0, 0)
             text = listOfNotNull(
+                item.orderCode.takeIf { it.isNotBlank() }?.let { "Orden: #$it" },
+                item.customerName.takeIf { it.isNotBlank() }?.let { "Cliente: $it" },
+                when (item.paymentStatus) {
+                    "paid" -> "POS Pagado"
+                    "partial" -> "Abono · Debe \$${String.format(Locale.US, "%.2f", item.saleBalance ?: 0.0)}"
+                    "unpaid" -> "Sin abono · \$${String.format(Locale.US, "%.2f", item.saleBalance ?: 0.0)}"
+                    else -> null
+                },
                 item.fileName,
                 item.materialLabel.ifBlank { null },
                 if (item.widthCm != null && item.heightCm != null) "${item.widthCm}×${item.heightCm} cm (${item.copies}V)" else null,
                 item.advisorName.takeIf { it.isNotBlank() }?.let { "Asesor: $it" },
-                item.printedFolder.takeIf { it.isNotBlank() }?.let { "Carpeta: $it" }
+                item.printedFolder.takeIf { it.isNotBlank() }?.let { "Carpeta: $it" },
+                item.preflightWarnings.takeIf { it.isNotEmpty() }?.joinToString(" · ") { "⚠ $it" }
             ).joinToString("\n")
         }
         container.addView(iv)
@@ -2655,6 +2665,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
                 textSize = 11.5f
                 text = listOfNotNull(
+                    item.orderCode.takeIf { it.isNotBlank() }?.let { "#$it" },
+                    item.customerName.ifBlank { null },
                     item.materialLabel.ifBlank { item.materialCode.uppercase().ifBlank { "Sin material" } },
                     if (item.widthCm != null && item.heightCm != null) "${item.widthCm}×${item.heightCm}cm (${item.copies}V)" else null,
                     item.advisorName.takeIf { it.isNotBlank() }?.let { "Asesor: $it" }
@@ -2668,7 +2680,14 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     item.waitingMinutes() >= 240L -> "🟠 Esperando ${item.waitingLabel()}"
                     else -> "⏱ ${item.waitingLabel()}"
                 }
-                val extra = (item.finishTags + listOfNotNull(item.deliveryTimeText.takeIf { it.isNotBlank() }?.let { "Entrega $it" }))
+                val payLabel = when (item.paymentStatus) {
+                    "paid" -> "Pagado"
+                    "partial" -> "Debe \$${String.format(Locale.US, "%.2f", item.saleBalance ?: 0.0)}"
+                    "unpaid" -> "Sin abono"
+                    else -> null
+                }
+                val warnLabel = item.preflightWarnings.firstOrNull()?.let { "⚠ $it" }
+                val extra = (listOfNotNull(payLabel, warnLabel) + item.finishTags + listOfNotNull(item.deliveryTimeText.takeIf { it.isNotBlank() }?.let { "Entrega $it" }))
                     .joinToString(" · ")
                 text = if (extra.isNotBlank()) "$badge · $extra" else badge
                 setTextColor(
@@ -2727,6 +2746,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             }
             val tvSub = TextView(this).apply {
                 text = listOfNotNull(
+                    item.orderCode.takeIf { it.isNotBlank() }?.let { "#$it" },
                     item.materialCode.uppercase().ifBlank { null },
                     item.advisorName.ifBlank { null },
                     if (item.isPrinted()) "Impreso" else if (item.isUrgent) "URG" else item.waitingLabel()
@@ -2781,7 +2801,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 }
             }
             row.addView(iv)
-            row.addView(makeCol(item.jobTitle.ifBlank { item.fileName }, 140))
+            val titleTxt = listOfNotNull(
+                item.orderCode.takeIf { it.isNotBlank() }?.let { "#$it" },
+                item.jobTitle.ifBlank { item.fileName },
+                item.customerName.ifBlank { null }
+            ).joinToString(" · ")
+            row.addView(makeCol(titleTxt, 160))
             row.addView(makeCol(item.materialLabel.ifBlank { item.materialCode.uppercase() }, 110))
             row.addView(makeCol(if (item.widthCm != null && item.heightCm != null) "${item.widthCm}×${item.heightCm} (${item.copies}V)" else "—", 95))
             row.addView(makeCol(item.advisorName.ifBlank { "—" }, 75))

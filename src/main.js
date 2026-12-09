@@ -6,7 +6,7 @@ const electronModule = (() => {
     return null;
   }
 })();
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification, desktopCapturer } = electronModule || {};
+const { app, BrowserWindow, WebContentsView, clipboard, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification, desktopCapturer } = electronModule || {};
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -11274,7 +11274,7 @@ function bootstrap() {
         const [devicesRes, targetsRes, telemetryRes] = await Promise.all([
           supabaseClient
             .from('printer_controller_devices')
-            .select('id,device_type,display_name,status,last_seen_at')
+            .select('id,device_type,display_name,assigned_person,assigned_area,station_role,status,last_seen_at')
             .eq('organization_id', config.organizationId)
             .eq('branch_id', config.branchId)
             .eq('status', 'active'),
@@ -11401,6 +11401,9 @@ function bootstrap() {
           return {
             deviceId: dev.id,
             displayName: dev.display_name || tel.hostname || 'PC Taller',
+            assignedPerson: dev.assigned_person || '',
+            assignedArea: dev.assigned_area || '',
+            stationRole: dev.station_role || '',
             hostname: tel.hostname || dev.display_name || '',
             lanIp: tel.lan_ip || '',
             tailscaleIp: tel.tailscale_ip || '',
@@ -11471,6 +11474,322 @@ function bootstrap() {
         }
         appendLog('info', `Torre Admin: orden "${actionKey}" enviada a ${deviceId.slice(0, 8)}.`);
         return { ok: true, commandId, message: `Orden "${actionKey}" enviada a la cola de ejecución.` };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    const SUITE_EMBED_ORIGIN = 'https://visualcorp-suite.vercel.app';
+    let suiteEmbedView = null;
+    let suiteEmbedAttached = false;
+    let lastSuiteRoute = '';
+
+    const isAllowedSuiteEmbedUrl = (targetUrl) => {
+      try {
+        const u = new URL(targetUrl);
+        if (u.protocol !== 'https:') return false;
+        const h = u.hostname.toLowerCase();
+        return (
+          h === 'visualcorp-suite.vercel.app' ||
+          h === 'accounts.google.com' ||
+          h.endsWith('.supabase.co') ||
+          h.endsWith('.googleusercontent.com') ||
+          h.endsWith('.gstatic.com') ||
+          h.endsWith('.googleapis.com')
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    const ensureSuiteEmbedView = () => {
+      if (suiteEmbedView || !WebContentsView || !mainWindow || mainWindow.isDestroyed()) return suiteEmbedView;
+      suiteEmbedView = new WebContentsView({
+        webPreferences: {
+          partition: 'persist:vc-suite-web',
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      suiteEmbedView.webContents.setWindowOpenHandler(({ url }) => {
+        if (isAllowedSuiteEmbedUrl(url)) {
+          void suiteEmbedView.webContents.loadURL(url);
+        } else if (url.startsWith('https://')) {
+          void shell.openExternal(url);
+        }
+        return { action: 'deny' };
+      });
+      suiteEmbedView.webContents.on('will-navigate', (event, targetUrl) => {
+        if (!isAllowedSuiteEmbedUrl(targetUrl)) {
+          event.preventDefault();
+          if (targetUrl.startsWith('https://')) void shell.openExternal(targetUrl);
+        }
+      });
+      mainWindow.once('closed', () => {
+        try {
+          if (suiteEmbedView && !suiteEmbedView.webContents?.isDestroyed()) {
+            suiteEmbedView.webContents.close();
+          }
+        } catch {}
+        suiteEmbedView = null;
+        suiteEmbedAttached = false;
+      });
+      return suiteEmbedView;
+    };
+
+    ipcMain.handle('bridge:suite-view-show', async (_event, payload = {}) => {
+      try {
+        if (!WebContentsView || !mainWindow || mainWindow.isDestroyed() || !mainWindow.contentView) {
+          return { ok: false, message: 'Vista integrada no disponible en esta versión.' };
+        }
+        const rawRoute = String(payload?.route || '/operaciones/pos').trim();
+        const cleanRoute = rawRoute.startsWith('/') ? rawRoute : `/${rawRoute}`;
+        const view = ensureSuiteEmbedView();
+        if (!view) return { ok: false, message: 'No se pudo inicializar vista web.' };
+        if (!suiteEmbedAttached) {
+          mainWindow.contentView.addChildView(view);
+          suiteEmbedAttached = true;
+        }
+        const b = payload?.bounds || {};
+        const x = Math.max(0, Math.round(Number(b.x || 0)));
+        const y = Math.max(0, Math.round(Number(b.y || 0)));
+        const width = Math.max(120, Math.round(Number(b.width || 600)));
+        const height = Math.max(120, Math.round(Number(b.height || 400)));
+        view.setBounds({ x, y, width, height });
+        const targetUrl = `${SUITE_EMBED_ORIGIN}${cleanRoute}`;
+        if (lastSuiteRoute !== cleanRoute) {
+          lastSuiteRoute = cleanRoute;
+          await view.webContents.loadURL(targetUrl);
+        }
+        return { ok: true, url: targetUrl };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:suite-view-hide', async () => {
+      try {
+        if (suiteEmbedView && suiteEmbedAttached && mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView) {
+          mainWindow.contentView.removeChildView(suiteEmbedView);
+          suiteEmbedAttached = false;
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    });
+
+    ipcMain.handle('bridge:suite-view-reload', async () => {
+      try {
+        if (suiteEmbedView && !suiteEmbedView.webContents.isDestroyed()) {
+          suiteEmbedView.webContents.reloadIgnoringCache();
+        }
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:copy-text', async (_event, text) => {
+      try {
+        const clean = String(text || '');
+        if (!clipboard || !clean) return { ok: false };
+        clipboard.writeText(clean);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-get-pos-orders', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId)) {
+          return { ok: false, message: 'Empareja primero con Visual Corp Suite.', orders: [] };
+        }
+        const { data, error } = await supabaseClient.rpc('get_pos_recent_orders_for_bridge', {
+          p_organization_id: config.organizationId,
+          p_branch_id: isUuid(config.branchId) ? config.branchId : null,
+          p_limit: Math.min(50, Math.max(5, Number(payload?.limit || 20))),
+        });
+        if (error) return { ok: false, message: error.message, orders: [] };
+        return { ok: true, orders: Array.isArray(data?.orders) ? data.orders : [] };
+      } catch (error) {
+        return { ok: false, message: error.message, orders: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:print-pos-ticket-silent', async (_event, order = {}) => {
+      try {
+        const saleCode = String(order?.sale_code || order?.order_code || '').trim();
+        if (!saleCode) return { ok: false, message: 'Código de venta requerido.' };
+        const customer = String(order?.customer_name || 'Consumidor Final').trim();
+        const total = Number(order?.total || 0).toFixed(2);
+        const paid = Number(order?.paid_amount || 0).toFixed(2);
+        const bal = Number(order?.balance_due || 0).toFixed(2);
+        const lines = String(order?.lines_summary || '').trim();
+        const subtitle = [
+          `Cliente: ${customer}`,
+          `Total: $${total} · Abonado: $${paid} · Saldo: $${bal}`,
+          lines ? `Detalle: ${lines.slice(0, 140)}` : '',
+          order?.advisor_name ? `Asesor: ${order.advisor_name}` : '',
+        ].filter(Boolean).join(' | ');
+        return await printTicketSilently({
+          order_code: saleCode,
+          title: order?.urgent_backorder ? `URGENTE · ${customer}` : customer,
+          subtitle,
+          qr_url: `https://visualcorp-suite.vercel.app/seguimiento?orden=${encodeURIComponent(saleCode)}`,
+          copies: Math.min(4, Math.max(1, Number(order?.copies || 1))),
+        });
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-get-executive-summary', async () => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId)) {
+          return { ok: false, message: 'Sin conexión a Supabase.' };
+        }
+        const { data, error } = await supabaseClient.rpc('get_admin_executive_summary_for_bridge', {
+          p_organization_id: config.organizationId,
+          p_branch_id: isUuid(config.branchId) ? config.branchId : null,
+        });
+        if (error) return { ok: false, message: error.message };
+        return data || { ok: true };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-dispatch-remote-script', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const targetDeviceId = String(payload?.targetDeviceId || '').trim();
+        const shellType = String(payload?.shell || 'powershell').trim().toLowerCase() === 'cmd' ? 'cmd' : 'powershell';
+        const title = String(payload?.title || 'Comando remoto Admin').trim().slice(0, 120);
+        const scriptBody = String(payload?.scriptBody || '').trim();
+        if (!scriptBody || scriptBody.length > 16000) {
+          return { ok: false, message: 'El script no puede estar vacío ni superar 16,000 caracteres.' };
+        }
+        const { data: userData } = await supabaseClient.auth.getUser();
+        const userId = userData?.user?.id || '';
+        if (!isUuid(userId)) {
+          return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar scripts.' };
+        }
+        let targetIds = [];
+        if (targetDeviceId === 'ALL') {
+          const { data: devs } = await supabaseClient
+            .from('printer_controller_devices')
+            .select('id')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .eq('device_type', 'windows_bridge')
+            .eq('status', 'active')
+            .is('revoked_at', null);
+          targetIds = (devs || []).map((d) => d.id).filter(isUuid);
+        } else if (isUuid(targetDeviceId)) {
+          targetIds = [targetDeviceId];
+        }
+        if (!targetIds.length) {
+          return { ok: false, message: 'Selecciona al menos una PC destino válida.' };
+        }
+        const rows = targetIds.map((devId) => ({
+          organization_id: config.organizationId,
+          branch_id: config.branchId,
+          target_device_id: devId,
+          title,
+          shell: shellType,
+          script_body: scriptBody,
+          run_as_admin: true,
+          timeout_seconds: 120,
+          status: 'pending',
+          requested_by: userId,
+          requested_by_name: config.operatorName || userData?.user?.email || 'Admin Control',
+        }));
+        const { error } = await supabaseClient.from('fleet_remote_scripts').insert(rows);
+        if (error) {
+          return {
+            ok: false,
+            message: /policy|permission|rls/i.test(error.message || '')
+              ? 'Tu sesión actual no tiene permisos Admin para ejecutar scripts remotos.'
+              : error.message,
+          };
+        }
+        appendLog('info', `Consola Admin: "${title}" (${shellType}) enviado a ${targetIds.length} PC(s).`);
+        return { ok: true, count: targetIds.length, message: `Script "${title}" enviado a ${targetIds.length} PC(s).` };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-list-remote-scripts', async () => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, scripts: [] };
+        }
+        const { data, error } = await supabaseClient
+          .from('fleet_remote_scripts')
+          .select('id,target_device_id,title,shell,status,exit_code,stdout_log,stderr_log,requested_by_name,created_at,finished_at')
+          .eq('organization_id', config.organizationId)
+          .eq('branch_id', config.branchId)
+          .order('created_at', { ascending: false })
+          .limit(12);
+        if (error) return { ok: false, message: error.message, scripts: [] };
+        return { ok: true, scripts: Array.isArray(data) ? data : [] };
+      } catch (error) {
+        return { ok: false, message: error.message, scripts: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-dispatch-package', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const targetDeviceId = String(payload?.targetDeviceId || '').trim();
+        const packageId = String(payload?.packageId || '').trim();
+        const resolvedPkg = resolveApprovedPackage(packageId);
+        if (!resolvedPkg) return { ok: false, message: 'Paquete no permitido en catálogo.' };
+        if (!isUuid(targetDeviceId)) return { ok: false, message: 'Selecciona una PC destino.' };
+        const { data: userData } = await supabaseClient.auth.getUser();
+        const userId = userData?.user?.id || '';
+        if (!isUuid(userId)) {
+          return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar instaladores.' };
+        }
+        const { error } = await supabaseClient.from('fleet_package_requests').insert({
+          organization_id: config.organizationId,
+          branch_id: config.branchId,
+          target_device_id: targetDeviceId,
+          package_id: resolvedPkg.id,
+          status: 'queued',
+          requested_by: userId,
+        });
+        if (error) return { ok: false, message: error.message };
+        appendLog('info', `Torre Admin: instalación de ${resolvedPkg.name} enviada a ${targetDeviceId.slice(0, 8)}.`);
+        return { ok: true, message: `Instalación de ${resolvedPkg.name} enviada a la PC destino.` };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-update-device-assignment', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient) return { ok: false, message: 'Sin conexión a Supabase.' };
+        const { data, error } = await supabaseClient.rpc('update_printer_device_assignment', {
+          p_device_id: String(payload?.deviceId || '').trim(),
+          p_display_name: payload?.displayName ?? null,
+          p_assigned_person: payload?.assignedPerson ?? null,
+          p_assigned_area: payload?.assignedArea ?? null,
+          p_station_role: payload?.stationRole ?? null,
+        });
+        if (error) return { ok: false, message: error.message };
+        if (data && data.ok === false) {
+          return { ok: false, message: data.error || 'No se pudo actualizar la asignación.' };
+        }
+        return { ok: true, ...(data || {}) };
       } catch (error) {
         return { ok: false, message: error.message };
       }

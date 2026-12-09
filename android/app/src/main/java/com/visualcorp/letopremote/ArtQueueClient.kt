@@ -47,6 +47,12 @@ data class ArtQueueItem(
     val thumbPath: String,
     val workerHostname: String,
     val lastError: String,
+    val orderCode: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val paymentStatus: String = "",
+    val saleBalance: Double? = null,
+    val preflightWarnings: List<String> = emptyList(),
 ) {
     fun isPrinted(): Boolean = status == "printed"
     fun waitingMinutes(nowMs: Long = System.currentTimeMillis()): Long {
@@ -167,7 +173,7 @@ object ArtQueueClient {
             val httpUrl = "$urlBase/rest/v1/fleet_art_queue".toHttpUrlOrNull()?.newBuilder()
                 ?.addQueryParameter(
                     "select",
-                    "id,queue_date,file_key,file_name,file_ext,file_size_bytes,detected_at,printed_at,printed_folder,material_code,material_label,job_title,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,source_hostname,is_urgent,delivery_time_text,finish_tags,status,thumb_path,worker_hostname,last_error"
+                    "id,queue_date,file_key,file_name,file_ext,file_size_bytes,detected_at,printed_at,printed_folder,material_code,material_label,job_title,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,source_hostname,is_urgent,delivery_time_text,finish_tags,status,thumb_path,worker_hostname,last_error,order_code,customer_name,customer_phone,payment_status,sale_balance,preflight_warnings"
                 )
                 ?.addQueryParameter("organization_id", "eq.$orgId")
                 ?.addQueryParameter("branch_id", "eq.$branchId")
@@ -207,6 +213,14 @@ object ArtQueueClient {
                                 if (s.isNotEmpty()) finishes.add(s)
                             }
                         }
+                        val preWarnings = mutableListOf<String>()
+                        val wArr = o.optJSONArray("preflight_warnings")
+                        if (wArr != null) {
+                            for (j in 0 until wArr.length()) {
+                                val s = wArr.optString(j, "").trim()
+                                if (s.isNotEmpty()) preWarnings.add(s)
+                            }
+                        }
                         list.add(
                             ArtQueueItem(
                                 id = o.optString("id", ""),
@@ -235,6 +249,12 @@ object ArtQueueClient {
                                 thumbPath = o.optString("thumb_path", ""),
                                 workerHostname = o.optString("worker_hostname", ""),
                                 lastError = o.optString("last_error", ""),
+                                orderCode = o.optString("order_code", ""),
+                                customerName = o.optString("customer_name", ""),
+                                customerPhone = o.optString("customer_phone", ""),
+                                paymentStatus = o.optString("payment_status", ""),
+                                saleBalance = if (o.isNull("sale_balance")) null else o.optDouble("sale_balance"),
+                                preflightWarnings = preWarnings,
                             )
                         )
                     }

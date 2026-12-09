@@ -87,6 +87,25 @@
     fleetPlaySelectedBtn: document.getElementById('fleetPlaySelectedBtn'),
     fleetCancelSelectedBtn: document.getElementById('fleetCancelSelectedBtn'),
     fleetTowerGrid: document.getElementById('fleetTowerGrid'),
+    adminExecSummaryGrid: document.getElementById('adminExecSummaryGrid'),
+    adminExecRefreshBtn: document.getElementById('adminExecRefreshBtn'),
+    remoteScriptTargetSelect: document.getElementById('remoteScriptTargetSelect'),
+    remoteScriptShellSelect: document.getElementById('remoteScriptShellSelect'),
+    remoteScriptTitleInput: document.getElementById('remoteScriptTitleInput'),
+    remoteScriptBodyInput: document.getElementById('remoteScriptBodyInput'),
+    remoteScriptRunBtn: document.getElementById('remoteScriptRunBtn'),
+    remoteScriptStatusText: document.getElementById('remoteScriptStatusText'),
+    remoteScriptRefreshBtn: document.getElementById('remoteScriptRefreshBtn'),
+    remoteScriptHistoryList: document.getElementById('remoteScriptHistoryList'),
+    pkgDispatchTargetSelect: document.getElementById('pkgDispatchTargetSelect'),
+    pkgDispatchSelect: document.getElementById('pkgDispatchSelect'),
+    pkgDispatchRunBtn: document.getElementById('pkgDispatchRunBtn'),
+    posSuiteEmbedHost: document.getElementById('posSuiteEmbedHost'),
+    posRecentOrdersStrip: document.getElementById('posRecentOrdersStrip'),
+    posSuiteOrdersRefreshBtn: document.getElementById('posSuiteOrdersRefreshBtn'),
+    posSuiteReloadBtn: document.getElementById('posSuiteReloadBtn'),
+    adminSuiteEmbedHost: document.getElementById('adminSuiteEmbedHost'),
+    adminSuiteReloadBtn: document.getElementById('adminSuiteReloadBtn'),
     viewPanes: Array.from(document.querySelectorAll('.view-pane')),
     navAlertDot: document.getElementById('navAlertDot'),
     navMaintDot: document.getElementById('navMaintDot'),
@@ -596,6 +615,10 @@
   let autoCaptureInFlight = false;
   let qtSelectedIcon = 'zap';
   let qtSelectedColor = 'cyan';
+  let activePosSuiteRoute = '/operaciones/pos';
+  let activeAdminSuiteRoute = '/operaciones/finanzas';
+  let suiteEmbedResizeObserver = null;
+  let suiteEmbedSyncRaf = null;
   let operatorLocked = (() => {
     try {
       return localStorage.getItem('vc_operator_locked') === '1';
@@ -730,6 +753,7 @@
       renderActiveView(appState, { forceForms: false });
       applyOperatorLockUI();
     }
+    requestAnimationFrame(() => void syncDockedSuiteEmbed());
   }
 
   function setStatusChip(el, textEl, tone, text) {
@@ -1964,6 +1988,11 @@
     if (!state) return;
     if (activeView === 'art-queue') {
       void refreshArtQueue({ scanNow: false });
+    } else if (activeView === 'pos-suite') {
+      void refreshPosRecentOrders();
+      void syncDockedSuiteEmbed();
+    } else if (activeView === 'admin-suite') {
+      void syncDockedSuiteEmbed();
     } else if (activeView === 'fleet-tower') {
       void refreshFleetTower();
     } else if (activeView === 'macros') {
@@ -5405,6 +5434,13 @@
         item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
         item.copies > 1 ? `${item.copies}V` : null,
         item.totalSqm ? `${item.totalSqm} m²` : null,
+        item.orderCode ? `Orden ${item.orderCode}` : null,
+        item.customerName ? `Cliente: ${item.customerName}` : null,
+        item.paymentStatus === 'paid'
+          ? 'POS Pagado'
+          : (item.paymentStatus === 'partial'
+            ? `Abono (Debe $${Number(item.saleBalance || 0).toFixed(2)})`
+            : (item.paymentStatus === 'unpaid' ? `Sin abono ($${Number(item.saleBalance || 0).toFixed(2)})` : null)),
         item.advisorName ? `Asesor: ${item.advisorName}` : null,
         item.designerName ? `Diseño: ${item.designerName}` : null,
         formatBytesCompact(item.sizeBytes),
@@ -5538,15 +5574,28 @@
     return thumbBtn;
   }
 
+  function buildArtWhatsAppUrl(phone, item) {
+    const digits = String(phone || '').replace(/[^\d]/g, '');
+    if (!digits) return '';
+    const e164 = digits.startsWith('0') && digits.length === 10
+      ? `593${digits.slice(1)}`
+      : (digits.length === 9 ? `593${digits}` : digits);
+    const msg = encodeURIComponent(
+      `Hola ${item.customerName || ''}, te saludamos de Visual Corp sobre tu orden ${item.orderCode || item.jobTitle || ''}.`
+    );
+    return `https://wa.me/${e164}?text=${msg}`;
+  }
+
   function buildArtTagsRow(item) {
     const tagsRow = document.createElement('div');
     tagsRow.className = 'art-tags-row';
     const addPill = (text, cls = '') => {
-      if (!text) return;
+      if (!text) return null;
       const t = document.createElement('span');
       t.className = cls ? `art-tag-pill ${cls}` : 'art-tag-pill';
       t.textContent = text;
       tagsRow.appendChild(t);
+      return t;
     };
 
     if (item.status === 'printed') {
@@ -5557,6 +5606,27 @@
       addPill(`Rezagado · ${item.waitingLabel || '+24h'}`, 'is-urgent');
     } else if (item.agingLevel === 'critical' || item.agingLevel === 'attention') {
       addPill(`Esperando · ${item.waitingLabel}`, 'is-overdue');
+    }
+
+    if (item.orderCode) {
+      const codePill = addPill(`#${item.orderCode}`, 'is-pos-order');
+      if (codePill) {
+        codePill.title = 'Clic para copiar código de orden POS';
+        codePill.addEventListener('click', async () => {
+          await window.letopBridge?.copyText?.(item.orderCode);
+          showToast(`Código ${item.orderCode} copiado.`, 'success');
+        });
+      }
+    }
+    if (item.customerName) {
+      addPill(`Cliente: ${item.customerName}`);
+    }
+    if (item.paymentStatus === 'paid') {
+      addPill('POS Pagado', 'is-pos-paid');
+    } else if (item.paymentStatus === 'partial') {
+      addPill(`Abono · Debe $${Number(item.saleBalance || 0).toFixed(2)}`, 'is-pos-partial');
+    } else if (item.paymentStatus === 'unpaid') {
+      addPill(`Sin abono · $${Number(item.saleBalance || 0).toFixed(2)}`, 'is-pos-unpaid');
     }
 
     if (item.materialLabel || item.materialCode) {
@@ -5571,6 +5641,9 @@
     }
     if (item.tiffMeta?.colorSpace || item.tiffMeta?.dpiX) {
       addPill([item.tiffMeta.colorSpace, item.tiffMeta.dpiX ? `${item.tiffMeta.dpiX} DPI` : null].filter(Boolean).join(' · '));
+    }
+    for (const warn of Array.isArray(item.preflightWarnings) ? item.preflightWarnings.slice(0, 3) : []) {
+      addPill(`⚠ ${warn}`, 'is-preflight-warn');
     }
     return tagsRow;
   }
@@ -5730,6 +5803,18 @@
         actions.appendChild(retryBtn);
       }
 
+      if (item.customerPhone && window.letopBridge?.openExternal) {
+        const waBtn = document.createElement('button');
+        waBtn.type = 'button';
+        waBtn.className = 'btn btn-ghost btn-sm';
+        waBtn.textContent = 'WhatsApp';
+        waBtn.addEventListener('click', () => {
+          const waUrl = buildArtWhatsAppUrl(item.customerPhone, item);
+          if (waUrl) void window.letopBridge.openExternal(waUrl);
+        });
+        actions.appendChild(waBtn);
+      }
+
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'btn btn-ghost btn-sm';
@@ -5801,7 +5886,12 @@
       tdJob.appendChild(strong);
       const fname = document.createElement('div');
       fname.className = 'art-card-sub';
-      fname.textContent = `${item.fileName} · ${formatBytesCompact(item.sizeBytes)}`;
+      fname.textContent = [
+        item.orderCode ? `#${item.orderCode}` : null,
+        item.customerName || null,
+        item.fileName,
+        formatBytesCompact(item.sizeBytes),
+      ].filter(Boolean).join(' · ');
       tdJob.appendChild(fname);
       tr.appendChild(tdJob);
 
@@ -5960,12 +6050,16 @@
         const hay = [
           item.fileName,
           item.jobTitle,
+          item.orderCode,
+          item.customerName,
+          item.paymentStatus,
           item.advisorName,
           item.designerName,
           item.sourceHostname,
           item.materialLabel,
           item.printedFolder,
           item.deliveryTimeText,
+          ...(item.preflightWarnings || []),
           ...(item.finishTags || []),
           ...(item.tags || []),
         ].join(' ').toLowerCase();
@@ -6482,7 +6576,11 @@
     // 3. Panel de mando principal de la impresora seleccionada
     renderFleetSelectedControls();
 
-    // 4. Resumen de estaciones PC (diseño, oficina, impresión)
+    // 4. Resumen de estaciones PC (diseño, oficina, impresión) + asignación inline
+    populateAdminPackageAndTargetSelects(nodes);
+    void refreshAdminExecutiveSummary();
+    void refreshRemoteScriptsHistory();
+
     if (!nodes.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-box';
@@ -6505,6 +6603,8 @@
       const sub = document.createElement('div');
       sub.className = 'art-card-sub';
       sub.textContent = [
+        node.assignedPerson ? `Persona: ${node.assignedPerson}` : null,
+        node.assignedArea ? `Área: ${node.assignedArea}` : null,
         node.lanIp ? `LAN ${node.lanIp}` : null,
         node.tailscaleIp ? `TS ${node.tailscaleIp}` : null,
         node.bridgeVersion ? `v${node.bridgeVersion}` : null,
@@ -6533,9 +6633,365 @@
         metricsRow.appendChild(chip);
       }
       card.appendChild(metricsRow);
+
+      if (node.deviceId && window.letopBridge?.updateDeviceAssignment) {
+        const assignForm = document.createElement('form');
+        assignForm.className = 'fleet-assign-form';
+
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.className = 'input input-compact';
+        nameInput.placeholder = 'Nombre PC';
+        nameInput.value = node.displayName || node.hostname || '';
+
+        const personInput = document.createElement('input');
+        personInput.type = 'text';
+        personInput.className = 'input input-compact';
+        personInput.placeholder = 'Persona asignada';
+        personInput.value = node.assignedPerson || '';
+
+        const areaInput = document.createElement('input');
+        areaInput.type = 'text';
+        areaInput.className = 'input input-compact';
+        areaInput.placeholder = 'Área (Ventas, Diseño...)';
+        areaInput.value = node.assignedArea || '';
+
+        const roleSelect = document.createElement('select');
+        roleSelect.className = 'input select-input input-compact';
+        const rolesMap = appState?.pcUsageRoles || {
+          impresion_rip: 'Impresión / RIP',
+          diseno_oficina: 'Diseño / Oficina',
+          ventas_pos: 'Ventas / POS',
+          taller_produccion: 'Taller / Producción',
+          admin_marketing: 'Admin / Marketing',
+        };
+        for (const [rKey, rLabel] of Object.entries(rolesMap)) {
+          const opt = document.createElement('option');
+          opt.value = rKey;
+          opt.textContent = rLabel;
+          if ((node.stationRole || '') === rKey) opt.selected = true;
+          roleSelect.appendChild(opt);
+        }
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'submit';
+        saveBtn.className = 'btn btn-ghost btn-sm';
+        saveBtn.textContent = 'Guardar asignación';
+
+        assignForm.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          saveBtn.disabled = true;
+          try {
+            const upd = await window.letopBridge.updateDeviceAssignment({
+              deviceId: node.deviceId,
+              displayName: nameInput.value.trim(),
+              assignedPerson: personInput.value.trim(),
+              assignedArea: areaInput.value.trim(),
+              stationRole: roleSelect.value,
+            });
+            showToast(upd?.message || (upd?.ok ? 'Asignación actualizada.' : 'No se pudo guardar.'), upd?.ok ? 'success' : 'error');
+            if (upd?.ok) void refreshFleetTower();
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+
+        assignForm.appendChild(nameInput);
+        assignForm.appendChild(personInput);
+        assignForm.appendChild(areaInput);
+        assignForm.appendChild(roleSelect);
+        assignForm.appendChild(saveBtn);
+        card.appendChild(assignForm);
+      }
+
       frag.appendChild(card);
     }
     els.fleetTowerGrid.replaceChildren(frag);
+  }
+
+  const REMOTE_SCRIPT_PRESETS = {
+    mouse: {
+      shell: 'powershell',
+      title: 'Reparar Mouse / USB y HID',
+      body: 'Get-PnpDevice -Class Mouse,HIDClass | Where-Object { $_.Status -ne "OK" } | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Get-PnpDevice -Class Mouse,HIDClass | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; pnputil /scan-devices',
+    },
+    optimize: {
+      shell: 'powershell',
+      title: 'Limpiar temporales y optimizar memoria',
+      body: 'Remove-Item "$env:TEMP\\*" -Recurse -Force -ErrorAction SilentlyContinue; ipconfig /flushdns; [System.GC]::Collect(); Get-PSDrive C | Select-Object Name,@{N="LibreGB";E={[math]::Round($_.Free/1GB,2)}}',
+    },
+    smb: {
+      shell: 'powershell',
+      title: 'Reconectar discos SMB y Tailscale',
+      body: 'tailscale status; net use; Test-NetConnection -ComputerName 100.108.44.121 -Port 445',
+    },
+    spooler: {
+      shell: 'powershell',
+      title: 'Reiniciar cola de impresión (Spooler)',
+      body: 'Restart-Service -Name Spooler -Force; Get-Service Spooler | Format-Table Name,Status -AutoSize',
+    },
+    procs: {
+      shell: 'powershell',
+      title: 'Top procesos por CPU y RAM',
+      body: 'Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 Name,Id,@{N="RAM_MB";E={[math]::Round($_.WorkingSet64/1MB,1)}},@{N="CPU_s";E={[math]::Round($_.CPU,1)}} | Format-Table -AutoSize',
+    },
+  };
+
+  function hasAnyModalOpen() {
+    return Array.from(document.querySelectorAll('.modal-overlay')).some(
+      (el) => !el.classList.contains('hidden')
+    );
+  }
+
+  async function syncDockedSuiteEmbed() {
+    if (!window.letopBridge?.showSuiteEmbed || !window.letopBridge?.hideSuiteEmbed) return;
+    const isPos = activeView === 'pos-suite';
+    const isAdmin = activeView === 'admin-suite';
+    if ((!isPos && !isAdmin) || hasAnyModalOpen()) {
+      await window.letopBridge.hideSuiteEmbed().catch(() => null);
+      return;
+    }
+    const hostEl = isPos ? els.posSuiteEmbedHost : els.adminSuiteEmbedHost;
+    if (!hostEl) return;
+    const rect = hostEl.getBoundingClientRect();
+    if (rect.width < 120 || rect.height < 120) return;
+    await window.letopBridge.showSuiteEmbed({
+      route: isPos ? activePosSuiteRoute : activeAdminSuiteRoute,
+      bounds: {
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+    }).catch(() => null);
+  }
+
+  function scheduleDockedSuiteEmbedSync() {
+    if (suiteEmbedSyncRaf) cancelAnimationFrame(suiteEmbedSyncRaf);
+    suiteEmbedSyncRaf = requestAnimationFrame(() => {
+      suiteEmbedSyncRaf = null;
+      void syncDockedSuiteEmbed();
+    });
+  }
+
+  async function refreshPosRecentOrders() {
+    if (!els.posRecentOrdersStrip || !window.letopBridge?.getAdminPosOrders) return;
+    const res = await window.letopBridge.getAdminPosOrders({ limit: 8 });
+    const orders = Array.isArray(res?.orders) ? res.orders : [];
+    if (!res?.ok || !orders.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = res?.message || 'Aún no hay órdenes POS recientes en esta sucursal.';
+      els.posRecentOrdersStrip.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const order of orders) {
+      const card = document.createElement('article');
+      card.className = 'pos-order-chip';
+
+      const head = document.createElement('div');
+      head.className = 'pos-order-chip-head';
+      const codeEl = document.createElement('strong');
+      codeEl.textContent = order.sale_code || 'SIN-ID';
+      const statusEl = document.createElement('span');
+      const pStatus = String(order.payment_status || 'unpaid');
+      statusEl.className = pStatus === 'paid' ? 'pill pill-success' : (pStatus === 'partial' ? 'pill pill-amber' : 'pill pill-danger');
+      statusEl.textContent = pStatus === 'paid'
+        ? `Pagado $${Number(order.total || 0).toFixed(2)}`
+        : `Debe $${Number(order.balance_due || 0).toFixed(2)}`;
+      head.appendChild(codeEl);
+      head.appendChild(statusEl);
+      card.appendChild(head);
+
+      const cust = document.createElement('div');
+      cust.className = 'art-card-sub';
+      cust.textContent = [
+        order.customer_name || 'Consumidor final',
+        order.advisor_name ? `Asesor: ${order.advisor_name}` : null,
+        order.urgent_backorder ? 'URGENTE' : null,
+      ].filter(Boolean).join(' · ');
+      card.appendChild(cust);
+
+      if (order.lines_summary) {
+        const lines = document.createElement('div');
+        lines.className = 'meta-muted';
+        lines.textContent = order.lines_summary;
+        card.appendChild(lines);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'pos-order-chip-actions';
+
+      const qrBtn = document.createElement('button');
+      qrBtn.type = 'button';
+      qrBtn.className = 'btn btn-primary btn-sm';
+      qrBtn.textContent = 'Ticket QR';
+      qrBtn.addEventListener('click', async () => {
+        qrBtn.disabled = true;
+        try {
+          const pr = await window.letopBridge.printPosTicketSilent(order);
+          showToast(pr?.message || (pr?.ok ? 'Ticket QR enviado a impresora.' : 'No se pudo imprimir.'), pr?.ok ? 'success' : 'error');
+        } finally {
+          qrBtn.disabled = false;
+        }
+      });
+
+      const tplBtn = document.createElement('button');
+      tplBtn.type = 'button';
+      tplBtn.className = 'btn btn-ghost btn-sm';
+      tplBtn.textContent = 'Copiar plantilla Diseño';
+      tplBtn.addEventListener('click', async () => {
+        const custUpper = String(order.customer_name || 'CLIENTE').trim().toUpperCase().slice(0, 28);
+        const tpl = `VN ${order.sale_code || ''} ${custUpper}`.replace(/\s+/g, ' ').trim();
+        await window.letopBridge?.copyText?.(tpl);
+        showToast(`Copiado: ${tpl}`, 'success');
+      });
+
+      actions.appendChild(qrBtn);
+      actions.appendChild(tplBtn);
+      card.appendChild(actions);
+      frag.appendChild(card);
+    }
+    els.posRecentOrdersStrip.replaceChildren(frag);
+  }
+
+  async function refreshAdminExecutiveSummary() {
+    if (!els.adminExecSummaryGrid || !window.letopBridge?.getAdminExecutiveSummary) return;
+    const res = await window.letopBridge.getAdminExecutiveSummary();
+    if (!res?.ok) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = res?.message || 'Sin resumen ejecutivo disponible.';
+      els.adminExecSummaryGrid.replaceChildren(empty);
+      return;
+    }
+
+    const cards = [
+      { label: 'Ventas hoy', value: String(res.salesCount ?? 0), sub: `Total facturado $${Number(res.salesTotal || 0).toFixed(2)}` },
+      { label: 'Cobrado hoy', value: `$${Number(res.paidToday || 0).toFixed(2)}`, sub: `${res.openCashSessions ?? 0} caja(s) abiertas` },
+      { label: 'Artes pendientes', value: String(res.artPending ?? 0), sub: `${res.artUrgent ?? 0} urgentes · ${res.artPrinted7d ?? 0} impresos 7d` },
+      { label: 'PCs en línea', value: String(res.onlinePcs ?? 0), sub: 'Estaciones conectadas ahora' },
+    ];
+    const frag = document.createDocumentFragment();
+    for (const c of cards) {
+      const box = document.createElement('div');
+      box.className = 'admin-kpi-card';
+      const lbl = document.createElement('span');
+      lbl.className = 'admin-kpi-label';
+      lbl.textContent = c.label;
+      const val = document.createElement('strong');
+      val.className = 'admin-kpi-value';
+      val.textContent = c.value;
+      const sub = document.createElement('span');
+      sub.className = 'admin-kpi-sub';
+      sub.textContent = c.sub;
+      box.appendChild(lbl);
+      box.appendChild(val);
+      box.appendChild(sub);
+      frag.appendChild(box);
+    }
+    els.adminExecSummaryGrid.replaceChildren(frag);
+  }
+
+  function populateAdminPackageAndTargetSelects(nodes = []) {
+    if (els.remoteScriptTargetSelect) {
+      const prev = els.remoteScriptTargetSelect.value || 'ALL';
+      const frag = document.createDocumentFragment();
+      const allOpt = document.createElement('option');
+      allOpt.value = 'ALL';
+      allOpt.textContent = 'Todas las PCs en línea';
+      frag.appendChild(allOpt);
+      for (const n of nodes) {
+        if (!n.deviceId) continue;
+        const opt = document.createElement('option');
+        opt.value = n.deviceId;
+        opt.textContent = `${n.displayName || n.hostname || n.deviceId}${n.assignedPerson ? ` · ${n.assignedPerson}` : ''}${n.online ? '' : ' (offline)'}`;
+        frag.appendChild(opt);
+      }
+      els.remoteScriptTargetSelect.replaceChildren(frag);
+      if (Array.from(els.remoteScriptTargetSelect.options).some((o) => o.value === prev)) {
+        els.remoteScriptTargetSelect.value = prev;
+      }
+    }
+    if (els.pkgDispatchTargetSelect) {
+      const prev = els.pkgDispatchTargetSelect.value || '';
+      const frag = document.createDocumentFragment();
+      for (const n of nodes) {
+        if (!n.deviceId) continue;
+        const opt = document.createElement('option');
+        opt.value = n.deviceId;
+        opt.textContent = `${n.displayName || n.hostname || n.deviceId}${n.assignedPerson ? ` · ${n.assignedPerson}` : ''}`;
+        frag.appendChild(opt);
+      }
+      els.pkgDispatchTargetSelect.replaceChildren(frag);
+      if (prev && Array.from(els.pkgDispatchTargetSelect.options).some((o) => o.value === prev)) {
+        els.pkgDispatchTargetSelect.value = prev;
+      }
+    }
+    if (els.pkgDispatchSelect) {
+      const pkgs = Array.isArray(appState?.approvedPackages) ? appState.approvedPackages : [];
+      const prev = els.pkgDispatchSelect.value || '';
+      const frag = document.createDocumentFragment();
+      for (const p of pkgs) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = `${p.name} (${p.category})`;
+        frag.appendChild(opt);
+      }
+      els.pkgDispatchSelect.replaceChildren(frag);
+      if (prev && Array.from(els.pkgDispatchSelect.options).some((o) => o.value === prev)) {
+        els.pkgDispatchSelect.value = prev;
+      }
+    }
+  }
+
+  async function refreshRemoteScriptsHistory() {
+    if (!els.remoteScriptHistoryList || !window.letopBridge?.listAdminRemoteScripts) return;
+    const res = await window.letopBridge.listAdminRemoteScripts();
+    const scripts = Array.isArray(res?.scripts) ? res.scripts : [];
+    if (!res?.ok || !scripts.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = 'Sin scripts remotos registrados aún.';
+      els.remoteScriptHistoryList.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const s of scripts) {
+      const row = document.createElement('div');
+      row.className = 'remote-script-item';
+      const head = document.createElement('div');
+      head.className = 'pos-order-chip-head';
+      const title = document.createElement('strong');
+      title.textContent = `${s.title || s.shell || 'Script'} (${String(s.shell || 'ps').toUpperCase()})`;
+      const pill = document.createElement('span');
+      const st = String(s.status || 'pending');
+      pill.className = st === 'succeeded' || st === 'done'
+        ? 'pill pill-success'
+        : (st === 'failed' || st === 'error' ? 'pill pill-danger' : 'pill pill-amber');
+      pill.textContent = s.exit_code !== null && s.exit_code !== undefined ? `${st} · exit ${s.exit_code}` : st;
+      head.appendChild(title);
+      head.appendChild(pill);
+      row.appendChild(head);
+
+      const meta = document.createElement('span');
+      meta.className = 'meta-muted';
+      meta.textContent = `${s.target_device_id === 'ALL' ? 'Todas las PCs' : `PC: ${s.target_device_id}`} · ${formatTime(s.created_at)}`;
+      row.appendChild(meta);
+
+      const outText = [s.stdout_log, s.stderr_log].filter(Boolean).join('\n').trim();
+      if (outText) {
+        const pre = document.createElement('pre');
+        pre.className = 'remote-script-output';
+        pre.textContent = outText.slice(0, 1200);
+        row.appendChild(pre);
+      }
+      frag.appendChild(row);
+    }
+    els.remoteScriptHistoryList.replaceChildren(frag);
   }
 
   function bindArtQueueAndFleetTowerEvents() {
@@ -6746,6 +7202,105 @@
     els.fleetTowerRefreshBtn?.addEventListener('click', () => {
       void refreshFleetTower();
     });
+    els.adminExecRefreshBtn?.addEventListener('click', () => {
+      void refreshAdminExecutiveSummary();
+    });
+    els.remoteScriptRefreshBtn?.addEventListener('click', () => {
+      void refreshRemoteScriptsHistory();
+    });
+    for (const btn of document.querySelectorAll('[data-remote-preset]')) {
+      btn.addEventListener('click', () => {
+        const preset = REMOTE_SCRIPT_PRESETS[btn.dataset.remotePreset];
+        if (!preset) return;
+        if (els.remoteScriptShellSelect) els.remoteScriptShellSelect.value = preset.shell;
+        if (els.remoteScriptTitleInput) els.remoteScriptTitleInput.value = preset.title;
+        if (els.remoteScriptBodyInput) els.remoteScriptBodyInput.value = preset.body;
+      });
+    }
+    els.remoteScriptRunBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.dispatchAdminRemoteScript) return;
+      const targetDeviceId = els.remoteScriptTargetSelect?.value || 'ALL';
+      const shell = els.remoteScriptShellSelect?.value === 'cmd' ? 'cmd' : 'powershell';
+      const title = els.remoteScriptTitleInput?.value?.trim() || 'Script Admin remoto';
+      const scriptBody = els.remoteScriptBodyInput?.value?.trim() || '';
+      if (!scriptBody) {
+        showToast('Escribe o elige un script antes de ejecutar.', 'error');
+        return;
+      }
+      els.remoteScriptRunBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.dispatchAdminRemoteScript({
+          targetDeviceId,
+          shell,
+          title,
+          scriptBody,
+        });
+        showToast(res?.message || (res?.ok ? 'Script encolado.' : 'Error al enviar script.'), res?.ok ? 'success' : 'error');
+        if (els.remoteScriptStatusText) els.remoteScriptStatusText.textContent = res?.message || '';
+        if (res?.ok) {
+          void refreshRemoteScriptsHistory();
+          setTimeout(() => void refreshRemoteScriptsHistory(), 3500);
+        }
+      } finally {
+        els.remoteScriptRunBtn.disabled = false;
+      }
+    });
+    els.pkgDispatchRunBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.dispatchAdminPackage) return;
+      const targetDeviceId = els.pkgDispatchTargetSelect?.value || '';
+      const packageId = els.pkgDispatchSelect?.value || '';
+      if (!targetDeviceId || !packageId) {
+        showToast('Selecciona una PC destino y un paquete aprobado.', 'error');
+        return;
+      }
+      els.pkgDispatchRunBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.dispatchAdminPackage({ targetDeviceId, packageId });
+        showToast(res?.message || (res?.ok ? 'Paquete enviado.' : 'Error al enviar paquete.'), res?.ok ? 'success' : 'error');
+      } finally {
+        els.pkgDispatchRunBtn.disabled = false;
+      }
+    });
+    els.posSuiteOrdersRefreshBtn?.addEventListener('click', () => {
+      void refreshPosRecentOrders();
+    });
+    els.posSuiteReloadBtn?.addEventListener('click', () => {
+      void window.letopBridge?.reloadSuiteEmbed?.();
+    });
+    els.adminSuiteReloadBtn?.addEventListener('click', () => {
+      void window.letopBridge?.reloadSuiteEmbed?.();
+    });
+    for (const btn of document.querySelectorAll('[data-pos-route]')) {
+      btn.addEventListener('click', () => {
+        activePosSuiteRoute = btn.dataset.posRoute || '/operaciones/pos';
+        for (const sibling of document.querySelectorAll('[data-pos-route]')) {
+          sibling.classList.toggle('is-active', sibling === btn);
+        }
+        void syncDockedSuiteEmbed();
+      });
+    }
+    for (const btn of document.querySelectorAll('[data-admin-route]')) {
+      btn.addEventListener('click', () => {
+        activeAdminSuiteRoute = btn.dataset.adminRoute || '/operaciones/finanzas';
+        for (const sibling of document.querySelectorAll('[data-admin-route]')) {
+          sibling.classList.toggle('is-active', sibling === btn);
+        }
+        void syncDockedSuiteEmbed();
+      });
+    }
+
+    if (typeof ResizeObserver === 'function') {
+      suiteEmbedResizeObserver = new ResizeObserver(() => scheduleDockedSuiteEmbedSync());
+      if (els.posSuiteEmbedHost) suiteEmbedResizeObserver.observe(els.posSuiteEmbedHost);
+      if (els.adminSuiteEmbedHost) suiteEmbedResizeObserver.observe(els.adminSuiteEmbedHost);
+    }
+    window.addEventListener('resize', scheduleDockedSuiteEmbedSync);
+    if (typeof MutationObserver === 'function') {
+      const modalObs = new MutationObserver(() => scheduleDockedSuiteEmbedSync());
+      for (const modalEl of document.querySelectorAll('.modal-overlay')) {
+        modalObs.observe(modalEl, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
     els.fleetPingSelectedBtn?.addEventListener('click', () => {
       void sendSelectedFleetAction('ping', els.fleetPingSelectedBtn);
     });

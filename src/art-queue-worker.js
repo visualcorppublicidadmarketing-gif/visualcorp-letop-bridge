@@ -5,6 +5,7 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const {
   getLocalQueueDateKey,
+  evaluateArtPreflight,
   parseArtFilename,
   computeArtAging,
   resolveOriginTags,
@@ -847,6 +848,7 @@ function createArtQueueService({
     const fileDateKey = getLocalQueueDateKey(new Date(file.mtimeMs || Date.now()));
     const fileKey = computeArtFileKey(file.fileName, file.sizeBytes, file.mtimeMs);
     const detectedAtIso = new Date(file.birthtimeMs || file.mtimeMs || Date.now()).toISOString();
+    const preflightWarnings = evaluateArtPreflight(parsed, tiffMeta, file.sizeBytes);
 
     return {
       fileKey,
@@ -858,6 +860,15 @@ function createArtQueueService({
       sizeBytes: file.sizeBytes,
       mtimeAt: new Date(file.mtimeMs || Date.now()).toISOString(),
       detectedAt: detectedAtIso,
+      orderCode: parsed.orderCode || '',
+      saleId: null,
+      customerName: '',
+      customerPhone: '',
+      paymentStatus: '',
+      saleTotal: null,
+      salePaid: null,
+      saleBalance: null,
+      preflightWarnings,
       materialCode: parsed.materialCode,
       materialLabel: parsed.materialLabel,
       jobTitle: parsed.jobTitle,
@@ -1035,6 +1046,8 @@ function createArtQueueService({
       source_hostname: item.sourceHostname || '',
       source_owner: item.sourceOwner || '',
       tags: item.tags || [],
+      order_code: item.orderCode || '',
+      preflight_warnings: item.preflightWarnings || [],
       is_urgent: Boolean(item.isUrgent),
       delivery_time_text: item.deliveryTimeText || '',
       finish_tags: item.finishTags || [],
@@ -1056,6 +1069,30 @@ function createArtQueueService({
         lastSyncError = error.message || 'No se pudo sincronizar cola de artes.';
       } else {
         lastSyncError = '';
+      }
+
+      // Enlazar códigos de compra POS detectados con public.sales
+      const codesToLink = items.filter((i) => i.orderCode);
+      if (codesToLink.length) {
+        try {
+          const { data: unlinkedRows } = await sb
+            .from('fleet_art_queue')
+            .select('id')
+            .eq('organization_id', organizationId)
+            .eq('branch_id', branchId)
+            .neq('order_code', '')
+            .is('sale_id', null)
+            .limit(20);
+          for (const ur of unlinkedRows || []) {
+            try {
+              await sb.rpc('sync_art_queue_pos_link', { p_art_queue_id: ur.id });
+            } catch {
+              // Ignore link errors per row
+            }
+          }
+        } catch {
+          // Non-fatal POS link sweep
+        }
       }
     }
 
@@ -1408,6 +1445,15 @@ function createArtQueueService({
         sourceHostname: row.source_hostname,
         sourceOwner: row.source_owner,
         tags: Array.isArray(row.tags) ? row.tags : [],
+        orderCode: row.order_code || '',
+        saleId: row.sale_id || null,
+        customerName: row.customer_name || '',
+        customerPhone: row.customer_phone || '',
+        paymentStatus: row.payment_status || '',
+        saleTotal: row.sale_total !== null && row.sale_total !== undefined ? Number(row.sale_total) : null,
+        salePaid: row.sale_paid !== null && row.sale_paid !== undefined ? Number(row.sale_paid) : null,
+        saleBalance: row.sale_balance !== null && row.sale_balance !== undefined ? Number(row.sale_balance) : null,
+        preflightWarnings: Array.isArray(row.preflight_warnings) ? row.preflight_warnings : [],
         isUrgent: Boolean(row.is_urgent),
         deliveryTimeText: row.delivery_time_text || '',
         finishTags: Array.isArray(row.finish_tags) ? row.finish_tags : [],

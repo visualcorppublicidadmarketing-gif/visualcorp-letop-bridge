@@ -141,6 +141,14 @@ const STALE_RIP_EXTENSIONS = new Set(['.prt', '.tif', '.tiff']);
 function extractOrderCodeFromFilename(filename) {
   const clean = String(filename || '').trim();
   if (!clean) return null;
+  const vcFull = clean.match(/(?:^|[^A-Za-z0-9])(VC[-_\s]?\d{6}[-_\s]?[A-Za-z0-9]{4,8})(?=[^A-Za-z0-9]|$)/i);
+  if (vcFull) {
+    return vcFull[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);
+  }
+  const vcShort = clean.match(/(?:^|[^A-Za-z0-9])(VC[-_\s]?[A-Za-z0-9]{4,8})(?=[^A-Za-z0-9]|$)/i);
+  if (vcShort) {
+    return vcShort[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);
+  }
   const match = clean.match(/(?:^|[^A-Za-z0-9])((?:ORD|VTA|VIS|GIGA|PED|COT|OT)[-_\s]?\d{2,6}(?:[-_]\d{1,6})?)(?=[^A-Za-z0-9]|$)/i);
   if (!match) return null;
   return match[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);

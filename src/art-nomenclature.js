@@ -278,6 +278,45 @@ function extractDeliveryTime(working) {
   return { deliveryTimeText, cleaned };
 }
 
+function extractPosOrderCode(fileName) {
+  const clean = String(fileName || '').trim();
+  if (!clean) return '';
+  const vcFull = clean.match(/(?:^|[^A-Za-z0-9])(VC[-_\s]?\d{6}[-_\s]?[A-Za-z0-9]{4,8})(?=[^A-Za-z0-9]|$)/i);
+  if (vcFull) {
+    return vcFull[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);
+  }
+  const vcShort = clean.match(/(?:^|[^A-Za-z0-9])(VC[-_\s]?[A-Za-z0-9]{4,8})(?=[^A-Za-z0-9]|$)/i);
+  if (vcShort) {
+    return vcShort[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);
+  }
+  const generic = clean.match(/(?:^|[^A-Za-z0-9])((?:ORD|VTA|VIS|GIGA|PED|COT|OT)[-_\s]?\d{2,6}(?:[-_][A-Za-z0-9]{1,8})?)(?=[^A-Za-z0-9]|$)/i);
+  if (generic) {
+    return generic[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 48);
+  }
+  return '';
+}
+
+function evaluateArtPreflight(parsed = {}, tiffMeta = {}, sizeBytes = 0) {
+  const warnings = [];
+  if (tiffMeta?.colorSpace === 'RGB') {
+    warnings.push('RGB detectado (recomendado CMYK)');
+  }
+  const dpi = Number(tiffMeta?.dpiX || 0);
+  if (dpi > 0 && dpi < 72) {
+    warnings.push(`Baja resolución (${dpi} DPI < 72)`);
+  }
+  const hasMeasure =
+    (Number(parsed?.widthCm) > 0 && Number(parsed?.heightCm) > 0) ||
+    (Number(tiffMeta?.realWidthCm) > 0 && Number(tiffMeta?.realHeightCm) > 0);
+  if (!hasMeasure) {
+    warnings.push('Sin medida en nombre ni TIFF');
+  }
+  if (Number(sizeBytes || 0) > 350 * 1024 * 1024) {
+    warnings.push('Archivo pesado (> 350 MB)');
+  }
+  return warnings;
+}
+
 /**
  * Intelligent parser for Visual Corp's real filename variations in NEW ARTES FINALES
  * plus strict convention: <material> <nombre> <ancho>x<alto> <asesor> (<N>V)
@@ -287,9 +326,16 @@ function parseArtFilename(fileName) {
   const ext = path.extname(rawName).toLowerCase();
   const stem = normalizeToken(path.basename(rawName, ext));
 
+  // 0. POS Order / Sale Code (e.g. VC-261028-381ED9, VTA-1042, ORD-204)
+  const orderCode = extractPosOrderCode(stem);
+
   // 1. Copies anywhere
   const copiesInfo = extractCopies(stem);
   let working = copiesInfo.cleaned;
+  if (orderCode) {
+    const esc = orderCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/-/g, '[-_\\s]?');
+    working = normalizeToken(working.replace(new RegExp(`\\b${esc}\\b`, 'i'), ' '));
+  }
 
   // 2. Urgency & Finishes detection
   const isUrgent = /\b(?:urgente|urgnte|urgent|urg|express|prioridad|hoy)\b/i.test(stem);
@@ -396,6 +442,7 @@ function parseArtFilename(fileName) {
     fileName: rawName,
     ext,
     stem,
+    orderCode,
     materialCode,
     materialLabel,
     jobTitle: jobTitle || stem,
@@ -500,6 +547,7 @@ function resolveOriginTags({
     if (clean && !tags.includes(clean)) tags.push(clean);
   };
 
+  if (p.orderCode) pushTag(p.orderCode);
   if (p.isUrgent) pushTag('URGENTE');
   if (p.materialCode) pushTag(p.materialCode.toUpperCase());
   if (p.materialLabel) pushTag(p.materialLabel);
@@ -622,6 +670,8 @@ module.exports = {
   MATERIAL_CODES,
   getLocalQueueDateKey,
   normalizeAdvisorAlias,
+  extractPosOrderCode,
+  evaluateArtPreflight,
   parseArtFilename,
   computeArtAging,
   matchPcRoleMapping,

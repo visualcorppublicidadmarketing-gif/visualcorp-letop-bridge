@@ -74,6 +74,14 @@
               <span id="navArtQueueBadge" class="pill pill-mono hidden">0</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="pos-suite" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <path d="M2 10h20M7 15h4M15 15h2" />
+              </svg>
+              <span>POS Ventas</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="fleet-tower" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="2" y="3" width="20" height="7" rx="2" />
@@ -81,6 +89,15 @@
                 <path d="M6 6.5h.01M6 17.5h.01M10 6.5h8M10 17.5h8" />
               </svg>
               <span>Torre de Control</span>
+            </button>
+
+            <button type="button" class="nav-item" data-view="admin-suite" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                <path d="M2 17l10 5 10-5" />
+                <path d="M2 12l10 5 10-5" />
+              </svg>
+              <span>Suite Admin</span>
             </button>
 
             <button id="togglePrinterToolsBtn" type="button" class="nav-printer-collapse-btn hidden" aria-expanded="false">
@@ -482,17 +499,172 @@
             </div>
           </div>
 
+          <!-- Resumen Ejecutivo Admin en vivo (POS + Cola de Artes + Flota) -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Resumen Ejecutivo de Sucursal</h2>
+                <p class="card-desc">Ventas de hoy, cajas abiertas, cola de producción y estaciones en línea.</p>
+              </div>
+              <button id="adminExecRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar resumen</button>
+            </div>
+            <div id="adminExecSummaryGrid" class="admin-kpi-grid">
+              <div class="empty-box">Cargando métricas ejecutivas...</div>
+            </div>
+          </div>
+
+          <!-- Consola Remota PowerShell / CMD + Paquetes WinGet -->
+          <div class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Consola Remota PowerShell / CMD y Paquetes</h2>
+                <p class="card-desc">Envía comandos de mantenimiento como Administrador o instala software aprobado en cualquier PC.</p>
+              </div>
+              <button id="remoteScriptRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar historial</button>
+            </div>
+
+            <div class="remote-console-grid">
+              <div class="remote-console-box">
+                <div class="remote-preset-bar">
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="mouse">Reparar Mouse / USB</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="optimize">Optimizar Windows</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="smb">Reparar Red / SMB</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="spooler">Reiniciar Spooler</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="procs">Top Procesos CPU/RAM</button>
+                </div>
+
+                <div class="form-row-inline">
+                  <label class="field-group">
+                    <span>PC destino</span>
+                    <select id="remoteScriptTargetSelect" class="input select-input input-compact">
+                      <option value="ALL">Todas las PCs en línea</option>
+                    </select>
+                  </label>
+                  <label class="field-group">
+                    <span>Consola</span>
+                    <select id="remoteScriptShellSelect" class="input select-input input-compact">
+                      <option value="powershell">PowerShell (Admin)</option>
+                      <option value="cmd">CMD (Admin)</option>
+                    </select>
+                  </label>
+                  <label class="field-group">
+                    <span>Título breve</span>
+                    <input id="remoteScriptTitleInput" type="text" class="input input-compact" placeholder="Ej. Reparar mouse y USB" maxlength="100" />
+                  </label>
+                </div>
+
+                <label class="field-group">
+                  <span>Script / comando a ejecutar</span>
+                  <textarea id="remoteScriptBodyInput" class="input remote-script-textarea" rows="4" placeholder="Escribe un script PowerShell o CMD..."></textarea>
+                </label>
+
+                <div class="remote-console-actions">
+                  <button id="remoteScriptRunBtn" type="button" class="btn btn-primary btn-sm">Ejecutar en PC destino</button>
+                  <span id="remoteScriptStatusText" class="meta-muted">Los scripts corren en segundo plano en la PC elegida y devuelven salida aquí.</span>
+                </div>
+              </div>
+
+              <div class="remote-console-box">
+                <h3 class="art-card-title">Instalador Remoto (WinGet)</h3>
+                <p class="card-desc">Despliega instaladores aprobados de Visual Corp sin tocar la PC del compañero.</p>
+                <div class="form-row-inline">
+                  <label class="field-group">
+                    <span>PC destino</span>
+                    <select id="pkgDispatchTargetSelect" class="input select-input input-compact"></select>
+                  </label>
+                  <label class="field-group">
+                    <span>Paquete aprobado</span>
+                    <select id="pkgDispatchSelect" class="input select-input input-compact"></select>
+                  </label>
+                </div>
+                <div class="remote-console-actions">
+                  <button id="pkgDispatchRunBtn" type="button" class="btn btn-cyan btn-sm">Enviar paquete</button>
+                </div>
+
+                <div class="remote-history-head">
+                  <strong>Historial reciente de ejecuciones remotas</strong>
+                </div>
+                <div id="remoteScriptHistoryList" class="remote-script-history">
+                  <div class="empty-box">Sin scripts ejecutados recientemente.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Estaciones de diseño / oficina (resumen PCs) -->
-          <details class="glass-card art-config-details">
+          <details class="glass-card art-config-details" open>
             <summary class="card-head art-config-summary">
               <div>
-                <h2>Estaciones PC de la sucursal (CPU / RAM / IP)</h2>
-                <p class="card-desc">Incluye estaciones de diseño sin impresora física conectada.</p>
+                <h2>Estaciones PC de la sucursal (Persona / Área / IP)</h2>
+                <p class="card-desc">Edita directamente quién usa cada computadora, su área y rol operativo.</p>
               </div>
               <span class="pill pill-neutral">Ver PCs ▾</span>
             </summary>
             <div id="fleetTowerGrid" class="fleet-tower-grid"></div>
           </details>
+        </section>
+
+        <!-- VIEW: POS VENTAS SUITE COMPLETO + TICKET QR -->
+        <section id="view-pos-suite" class="view-pane suite-embed-pane" role="tabpanel" aria-label="POS Ventas">
+          <header class="view-header">
+            <div>
+              <h1>POS Ventas · Visual Corp Suite</h1>
+              <p class="view-subtitle">Cobros, cotizaciones, apertura de caja, impresión térmica QR y código para Diseño</p>
+            </div>
+            <div class="header-actions">
+              <div class="suite-subnav" role="group" aria-label="Pantallas POS">
+                <button type="button" class="btn btn-ghost btn-sm is-active" data-pos-route="/operaciones/pos">POS Cobro</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pos-route="/operaciones/cotizador">Cotizador</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pos-route="/operaciones/cajas-abiertas">Cajas Abiertas</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pos-route="/operaciones/clientes">Clientes</button>
+              </div>
+              <button id="posSuiteOrdersRefreshBtn" type="button" class="btn btn-ghost btn-sm">Órdenes recientes</button>
+              <button id="posSuiteReloadBtn" type="button" class="btn btn-primary btn-sm">Recargar POS</button>
+            </div>
+          </header>
+
+          <details class="glass-card art-config-details" open>
+            <summary class="card-head art-config-summary">
+              <div>
+                <h2>Órdenes POS recientes → Ticket QR e ID para Diseño</h2>
+                <p class="card-desc">Imprime el ticket QR directo en impresora térmica sin diálogo o copia el prefijo exacto para nombrar el arte.</p>
+              </div>
+              <span class="pill pill-neutral">Ver órdenes ▾</span>
+            </summary>
+            <div id="posRecentOrdersStrip" class="pos-orders-strip">
+              <div class="empty-box">Cargando órdenes recientes del POS...</div>
+            </div>
+          </details>
+
+          <div id="posSuiteEmbedHost" class="suite-embed-host">
+            <div class="suite-embed-placeholder">Cargando Visual Corp Suite POS...</div>
+          </div>
+        </section>
+
+        <!-- VIEW: SUITE ADMIN COMPLETO -->
+        <section id="view-admin-suite" class="view-pane suite-embed-pane" role="tabpanel" aria-label="Suite Admin">
+          <header class="view-header">
+            <div>
+              <h1>Suite Admin · Finanzas, Inventario y Equipo</h1>
+              <p class="view-subtitle">Mismo panel administrativo completo de Visual Corp Suite integrado en escritorio</p>
+            </div>
+            <div class="header-actions">
+              <div class="suite-subnav" role="group" aria-label="Módulos Admin">
+                <button type="button" class="btn btn-ghost btn-sm is-active" data-admin-route="/operaciones/finanzas">Finanzas</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-admin-route="/operaciones/finanzas/resumen-diario">Resumen Diario</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-admin-route="/operaciones/inventario">Inventario</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-admin-route="/operaciones/personal">Personal</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-admin-route="/operaciones/equipo/usuarios">Equipo y Permisos</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-admin-route="/operaciones/coordinacion-trabajos">Coordinación</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-admin-route="/operaciones/cartelera-taller">Cartelera Taller</button>
+              </div>
+              <button id="adminSuiteReloadBtn" type="button" class="btn btn-primary btn-sm">Recargar vista</button>
+            </div>
+          </header>
+
+          <div id="adminSuiteEmbedHost" class="suite-embed-host">
+            <div class="suite-embed-placeholder">Cargando Visual Corp Suite Admin...</div>
+          </div>
         </section>
 
         <!-- VIEW 1: CONTROL -->
