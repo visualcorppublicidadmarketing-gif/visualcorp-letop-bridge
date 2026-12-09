@@ -5308,7 +5308,7 @@
     }
     if (typeof window.letopBridge.onArtQueueUpdate === 'function') {
       window.letopBridge.onArtQueueUpdate((snap) => {
-        if (!snap) return;
+        if (!snap || snap.ok === false) return;
         latestArtQueueSnap = snap;
         updateArtQueueBadge(snap);
         if (activeView === 'art-queue') {
@@ -6034,7 +6034,12 @@
     const snap = scanNow
       ? await window.letopBridge.scanArtQueueNow(opts)
       : await window.letopBridge.getArtQueue(opts);
-    if (snap) renderArtQueueView(snap);
+    if (!snap) return;
+    if (snap.ok === false) {
+      showToast(snap.message || 'No se pudo actualizar Cola de Artes.', 'error');
+      return;
+    }
+    renderArtQueueView(snap);
   }
 
   let pcIdentityPromptedThisSession = false;

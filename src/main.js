@@ -11165,22 +11165,25 @@ function bootstrap() {
         // Sync PC mappings to Supabase when authorized (manage role)
         if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId) && Array.isArray(payload.artQueuePcMappings)) {
           for (const m of nextMappings) {
-            await supabaseClient
-              .from('fleet_pc_roles_map')
-              .upsert(
-                {
-                  organization_id: config.organizationId,
-                  branch_id: config.branchId,
-                  hostname_pattern: m.hostnamePattern,
-                  designer_name: m.designerName,
-                  default_advisor_name: m.defaultAdvisorName,
-                  assignment_mode: m.assignmentMode,
-                  active: m.active,
-                  updated_at: new Date().toISOString(),
-                },
-                { onConflict: 'organization_id,branch_id,lower(hostname_pattern)' }
-              )
-              .catch(() => {});
+            try {
+              await supabaseClient
+                .from('fleet_pc_roles_map')
+                .upsert(
+                  {
+                    organization_id: config.organizationId,
+                    branch_id: config.branchId,
+                    hostname_pattern: m.hostnamePattern,
+                    designer_name: m.designerName,
+                    default_advisor_name: m.defaultAdvisorName,
+                    assignment_mode: m.assignmentMode,
+                    active: m.active,
+                    updated_at: new Date().toISOString(),
+                  },
+                  { onConflict: 'organization_id,branch_id,lower(hostname_pattern)' }
+                );
+            } catch {
+              // Ignore remote PC mapping sync errors
+            }
           }
         }
 

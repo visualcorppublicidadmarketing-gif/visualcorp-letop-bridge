@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -150,5 +151,13 @@ test('generateWebpThumbnail produces WebP from TIFF without returning skipped', 
     assert.ok(res.sizeBytes > 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('art-queue-worker and main do not chain .catch() onto Postgrest query builders', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  for (const rel of ['src/art-queue-worker.js', 'src/main.js']) {
+    const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    assert.equal(/\.(?:upsert|insert|update|delete)\([^;]*\)\s*\.catch\s*\(/.test(src), false, `${rel} must not call .catch() on Postgrest builder`);
   }
 });

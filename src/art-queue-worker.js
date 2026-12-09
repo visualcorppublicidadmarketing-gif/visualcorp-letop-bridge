@@ -1060,13 +1060,19 @@ function createArtQueueService({
     }
 
     if (printedItems.length) {
-      await sb
-        .from('fleet_art_queue')
-        .upsert(printedItems.slice(0, 80).map((i) => toRow(i, 'printed')), {
-          onConflict: 'organization_id,branch_id,queue_date,file_key',
-          ignoreDuplicates: true,
-        })
-        .catch(() => {});
+      try {
+        const { error: printedUpsertErr } = await sb
+          .from('fleet_art_queue')
+          .upsert(printedItems.slice(0, 80).map((i) => toRow(i, 'printed')), {
+            onConflict: 'organization_id,branch_id,queue_date,file_key',
+            ignoreDuplicates: true,
+          });
+        if (printedUpsertErr) {
+          appendLog('warn', `Historial impresos Cola de Artes: ${printedUpsertErr.message}`);
+        }
+      } catch (err) {
+        appendLog('warn', `Historial impresos Cola de Artes: ${err?.message || err}`);
+      }
     }
 
     // Detect unprinted items that left the root -> mark printed + notify assigned advisor
@@ -1156,7 +1162,11 @@ function createArtQueueService({
     if (!upErr) return { ok: true, sizeBytes: fileBuffer.length };
 
     // Retry once by removing first then inserting (avoids potential UPDATE RLS conflict during upsert)
-    await sb.storage.from('art-queue-thumbs').remove([storagePath]).catch(() => {});
+    try {
+      await sb.storage.from('art-queue-thumbs').remove([storagePath]);
+    } catch {
+      // Ignore pre-remove errors
+    }
     const { error: retryErr } = await sb.storage
       .from('art-queue-thumbs')
       .upload(storagePath, fileBuffer, { contentType, upsert: false });
@@ -1166,19 +1176,19 @@ function createArtQueueService({
   }
 
   async function claimAndProcessDistributedJob() {
-    if (workerBusy) return;
+    if (workerBusy) return false;
     const cfg = getConfig?.() || {};
-    if (cfg.artQueueWorkerEnabled === false) return;
-    if (!cfg.artQueueDirPath || !fs.existsSync(cfg.artQueueDirPath)) return;
+    if (cfg.artQueueWorkerEnabled === false) return false;
+    if (!cfg.artQueueDirPath || !fs.existsSync(cfg.artQueueDirPath)) return false;
 
     const sb = getSupabaseClient?.();
     const { organizationId, branchId, deviceId } = getDeviceIds?.() || {};
-    if (!sb || !organizationId || !branchId) return;
+    if (!sb || !organizationId || !branchId) return false;
 
     const metrics = getSystemMetrics?.() || {};
     const cpuPct = Number(metrics.cpuPercent || 0);
-    if (cpuPct >= 75) return;
-    if (isPrinterBusy?.() && cpuPct >= 45) return;
+    if (cpuPct >= 75) return false;
+    if (isPrinterBusy?.() && cpuPct >= 45) return false;
 
     workerBusy = true;
     try {
@@ -1193,7 +1203,7 @@ function createArtQueueService({
         p_max_concurrent_per_share: 2,
         p_lease_seconds: 180,
       });
-      if (claimErr || !Array.isArray(claimedRows) || !claimedRows.length) return;
+      if (claimErr || !Array.isArray(claimedRows) || !claimedRows.length) return false;
 
       const job = claimedRows[0];
       let sourcePath = path.join(cfg.artQueueDirPath, job.file_name);
@@ -1210,7 +1220,7 @@ function createArtQueueService({
             updated_at: new Date().toISOString(),
           })
           .eq('id', job.id);
-        return;
+        return true;
       }
 
       const { todayKey, dir } = ensureTodayCacheDir();
@@ -1270,8 +1280,10 @@ function createArtQueueService({
           updated_at: new Date().toISOString(),
         })
         .eq('id', job.id);
+      return true;
     } catch (err) {
       appendLog('warn', `Worker Cola de Artes: ${err?.message || err}`);
+      return false;
     } finally {
       workerBusy = false;
     }
@@ -1489,8 +1501,16 @@ function createArtQueueService({
         const sb = getSupabaseClient?.();
         const { organizationId, branchId } = getDeviceIds?.() || {};
         if (sb && organizationId && branchId) {
-          await syncDiscoveredToSupabase(snapshotResult);
-          await claimAndProcessDistributedJob();
+          try {
+            await syncDiscoveredToSupabase(snapshotResult);
+          } catch (syncErr) {
+            lastSyncError = syncErr?.message || 'Error sincronizando cola de artes.';
+            appendLog('warn', `Sync Cola de Artes: ${lastSyncError}`);
+          }
+          for (let pass = 0; pass < 3; pass += 1) {
+            const worked = await claimAndProcessDistributedJob();
+            if (!worked) break;
+          }
         } else {
           await processLocalFallbackThumbnails([
             ...snapshotResult.items,
