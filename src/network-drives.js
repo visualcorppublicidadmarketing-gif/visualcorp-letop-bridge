@@ -1134,10 +1134,11 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'Compartir carpetas SMB solo está disponible en Windows.' };
   }
-  const cleanFolder = String(folderPath || '').trim().replace(/[\\/]+$/, '');
-  if (!cleanFolder || /[;|&`"$<>\r\n]/.test(cleanFolder)) {
+  const trimmedFolder = String(folderPath || '').trim().replace(/\//g, '\\').replace(/\\+$/, '');
+  if (!trimmedFolder || /[;|&`"$<>\r\n]/.test(trimmedFolder)) {
     return { ok: false, message: 'Selecciona una carpeta local válida.' };
   }
+  const cleanFolder = /^[A-Za-z]:$/.test(trimmedFolder) ? `${trimmedFolder}\\` : trimmedFolder;
   try {
     const stat = fs.statSync(cleanFolder);
     if (!stat.isDirectory()) {
@@ -1147,7 +1148,14 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
     return { ok: false, message: 'La carpeta seleccionada no existe en esta PC.' };
   }
 
-  const rawShare = String(shareName || path.basename(cleanFolder) || 'VisualCorpShared').trim();
+  const folderBase = /^[A-Za-z]:\\?$/.test(cleanFolder)
+    ? `Disco_${cleanFolder[0].toUpperCase()}`
+    : (path.basename(cleanFolder) || 'VisualCorpShared');
+  const rawInputShare = String(shareName || '').trim();
+  const normalizedInputShare = /^[A-Za-z]:$/.test(rawInputShare)
+    ? `Disco_${rawInputShare[0].toUpperCase()}`
+    : rawInputShare;
+  const rawShare = normalizedInputShare || folderBase;
   const cleanShare = rawShare.replace(/[\\/:*?"<>|;&`$\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64);
   if (!cleanShare) {
     return { ok: false, message: 'Nombre de carpeta compartida inválido.' };
@@ -1181,8 +1189,17 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
     lastErr = String(err?.stderr || err?.message || '').trim();
     // Retry with elevation prompt when standard user lacks permission to create SMB shares
     if (/access|denied|denegado|privilege|privileg|administr/i.test(lastErr)) {
+      const errLogPath = path.join(os.tmpdir(), `vc-smb-share-${Date.now()}.err.txt`);
+      const elevatedPs = [
+        psScript,
+        `trap { $_ | Out-String | Set-Content -Path ${psSingleQuote(errLogPath)} -Encoding UTF8; exit 1 }`,
+      ].join('\n');
+      const elevatedEncoded = Buffer.from(
+        `try {\n${psScript}\n} catch {\n  $_ | Out-String | Set-Content -Path ${psSingleQuote(errLogPath)} -Encoding UTF8\n  exit 1\n}`,
+        'utf16le',
+      ).toString('base64');
       try {
-        const elevateCmd = `$p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',${psSingleQuote(encoded)}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`;
+        const elevateCmd = `$p = Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',${psSingleQuote(elevatedEncoded)}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`;
         await execFileAsync(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-Command', elevateCmd],
@@ -1190,7 +1207,16 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
         );
         sharedOk = true;
       } catch (elevErr) {
-        lastErr = String(elevErr?.stderr || elevErr?.message || lastErr).trim();
+        let recorded = '';
+        try {
+          if (fs.existsSync(errLogPath)) recorded = fs.readFileSync(errLogPath, 'utf8').trim();
+        } catch {}
+        const rawElev = recorded || String(elevErr?.stderr || elevErr?.message || lastErr).trim();
+        lastErr = /Command failed:/i.test(rawElev)
+          ? 'Permiso UAC cancelado o Windows rechazó compartir la unidad raíz.'
+          : rawElev.slice(0, 220);
+      } finally {
+        try { fs.rmSync(errLogPath, { force: true }); } catch {}
       }
     }
   }
@@ -1198,7 +1224,7 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
   if (!sharedOk) {
     return {
       ok: false,
-      message: `No se pudo compartir la carpeta "${cleanShare}": ${lastErr || 'se requieren permisos de administrador en Windows.'}`,
+      message: `No se pudo compartir "${cleanShare}": ${lastErr || 'se requieren permisos de administrador en Windows.'}`,
     };
   }
 

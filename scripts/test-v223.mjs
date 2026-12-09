@@ -124,3 +124,21 @@ test('v2.23.2: detección de errores SMB Win11 24H2/26H2 y terminación de árbo
   const runnerSrc = fs.readFileSync(path.join(ROOT, 'src', 'remote-script-runner.js'), 'utf8');
   assert.ok(runnerSrc.includes('taskkill.exe') && runnerSrc.includes("'/T'") && runnerSrc.includes("'/F'"));
 });
+
+test('v2.24.0: main.js sin recordAuditEntry/artQueueWorker, acciones remotas y Android OAuth callback', () => {
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.equal(mainJs.includes('recordAuditEntry('), false, 'main.js no debe llamar a recordAuditEntry(');
+  assert.equal(/\bartQueueWorker\b/.test(mainJs), false, 'main.js no debe referenciar artQueueWorker');
+  for (const act of ['trigger_update', 'one_click_setup', 'configure_bridge']) {
+    assert.ok(mainJs.includes(`'${act}'`), `VALID_REMOTE_ACTIONS debe incluir ${act}`);
+  }
+
+  const mainKt = fs.readFileSync(
+    path.join(ROOT, 'android', 'app', 'src', 'main', 'java', 'com', 'visualcorp', 'letopremote', 'MainActivity.kt'),
+    'utf8',
+  );
+  assert.ok(mainKt.includes('/mobile-auth-callback.html'), 'MainActivity.kt debe redirigir Google OAuth vía /mobile-auth-callback.html');
+
+  const ndSrc = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
+  assert.ok(ndSrc.includes('Disco_${'), 'shareLocalFolderOverSmb debe normalizar unidades raíz como Disco_X');
+});

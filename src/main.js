@@ -172,6 +172,7 @@ const VALID_REMOTE_ACTIONS = new Set([
   'play', 'pause_resume', 'cancel', 'ping', 'custom_macro', 'rename_printer', 'run_sequence', 'trigger',
   'focus_app', 'inspect_app', 'capture_screenshot', 'bridge_diagnostics', 'run_maintenance', 'dismiss_alert', 'hardware_audit',
   'pc_cleanup', 'pc_power', 'wake_lan', 'reconnect_cloud_shares', 'list_w_files',
+  'trigger_update', 'one_click_setup', 'configure_bridge',
 ]);
 const VALID_REMOTE_SOURCES = new Set([
   'web', 'android-button', 'android-volume-1x', 'android-volume-2x', 'android-volume-3x',
@@ -199,7 +200,7 @@ const FLEET_MESSAGE_POLL_INTERVAL_MS = 20000;
 const PRINT_TICKET_POLL_INTERVAL_MS = 15000;
 const WATCHDOG_INTERVAL_MS = 8000;
 const DISK_CHECK_INTERVAL_MS = 15 * 60 * 1000;
-const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 20 * 60 * 1000;
 const MAX_PROCESSED_COMMANDS = 250;
 const MAX_LOGS = 150;
 const MAX_AUDIT_LOG = 100;
@@ -6794,6 +6795,98 @@ function bootstrap() {
       return;
     }
 
+    if (action === 'trigger_update') {
+      const updRes = await triggerUpdateCheck(true);
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'trigger_update',
+        label: 'Buscar e instalar actualización',
+        ok: Boolean(updRes?.ok),
+        message: updRes?.message || 'Búsqueda de actualización iniciada.',
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(updRes?.ok),
+        message: updRes?.message || 'Actualización comprobada; si hay nueva versión se instalará en segundo plano.',
+      });
+      return;
+    }
+
+    if (action === 'one_click_setup') {
+      const setupRes = await runOneClickSetupForStation({
+        forceMigrate: Boolean(command.forceMigrate),
+        includeRustDesk: command.includeRustDesk !== false,
+      });
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'one_click_setup',
+        label: 'Configurar PC en 1 Clic (Tailscale/SMB/RustDesk)',
+        ok: Boolean(setupRes?.ok),
+        message: setupRes?.message || 'Configuración 1-Clic ejecutada.',
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Boolean(setupRes?.ok),
+        message: setupRes?.message || 'Configuración 1-Clic ejecutada.',
+        steps: Array.isArray(setupRes?.steps) ? setupRes.steps : [],
+      });
+      return;
+    }
+
+    if (action === 'configure_bridge') {
+      const nextPatch = {};
+      if (typeof command.artQueueDirPath === 'string' && command.artQueueDirPath.trim()) {
+        const safeDir = normalizeSafeFolderPath(command.artQueueDirPath);
+        if (safeDir) nextPatch.artQueueDirPath = safeDir;
+      }
+      if (typeof command.artQueueWorkerEnabled === 'boolean') {
+        nextPatch.artQueueWorkerEnabled = command.artQueueWorkerEnabled;
+      }
+      if (typeof command.deviceName === 'string' && command.deviceName.trim()) {
+        nextPatch.deviceName = command.deviceName.trim().slice(0, 64);
+      }
+      if (typeof command.viewMode === 'string' && command.viewMode.trim()) {
+        nextPatch.viewMode = command.viewMode.trim().slice(0, 32);
+      }
+      if (Object.keys(nextPatch).length) {
+        persistConfig({ ...config, ...nextPatch });
+        emitState();
+        if (nextPatch.artQueueDirPath && artQueueService && typeof artQueueService.scanNow === 'function') {
+          try {
+            await artQueueService.scanNow({ reason: 'remote-configure' });
+          } catch {}
+        }
+      }
+      const cfgMsg = Object.keys(nextPatch).length
+        ? `Configuración remota aplicada (${Object.keys(nextPatch).join(', ')}).`
+        : 'Sin cambios de configuración válidos.';
+      recordAudit({
+        operatorName,
+        source: sourceLabel,
+        action: 'configure_bridge',
+        label: 'Configurar Visual Corp Control remotamente',
+        ok: Object.keys(nextPatch).length > 0,
+        message: cfgMsg,
+      });
+      await sendAck(epoch, {
+        processingMs: Math.max(0, Date.now() - commandStartedAt),
+        id: commandId || undefined,
+        commandId: commandId || undefined,
+        action,
+        ok: Object.keys(nextPatch).length > 0,
+        message: cfgMsg,
+      });
+      return;
+    }
+
     if (action === 'pc_cleanup') {
       const includeRecycleBin = Boolean(command.includeRecycleBin);
       const cleanRes = await runSafeCleanup({ includeRecycleBin });
@@ -8363,15 +8456,52 @@ function bootstrap() {
       });
     });
 
-    autoUpdater.on('update-downloaded', (info) => {
-      const nextVersion = info?.version || 'nueva';
-      appendLog('success', `Actualización v${nextVersion} lista para instalar.`);
+    let silentUpdateInstallTimer = null;
+    function scheduleSilentAutoInstall(nextVersion) {
+      if (silentUpdateInstallTimer) {
+        clearTimeout(silentUpdateInstallTimer);
+        silentUpdateInstallTimer = null;
+      }
+      if (isQuitting || !app.isPackaged || updateStatus.state !== 'downloaded') return;
+      const printingNow = Boolean(appStatus.found && telemetryData.statusHint === 'printing');
+      if (printingNow) {
+        emitUpdateStatus({
+          state: 'downloaded',
+          version: nextVersion,
+          percent: 100,
+          message: `Actualización v${nextVersion} descargada. Se instalará automáticamente al terminar la impresión.`,
+        });
+        silentUpdateInstallTimer = setTimeout(() => {
+          silentUpdateInstallTimer = null;
+          scheduleSilentAutoInstall(nextVersion);
+        }, 30000);
+        return;
+      }
       emitUpdateStatus({
         state: 'downloaded',
         version: nextVersion,
         percent: 100,
-        message: `Actualización v${nextVersion} descargada. Lista para reiniciar e instalar.`,
+        message: `Actualización v${nextVersion} descargada. Instalando automáticamente en 15s...`,
       });
+      silentUpdateInstallTimer = setTimeout(() => {
+        silentUpdateInstallTimer = null;
+        if (isQuitting || !app.isPackaged || updateStatus.state !== 'downloaded') return;
+        if (appStatus.found && telemetryData.statusHint === 'printing') {
+          scheduleSilentAutoInstall(nextVersion);
+          return;
+        }
+        isQuitting = true;
+        stopWin32Worker();
+        setImmediate(() => {
+          autoUpdater.quitAndInstall(true, true);
+        });
+      }, 15000);
+    }
+
+    autoUpdater.on('update-downloaded', (info) => {
+      const nextVersion = info?.version || 'nueva';
+      appendLog('success', `Actualización v${nextVersion} descargada. Preparando instalación silenciosa...`);
+      scheduleSilentAutoInstall(nextVersion);
     });
 
     autoUpdater.on('error', (error) => {
@@ -10787,7 +10917,7 @@ function bootstrap() {
         const src = payload && typeof payload === 'object' ? payload : {};
         const res = cleanStaleRipFiles(src.dirPath, src.maxAgeDays || 15);
         appendLog(res.ok ? 'info' : 'warn', res.message);
-        recordAuditEntry({
+        recordAudit({
           action: 'clean_stale_rips',
           source: 'local-ui',
           ok: Boolean(res.ok),
@@ -10805,7 +10935,7 @@ function bootstrap() {
         const src = payload && typeof payload === 'object' ? payload : {};
         const res = syncBackupFolderIncremental(src.sourceDir, src.destDir);
         appendLog(res.ok ? 'info' : 'warn', res.message);
-        recordAuditEntry({
+        recordAudit({
           action: 'backup_design_folder',
           source: 'local-ui',
           ok: Boolean(res.ok),
@@ -11021,7 +11151,7 @@ function bootstrap() {
         }
         appendLog('info', `Iniciando instalación aprobada vía WinGet: ${pkg.name} (${pkg.wingetId})...`);
         const res = await installApprovedPackage(pkg.id);
-        recordAuditEntry({
+        recordAudit({
           action: 'install_package',
           source: 'local-ui',
           ok: Boolean(res.ok),
@@ -11442,6 +11572,7 @@ function bootstrap() {
         const allowed = new Set([
           'play', 'pause_resume', 'cancel', 'focus_app', 'ping',
           'capture_screenshot', 'hardware_audit', 'bridge_diagnostics',
+          'reconnect_cloud_shares', 'trigger_update', 'one_click_setup', 'configure_bridge',
         ]);
         const actionKey = String(payload?.actionKey || '').trim();
         const targetId = String(payload?.targetId || '').trim();
@@ -11457,6 +11588,15 @@ function bootstrap() {
           return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar órdenes remotas.' };
         }
 
+        const rawParams = payload?.params && typeof payload.params === 'object' ? payload.params : {};
+        const safeParams = {};
+        if (typeof rawParams.artQueueDirPath === 'string') safeParams.artQueueDirPath = rawParams.artQueueDirPath.slice(0, 260);
+        if (typeof rawParams.artQueueWorkerEnabled === 'boolean') safeParams.artQueueWorkerEnabled = rawParams.artQueueWorkerEnabled;
+        if (typeof rawParams.deviceName === 'string') safeParams.deviceName = rawParams.deviceName.slice(0, 64);
+        if (typeof rawParams.viewMode === 'string') safeParams.viewMode = rawParams.viewMode.slice(0, 32);
+        if (typeof rawParams.includeRustDesk === 'boolean') safeParams.includeRustDesk = rawParams.includeRustDesk;
+        if (typeof rawParams.forceMigrate === 'boolean') safeParams.forceMigrate = rawParams.forceMigrate;
+
         const commandId = crypto.randomUUID();
         const { error } = await supabaseClient.from('printer_remote_commands').insert({
           id: commandId,
@@ -11469,7 +11609,7 @@ function bootstrap() {
           requested_by: userId,
           source: 'web',
           action_key: actionKey,
-          payload: { requestedFrom: 'visual-corp-control-admin-tower' },
+          payload: { requestedFrom: 'visual-corp-control-admin-tower', ...safeParams },
           status: 'queued',
           expires_at: new Date(Date.now() + 60000).toISOString(),
         });
@@ -11908,52 +12048,56 @@ function bootstrap() {
     });
 
     ipcMain.handle('bridge:run-one-click-setup', async (_event, payload = {}) => {
-      const steps = [];
-      try {
-        const forceMigrate = Boolean(payload?.forceMigrate);
-        const includeRustDesk = Boolean(payload?.includeRustDesk);
-
-        const tsRes = await connectRemoteOfficeAuto({ forceMigrate });
-        steps.push({ step: 'tailscale', ok: Boolean(tsRes?.ok), message: tsRes?.message || 'Tailscale verificado.' });
-
-        const bundle = await fetchZeroTouchBundle();
-        if (bundle?.ok && bundle.smbUsername && bundle.smbPassword) {
-          steps.push({ step: 'vault', ok: true, message: `Credenciales SMB (${bundle.smbUsername}) aplicadas desde Vault.` });
-        } else {
-          steps.push({ step: 'vault', ok: false, message: 'Sin contraseña SMB en Vault (se usarán sesiones Windows locales).' });
-        }
-
-        if (includeRustDesk) {
-          const rdScript = buildRustDeskProvisionScript({ password: bundle?.rustdeskPassword || '' });
-          const rdRes = await executeRemoteScript({
-            shell: 'powershell',
-            scriptBody: rdScript,
-            timeoutSeconds: 120,
-          }).catch((e) => ({ ok: false, exitCode: -1, stderr: e?.message || 'Error' }));
-          steps.push({
-            step: 'rustdesk',
-            ok: Boolean(rdRes?.ok),
-            message: rdRes?.ok ? 'RustDesk listo en modo Direct IP (Tailscale).' : (rdRes?.stderr || 'RustDesk no pudo instalarse ahora.'),
-          });
-        }
-
-        if (config.artQueueDirPath && artQueueWorker && typeof artQueueWorker.scanNow === 'function') {
-          try {
-            await artQueueWorker.scanNow({ reason: 'one-click-setup' });
-          } catch {}
-        }
-        await syncFleetDeviceTelemetry(connectionEpoch).catch(() => {});
-
-        return {
-          ok: Boolean(tsRes?.ok),
-          steps,
-          message: tsRes?.message || 'Configuración 1-Clic completada.',
-          state: getSnapshot(),
-        };
-      } catch (error) {
-        return { ok: false, steps, message: error.message, state: getSnapshot() };
-      }
+      return runOneClickSetupForStation({
+        forceMigrate: Boolean(payload?.forceMigrate),
+        includeRustDesk: Boolean(payload?.includeRustDesk),
+      });
     });
+  }
+
+  async function runOneClickSetupForStation({ forceMigrate = false, includeRustDesk = false } = {}) {
+    const steps = [];
+    try {
+      const tsRes = await connectRemoteOfficeAuto({ forceMigrate: Boolean(forceMigrate) });
+      steps.push({ step: 'tailscale', ok: Boolean(tsRes?.ok), message: tsRes?.message || 'Tailscale verificado.' });
+
+      const bundle = await fetchZeroTouchBundle();
+      if (bundle?.ok && bundle.smbUsername && bundle.smbPassword) {
+        steps.push({ step: 'vault', ok: true, message: `Credenciales SMB (${bundle.smbUsername}) aplicadas desde Vault.` });
+      } else {
+        steps.push({ step: 'vault', ok: false, message: 'Sin contraseña SMB en Vault (se usarán sesiones Windows locales).' });
+      }
+
+      if (includeRustDesk) {
+        const rdScript = buildRustDeskProvisionScript({ password: bundle?.rustdeskPassword || '' });
+        const rdRes = await executeRemoteScript({
+          shell: 'powershell',
+          scriptBody: rdScript,
+          timeoutSeconds: 120,
+        }).catch((e) => ({ ok: false, exitCode: -1, stderr: e?.message || 'Error' }));
+        steps.push({
+          step: 'rustdesk',
+          ok: Boolean(rdRes?.ok),
+          message: rdRes?.ok ? 'RustDesk listo en modo Direct IP (Tailscale).' : (rdRes?.stderr || 'RustDesk no pudo instalarse ahora.'),
+        });
+      }
+
+      if (config.artQueueDirPath && artQueueService && typeof artQueueService.scanNow === 'function') {
+        try {
+          await artQueueService.scanNow({ reason: 'one-click-setup' });
+        } catch {}
+      }
+      await syncFleetDeviceTelemetry(connectionEpoch).catch(() => {});
+
+      return {
+        ok: Boolean(tsRes?.ok),
+        steps,
+        message: tsRes?.message || 'Configuración 1-Clic completada.',
+        state: getSnapshot(),
+      };
+    } catch (error) {
+      return { ok: false, steps, message: error.message, state: getSnapshot() };
+    }
   }
 
   async function fetchFleetPeersTelemetry() {
@@ -12653,7 +12797,7 @@ function bootstrap() {
             .update({ status: res.ok ? 'succeeded' : 'failed', result_message: resultMsg, completed_at: new Date().toISOString() })
             .eq('id', claimed.id);
         }
-        recordAuditEntry({ action: 'install_package', source: 'supabase-custom-sha256', ok: Boolean(res.ok), message: `${customApp.name}: ${resultMsg}` });
+        recordAudit({ action: 'install_package', source: 'supabase-custom-sha256', ok: Boolean(res.ok), message: `${customApp.name}: ${resultMsg}` });
         appendLog(res.ok ? 'success' : 'warn', resultMsg);
         emitState();
         return;
@@ -12670,7 +12814,7 @@ function bootstrap() {
             completed_at: new Date().toISOString(),
           })
           .eq('id', claimed.id);
-        recordAuditEntry({
+        recordAudit({
           action: 'install_package',
           source: 'supabase-queue',
           ok: false,
@@ -12696,7 +12840,7 @@ function bootstrap() {
           .eq('id', claimed.id);
       }
 
-      recordAuditEntry({
+      recordAudit({
         action: 'install_package',
         source: 'supabase-queue',
         ok: Boolean(res.ok),
@@ -12764,7 +12908,7 @@ function bootstrap() {
           p_stderr: execRes.stderr || '',
         });
       }
-      recordAuditEntry({
+      recordAudit({
         action: 'remote_script',
         source: `supabase-${script.shell}`,
         ok: execRes.status === 'completed',

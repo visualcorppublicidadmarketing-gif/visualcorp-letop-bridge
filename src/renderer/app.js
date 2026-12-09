@@ -4436,8 +4436,13 @@
         if (picked?.ok && picked.folderPath && els.shareLocalFolderInput) {
           els.shareLocalFolderInput.value = picked.folderPath;
           if (els.shareLocalNameInput && !els.shareLocalNameInput.value.trim()) {
-            const parts = picked.folderPath.replace(/[\\/]+$/, '').split(/[\\/]/);
-            els.shareLocalNameInput.value = parts[parts.length - 1] || 'Compartido';
+            const cleanPicked = picked.folderPath.trim().replace(/[\\/]+$/, '');
+            if (/^[A-Za-z]:$/.test(cleanPicked)) {
+              els.shareLocalNameInput.value = `Disco_${cleanPicked[0].toUpperCase()}`;
+            } else {
+              const parts = cleanPicked.split(/[\\/]/);
+              els.shareLocalNameInput.value = parts[parts.length - 1] || 'Compartido';
+            }
           }
         }
       });
@@ -6853,8 +6858,86 @@
             });
             remoteBar.appendChild(pBtn);
           }
+
+          if (window.letopBridge?.sendAdminFleetCommand) {
+            const remoteOps = [
+              ['trigger_update', 'Actualizar App', { includeRustDesk: false }],
+              ['one_click_setup', '1-Clic Red/SMB', { includeRustDesk: true, forceMigrate: false }],
+              ['configure_bridge', 'Configurar Cola W:', { artQueueDirPath: 'W:\\', artQueueWorkerEnabled: true }],
+            ];
+            for (const [actKey, label, params] of remoteOps) {
+              const opBtn = document.createElement('button');
+              opBtn.type = 'button';
+              opBtn.className = 'btn btn-ghost btn-sm';
+              opBtn.textContent = label;
+              opBtn.addEventListener('click', async () => {
+                opBtn.disabled = true;
+                try {
+                  const res = await window.letopBridge.sendAdminFleetCommand({
+                    targetId: linkedPrinter.targetId,
+                    printerAssetId: linkedPrinter.printerAssetId,
+                    deviceId: node.deviceId,
+                    actionKey: actKey,
+                    params,
+                  });
+                  showToast(res?.message || (res?.ok ? `${label} enviado.` : 'Error enviando orden.'), res?.ok ? 'success' : 'error');
+                } finally {
+                  opBtn.disabled = false;
+                }
+              });
+              remoteBar.appendChild(opBtn);
+            }
+          }
         }
+
+        let msgInlineForm = null;
+        if (window.letopBridge?.sendFleetMessage) {
+          msgInlineForm = document.createElement('form');
+          msgInlineForm.className = 'fleet-assign-form hidden';
+          const msgInput = document.createElement('input');
+          msgInput.type = 'text';
+          msgInput.className = 'input input-compact';
+          msgInput.placeholder = `Mensaje directo para ${node.displayName || node.hostname || 'esta PC'}...`;
+          msgInput.maxLength = 240;
+          const msgSendBtn = document.createElement('button');
+          msgSendBtn.type = 'submit';
+          msgSendBtn.className = 'btn btn-cyan btn-sm';
+          msgSendBtn.textContent = 'Enviar aviso';
+          msgInlineForm.append(msgInput, msgSendBtn);
+          msgInlineForm.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const text = msgInput.value.trim();
+            if (!text) return;
+            msgSendBtn.disabled = true;
+            try {
+              const res = await window.letopBridge.sendFleetMessage({
+                targetDeviceId: node.deviceId,
+                targetLabel: node.displayName || node.hostname || 'PC',
+                message: text,
+              });
+              showToast(res?.message || (res?.ok ? 'Mensaje enviado.' : 'No se pudo enviar mensaje.'), res?.ok ? 'success' : 'error');
+              if (res?.ok) {
+                msgInput.value = '';
+                msgInlineForm.classList.add('hidden');
+              }
+            } finally {
+              msgSendBtn.disabled = false;
+            }
+          });
+
+          const msgToggleBtn = document.createElement('button');
+          msgToggleBtn.type = 'button';
+          msgToggleBtn.className = 'btn btn-ghost btn-sm';
+          msgToggleBtn.textContent = 'Mensaje PC';
+          msgToggleBtn.addEventListener('click', () => {
+            msgInlineForm.classList.toggle('hidden');
+            if (!msgInlineForm.classList.contains('hidden')) msgInput.focus();
+          });
+          remoteBar.appendChild(msgToggleBtn);
+        }
+
         card.appendChild(remoteBar);
+        if (msgInlineForm) card.appendChild(msgInlineForm);
       }
 
       if (node.deviceId && window.letopBridge?.updateDeviceAssignment) {
@@ -6973,6 +7056,11 @@
       shell: 'powershell',
       title: 'Reconectar discos SMB y Tailscale',
       body: 'tailscale status; net use; Test-NetConnection -ComputerName 100.108.44.121 -Port 445',
+    },
+    smbWin11: {
+      shell: 'powershell',
+      title: 'Habilitar SMB Win11 y montar W:',
+      body: 'Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -RequireSecuritySignature $false -Force; New-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters" -Name "AllowInsecureGuestAuth" -PropertyType DWord -Value 1 -Force | Out-Null; Remove-SmbMapping -LocalPath "W:" -Force -UpdateProfile -ErrorAction SilentlyContinue; New-SmbMapping -LocalPath "W:" -RemotePath "\\\\192.168.0.102\\NEW ARTES FINALES" -Persistent $true',
     },
     spooler: {
       shell: 'powershell',
