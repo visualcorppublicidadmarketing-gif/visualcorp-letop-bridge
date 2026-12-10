@@ -3596,3 +3596,88 @@ code {
   gap: 6px;
 }
 
+
+/* v2.27.0 Modular Architecture & Dark Obsidian Elevation Polish */
+.sidebar-modules-row {
+  margin-top: 2px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modules-card {
+  border-color: rgba(0, 158, 226, 0.24);
+  background: linear-gradient(180deg, rgba(16, 22, 34, 0.96), rgba(11, 14, 22, 0.94));
+}
+
+.modules-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.module-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(7, 10, 18, 0.78);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.module-option-card:hover {
+  border-color: rgba(0, 158, 226, 0.34);
+  background: rgba(14, 20, 32, 0.88);
+}
+
+.module-option-card--locked {
+  cursor: default;
+  border-color: rgba(34, 197, 94, 0.24);
+}
+
+.module-option-card input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.module-option-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.module-option-meta strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.module-option-meta span {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.glass-card {
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+}
+
+.nav-item.is-active {
+  box-shadow: inset 2px 0 0 var(--vc-cyan), 0 4px 14px rgba(0, 158, 226, 0.12);
+}
+
+.rip-only-ui.hidden {
+  display: none !important;
+}

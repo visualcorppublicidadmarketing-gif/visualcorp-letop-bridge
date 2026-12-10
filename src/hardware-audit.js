@@ -13,7 +13,7 @@ const PC_USAGE_ROLES = {
 
 function sanitizeUsageRole(role) {
   const key = String(role || '').trim();
-  return Object.prototype.hasOwnProperty.call(PC_USAGE_ROLES, key) ? key : 'impresion_rip';
+  return Object.prototype.hasOwnProperty.call(PC_USAGE_ROLES, key) ? key : 'general';
 }
 
 function normalizeHardwareLabel(val) {

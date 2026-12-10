@@ -24,6 +24,7 @@ const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpd
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
 const { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
 const { VISUAL_CORP_TEAM, isPrinterStationRole, findTeamMemberByName } = require('./team-directory');
+const { MODULE_CATALOG, resolveActiveModules } = require('./module-registry');
 const { executeRemoteScript } = require('./remote-script-runner');
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
@@ -744,7 +745,8 @@ const DEFAULT_CONFIG = {
   activePrinterTargetId: '',
   triggerBindings: [],
   auditLog: [],
-  pcUsageRole: 'impresion_rip',
+  pcUsageRole: 'general',
+  ripModuleEnabled: false,
   pcUsageNotes: '',
   autoSwitchProfile: false,
   loadedRoll: {
@@ -1212,6 +1214,8 @@ module.exports = {
   computeArtFileKey,
   purgeOldDailyCache,
   generateWebpThumbnail,
+  MODULE_CATALOG,
+  resolveActiveModules,
 };
 
 function bootstrap() {
@@ -1223,6 +1227,8 @@ function bootstrap() {
   let config = structuredCloneSafe(DEFAULT_CONFIG);
   let supabaseClient = null;
   let realtimeChannel = null;
+  let artQueueRealtimeChannel = null;
+  let artQueueRealtimeTimer = null;
   let lastPresenceHash = '';
   let lastPresenceSentAt = 0;
   const targetProfilesSyncedAt = new Map();
@@ -1989,6 +1995,10 @@ function bootstrap() {
       shiftChecklists,
       handsFree,
       pcUsageRole: sanitizeUsageRole(src.pcUsageRole),
+      ripModuleEnabled:
+        typeof src.ripModuleEnabled === 'boolean'
+          ? Boolean(src.ripModuleEnabled)
+          : isPrinterStationRole(sanitizeUsageRole(src.pcUsageRole)),
       pcUsageNotes: String(src.pcUsageNotes || '').trim().slice(0, 500),
       autoSwitchProfile: src.autoSwitchProfile === undefined ? false : Boolean(src.autoSwitchProfile),
       loadedRoll: sanitizeLoadedRoll(src.loadedRoll),
@@ -2213,7 +2223,45 @@ function bootstrap() {
         return;
       }
       if (app.isPackaged) {
-        app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+        const exePath = process.execPath;
+        if (enabled) {
+          // Use elevated Task Scheduler entry so UAC-elevated app auto-starts cleanly on logon
+          execFile(
+            'schtasks.exe',
+            [
+              '/Create',
+              '/TN',
+              'VisualCorpControlAutoStart',
+              '/TR',
+              `"${exePath}" --hidden`,
+              '/SC',
+              'ONLOGON',
+              '/RL',
+              'HIGHEST',
+              '/F',
+            ],
+            { windowsHide: true, timeout: 8000 },
+            (err) => {
+              if (err) {
+                try {
+                  app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
+                } catch {}
+              } else {
+                try {
+                  app.setLoginItemSettings({ openAtLogin: false });
+                } catch {}
+              }
+            }
+          );
+        } else {
+          execFile(
+            'schtasks.exe',
+            ['/Delete', '/TN', 'VisualCorpControlAutoStart', '/F'],
+            { windowsHide: true, timeout: 5000 },
+            () => {}
+          );
+          app.setLoginItemSettings({ openAtLogin: false });
+        }
       }
     } catch (error) {
       appendLog('warn', `No se pudo configurar inicio automático: ${error.message}`);
@@ -2385,6 +2433,8 @@ function bootstrap() {
       updateStatus: structuredCloneSafe(updateStatus),
       ripPresets: RIP_PRESETS,
       pcUsageRoles: PC_USAGE_ROLES,
+      activeModules: resolveActiveModules(config),
+      moduleCatalog: MODULE_CATALOG,
       wasteReasons: WASTE_REASONS,
       wasteStats: computeWasteStats(config.wasteLog),
       shiftStatus: computeTodayShiftStatus(config.shiftChecklists),
@@ -5276,13 +5326,51 @@ function bootstrap() {
     return run;
   }
 
+  function isRipModuleActive() {
+    return Boolean(resolveActiveModules(config).rip_control);
+  }
+
   function hasConfiguredRipTarget() {
+    if (!isRipModuleActive()) return false;
     return Boolean(
       String(config.targetProfile?.processName || '').trim() ||
       String(config.targetProfile?.windowTitleMatch || '').trim() ||
       String(config.targetProfile?.exePath || '').trim() ||
       String(config.ripPresetId || '').trim()
     );
+  }
+
+  function applyActiveModulesRuntime() {
+    const mods = resolveActiveModules(config);
+    if (artQueueService) {
+      if (mods.art_queue) {
+        if (typeof artQueueService.start === 'function') artQueueService.start();
+      } else if (typeof artQueueService.stop === 'function') {
+        artQueueService.stop();
+      }
+    }
+    if (mods.rip_control) {
+      if (!watchdogTimer && !isQuitting) {
+        scheduleWatchdogLoop();
+      }
+      if (mods.lan_server) {
+        startLanServer().catch(() => {});
+      } else {
+        void stopLanServer();
+      }
+      hotFolderWatcher.configure(config.hotFolders);
+      if (hasConfiguredRipTarget()) {
+        void ensureWin32Worker({ ignoreBackoff: false });
+      }
+    } else {
+      if (watchdogTimer) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+      stopWin32Worker({ immediate: true });
+      hotFolderWatcher.configure([]);
+      void stopLanServer();
+    }
   }
 
   async function readLatestLogTail(folderPath) {
@@ -7383,9 +7471,23 @@ function bootstrap() {
     }
 
     const channelToClose = realtimeChannel;
+    const artChannelToClose = artQueueRealtimeChannel;
     const clientToClose = supabaseClient;
     realtimeChannel = null;
+    artQueueRealtimeChannel = null;
+    if (artQueueRealtimeTimer) {
+      clearTimeout(artQueueRealtimeTimer);
+      artQueueRealtimeTimer = null;
+    }
     supabaseClient = null;
+
+    if (artChannelToClose && clientToClose) {
+      try {
+        await clientToClose.removeChannel(artChannelToClose);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
 
     if (channelToClose && clientToClose) {
       try {
@@ -8143,6 +8245,34 @@ function bootstrap() {
               if (synced) targetProfilesSyncedAt.set(target.targetId, Date.now());
             }
             await sweepQueuedDurableCommands(epoch);
+            try {
+              if (!artQueueRealtimeChannel && supabaseClient && isUuid(config.organizationId)) {
+                artQueueRealtimeChannel = supabaseClient
+                  .channel(`art-queue-sync:${config.organizationId}`)
+                  .on(
+                    'postgres_changes',
+                    {
+                      event: '*',
+                      schema: 'public',
+                      table: 'fleet_art_queue',
+                      filter: `organization_id=eq.${config.organizationId}`,
+                    },
+                    () => {
+                      if (epoch !== connectionEpoch || isQuitting) return;
+                      if (artQueueRealtimeTimer) clearTimeout(artQueueRealtimeTimer);
+                      artQueueRealtimeTimer = setTimeout(() => {
+                        artQueueRealtimeTimer = null;
+                        if (artQueueService && typeof artQueueService.refreshRemoteOnly === 'function') {
+                          void artQueueService.refreshRemoteOnly();
+                        }
+                      }, 1200);
+                    }
+                  )
+                  .subscribe();
+              }
+            } catch {
+              // Non-fatal: periodic polling still runs cleanly
+            }
             await flushPendingLanSyncLogs(epoch);
             await publishPresence(epoch, { force: true });
             schedulePresenceLoop(epoch);
@@ -9162,10 +9292,20 @@ function bootstrap() {
               : config.maintenanceIntervalHours,
           pcUsageRole:
             partial.pcUsageRole !== undefined ? sanitizeUsageRole(partial.pcUsageRole) : config.pcUsageRole,
+          ripModuleEnabled:
+            partial.ripModuleEnabled !== undefined
+              ? Boolean(partial.ripModuleEnabled)
+              : (partial.pcUsageRole !== undefined
+                ? isPrinterStationRole(sanitizeUsageRole(partial.pcUsageRole))
+                : config.ripModuleEnabled),
           pcUsageNotes:
             partial.pcUsageNotes !== undefined ? String(partial.pcUsageNotes || '').trim().slice(0, 500) : config.pcUsageNotes,
           autoSwitchProfile:
             partial.autoSwitchProfile !== undefined ? Boolean(partial.autoSwitchProfile) : config.autoSwitchProfile,
+          artQueueEnabled:
+            partial.artQueueEnabled !== undefined ? Boolean(partial.artQueueEnabled) : config.artQueueEnabled,
+          lanServerEnabled:
+            partial.lanServerEnabled !== undefined ? Boolean(partial.lanServerEnabled) : config.lanServerEnabled,
         };
 
         const cleanedUrl = String(rawCandidate.supabaseUrl || '').trim().replace(/\/+$/, '');
@@ -9177,6 +9317,7 @@ function bootstrap() {
         }
 
         const candidate = persistConfig(rawCandidate);
+        applyActiveModulesRuntime();
         appendLog('info', 'Configuración guardada en userData/config.json.');
 
         let deviceNameSyncWarning = '';
@@ -10272,8 +10413,13 @@ function bootstrap() {
           operatorName,
           assignedArea,
           pcUsageRole: usageRole,
+          ripModuleEnabled:
+            typeof src.ripModuleEnabled === 'boolean'
+              ? Boolean(src.ripModuleEnabled)
+              : isPrinterStationRole(usageRole),
           identityConfirmed: true,
         });
+        applyActiveModulesRuntime();
         pendingDeviceNameSync = true;
         if (supabaseClient && isUuid(config.deviceId)) {
           const syncRes = await syncDeviceDisplayNameToSupabase(savedCfg.deviceName, connectionEpoch);
@@ -11505,6 +11651,7 @@ function bootstrap() {
         }
 
         const devices = Array.isArray(devicesRes.data) ? devicesRes.data : [];
+        const devicesById = new Map(devices.map((d) => [d.id, d]));
         const telemetryByDevice = new Map((telemetryRes.data || []).map((t) => [t.device_id, t]));
         const livePrinters = extractLivePresencePrinters();
         const liveByTarget = new Map(livePrinters.map((p) => [p.targetId, p]));
@@ -11516,8 +11663,15 @@ function bootstrap() {
 
         for (const t of targets) {
           const asset = assetsMap.get(t.printer_asset_id) || {};
+          const linkedDev = t.bridge_device_id ? devicesById.get(t.bridge_device_id) : null;
+          const devRole = String(linkedDev?.station_role || '').trim();
           const tel = t.bridge_device_id ? (telemetryByDevice.get(t.bridge_device_id) || {}) : {};
           const live = liveByTarget.get(t.id) || null;
+          const appRunning = Boolean(live?.appRunning);
+          const isRealPrinterDevice = !linkedDev || !devRole || isPrinterStationRole(devRole);
+          if (!isRealPrinterDevice && !appRunning) {
+            continue;
+          }
           const mounted = Array.isArray(tel.mounted_drives) ? tel.mounted_drives : [];
           const wDriveConnected = mounted.some((d) => String(d?.letter || '').toUpperCase().startsWith('W'));
           const updatedAt = live?.updatedAt || tel.updated_at || null;
@@ -11526,7 +11680,6 @@ function bootstrap() {
           const printerName = live?.printerName || asset.name || asset.asset_code || `Impresora ${String(t.printer_asset_id).slice(0, 6)}`;
           const machineName = live?.machineName || tel.hostname || '';
           const targetProcessName = live?.targetProcessName || '';
-          const appRunning = Boolean(live?.appRunning);
           const uipiBlocked = Boolean(live?.uipiBlocked);
           const activeAlert = live?.activeAlert || null;
 
@@ -12294,16 +12447,42 @@ function bootstrap() {
   }
 
   async function mountResolvedCloudShare(share, options = {}) {
-    const resolved = resolveShareUncPath(share, Boolean(options.preferTailscale), options);
-    if (!resolved) {
+    const initialResolved = resolveShareUncPath(share, Boolean(options.preferTailscale), options);
+    if (!initialResolved) {
       return { ok: false, message: 'Recurso compartido inválido o sin rutas LAN/Tailscale válidas.' };
     }
 
+    const lanHost = extractUncHost(initialResolved.lanUnc);
+    const tailHost = extractUncHost(initialResolved.tailscaleUnc);
+    let preferTailscaleNow = Boolean(options.preferTailscale);
+    if (lanHost && tailHost) {
+      const [lanReachable, tailReachable] = await Promise.all([
+        checkTcpPort(lanHost, 445, 900).then((r) => Boolean(r?.open)).catch(() => false),
+        checkTcpPort(tailHost, 445, 2000).then((r) => Boolean(r?.open)).catch(() => false),
+      ]);
+      if (!lanReachable && !tailReachable && Date.now() - lastAutoTailscaleAttemptAt > 45000) {
+        lastAutoTailscaleAttemptAt = Date.now();
+        try {
+          const tsNow = await getTailscaleStatus({ forceRefresh: true }).catch(() => null);
+          if (!tsNow?.online && supabaseClient && isUuid(config.organizationId)) {
+            await performZeroTouchOneClickSetup({ includeRustDesk: false, forceMigrate: false }).catch(() => {});
+          }
+        } catch {}
+      }
+      if (!lanReachable) {
+        preferTailscaleNow = true;
+      }
+    }
+
+    const resolved = resolveShareUncPath(share, preferTailscaleNow, options) || initialResolved;
     const username = String(options.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
     const password = typeof options.password === 'string' ? options.password : '';
     const persistent = options.persistent === undefined ? resolved.autoMount : Boolean(options.persistent);
 
-    const alternateUncs = [resolved.lanUnc, resolved.tailscaleUnc].filter(Boolean);
+    const alternateUncs = [resolved.tailscaleUnc, resolved.lanUnc].filter(Boolean);
+    if (!preferTailscaleNow && resolved.lanUnc) {
+      alternateUncs.reverse();
+    }
     let res = await mountSmbDriveSmart({
       letter: resolved.letter,
       uncPath: resolved.primaryUnc,
@@ -13114,8 +13293,10 @@ function bootstrap() {
             }, 2000);
           }
         }
-        await refreshAppStatus();
-        tickActiveHours();
+        if (isRipModuleActive()) {
+          await refreshAppStatus();
+          tickActiveHours();
+        }
       } finally {
         scheduleStatusPollLoop();
       }
@@ -13127,7 +13308,7 @@ function bootstrap() {
       clearTimeout(watchdogTimer);
       watchdogTimer = null;
     }
-    if (isQuitting) return;
+    if (isQuitting || !isRipModuleActive()) return;
     watchdogTimer = setTimeout(async () => {
       watchdogTimer = null;
       if (isQuitting) return;
@@ -13266,7 +13447,9 @@ function bootstrap() {
     loadHardwareAuditHistory();
     applyAutoLaunch(config.autoLaunch);
     applyHandsFreeShortcuts();
-    hotFolderWatcher.configure(config.hotFolders);
+    if (isRipModuleActive()) {
+      hotFolderWatcher.configure(config.hotFolders);
+    }
     artQueueService = createArtQueueService({
       getConfig: () => config,
       getSupabaseClient: () => supabaseClient,
@@ -13311,15 +13494,10 @@ function bootstrap() {
         }
       },
     });
-    artQueueService.start();
-
     setupTray();
     registerIpcHandlers();
     createWindow();
     setupAutoUpdater();
-    if (config.lanServerEnabled) {
-      startLanServer().catch(() => {});
-    }
 
     const enrolledFromDeepLink = await handleDeepLinkFromArgv(process.argv);
     if (hasConfiguredRipTarget()) {
@@ -13330,7 +13508,7 @@ function bootstrap() {
 
     lastActiveHoursTickAt = Date.now();
     scheduleStatusPollLoop();
-    scheduleWatchdogLoop();
+    applyActiveModulesRuntime();
 
     if (powerMonitor && typeof powerMonitor.on === 'function') {
       const handleWakeEvent = (eventName) => {

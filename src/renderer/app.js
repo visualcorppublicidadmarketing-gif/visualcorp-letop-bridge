@@ -27,6 +27,7 @@
     togglePrinterToolsChevron: document.getElementById('togglePrinterToolsChevron'),
     sidebarPrinterSwitchWrap: document.getElementById('sidebarPrinterSwitchWrap'),
     sidebarPrinterSelect: document.getElementById('sidebarPrinterSelect'),
+    sidebarModulesSummary: document.getElementById('sidebarModulesSummary'),
     navGroups: Array.from(document.querySelectorAll('.nav-group')),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
     navArtQueueBadge: document.getElementById('navArtQueueBadge'),
@@ -332,6 +333,11 @@
     pcUsageRoleSelect: document.getElementById('pcUsageRoleSelect'),
     pcUsageNotesInput: document.getElementById('pcUsageNotesInput'),
     saveHardwareUsageBtn: document.getElementById('saveHardwareUsageBtn'),
+    modArtQueueCheckbox: document.getElementById('modArtQueueCheckbox'),
+    modRipControlCheckbox: document.getElementById('modRipControlCheckbox'),
+    modLanServerCheckbox: document.getElementById('modLanServerCheckbox'),
+    saveModulesBtn: document.getElementById('saveModulesBtn'),
+    ripOnlyEls: Array.from(document.querySelectorAll('.rip-only-ui')),
     hwChangeBanner: document.getElementById('hwChangeBanner'),
     hwChangeSummaryText: document.getElementById('hwChangeSummaryText'),
     hwChangeList: document.getElementById('hwChangeList'),
@@ -611,6 +617,18 @@
   function isPrinterStationUsageRole(role) {
     return role === 'impresion_rip' || role === 'corte_cnc_laser';
   }
+  function isRipModuleActive() {
+    if (appState?.activeModules && typeof appState.activeModules.rip_control === 'boolean') {
+      return appState.activeModules.rip_control;
+    }
+    return Boolean(appState?.config?.ripModuleEnabled) || isPrinterStationUsageRole(appState?.config?.pcUsageRole);
+  }
+  function isArtQueueModuleActive() {
+    if (appState?.activeModules && typeof appState.activeModules.art_queue === 'boolean') {
+      return appState.activeModules.art_queue;
+    }
+    return appState?.config?.artQueueEnabled !== false;
+  }
   let activeViewMode = (() => {
     try {
       const saved = String(localStorage.getItem('vc_view_mode') || '').trim().toLowerCase();
@@ -719,24 +737,29 @@
     }
     const modeCfg = VIEW_MODES[clean];
     const allowed = new Set(modeCfg.views);
-    const usageRole = appState?.config?.pcUsageRole || 'impresion_rip';
-    const isPrinterStation = isPrinterStationUsageRole(usageRole);
-    const hasPrinterViews = modeCfg.views.some((v) => PRINTER_ONLY_VIEWS.has(v));
+    const ripActive = isRipModuleActive();
+    const artQueueActive = isArtQueueModuleActive();
     if (els.viewModeSelect && els.viewModeSelect.value !== clean) {
       els.viewModeSelect.value = clean;
     }
     if (els.togglePrinterToolsBtn) {
-      const showCollapseBtn = !isPrinterStation && hasPrinterViews;
-      els.togglePrinterToolsBtn.classList.toggle('hidden', !showCollapseBtn);
-      els.togglePrinterToolsBtn.setAttribute('aria-expanded', String(printerToolsExpanded));
-      if (els.togglePrinterToolsChevron) {
-        els.togglePrinterToolsChevron.textContent = printerToolsExpanded ? '▾' : '▸';
-      }
+      els.togglePrinterToolsBtn.classList.add('hidden');
+      els.togglePrinterToolsBtn.setAttribute('aria-expanded', String(ripActive));
+    }
+    for (const el of els.ripOnlyEls || []) {
+      el.classList.toggle('hidden', !ripActive);
+    }
+    if (els.sidebarModulesSummary) {
+      const activeParts = ['Núcleo'];
+      if (artQueueActive) activeParts.push('Artes WebP');
+      if (ripActive) activeParts.push('RIP');
+      if (appState?.activeModules?.lan_server || appState?.config?.lanServerEnabled) activeParts.push('LAN');
+      els.sidebarModulesSummary.textContent = `Módulos: ${activeParts.join(' · ')}`;
     }
     for (const btn of els.navItems) {
       const v = btn.dataset.view;
-      const collapsedOut = !isPrinterStation && PRINTER_ONLY_VIEWS.has(v) && !printerToolsExpanded;
-      const visible = allowed.has(v) && !collapsedOut;
+      const blockedByModule = (!ripActive && PRINTER_ONLY_VIEWS.has(v)) || (!artQueueActive && v === 'art-queue');
+      const visible = allowed.has(v) && !blockedByModule;
       btn.classList.toggle('hidden', !visible);
       btn.setAttribute('aria-hidden', String(!visible));
     }
@@ -746,10 +769,14 @@
       );
       groupEl.classList.toggle('hidden', !hasVisible);
     }
-    if (switchToDefault || !allowed.has(activeView)) {
-      const fallbackView = !isPrinterStation && modeCfg.defaultView === 'control' && allowed.has('art-queue')
-        ? 'art-queue'
-        : modeCfg.defaultView;
+    const currentViewBlocked = (!ripActive && PRINTER_ONLY_VIEWS.has(activeView)) || (!artQueueActive && activeView === 'art-queue');
+    if (switchToDefault || !allowed.has(activeView) || currentViewBlocked) {
+      let fallbackView = modeCfg.defaultView;
+      if ((!ripActive && PRINTER_ONLY_VIEWS.has(fallbackView)) || (!artQueueActive && fallbackView === 'art-queue')) {
+        fallbackView = artQueueActive && allowed.has('art-queue')
+          ? 'art-queue'
+          : (allowed.has('work-orders') ? 'work-orders' : 'network');
+      }
       setActiveView(fallbackView);
     }
   }
@@ -828,7 +855,7 @@
     }
     if (!initialPrinterRoleChecked && state.config?.pcUsageRole) {
       initialPrinterRoleChecked = true;
-      if (!isPrinterStationUsageRole(state.config.pcUsageRole) && activeView === 'control') {
+      if (!isRipModuleActive() && PRINTER_ONLY_VIEWS.has(activeView)) {
         applyViewMode(activeViewMode, { switchToDefault: true });
       } else {
         applyViewMode(activeViewMode, { switchToDefault: false });
@@ -1921,11 +1948,23 @@
       as: Boolean(config.autoSwitchProfile),
       lr: config.loadedRoll,
       hf: config.handsFree,
+      rm: Boolean(config.ripModuleEnabled),
+      aq: config.artQueueEnabled !== false,
+      ls: Boolean(config.lanServerEnabled),
     });
     if (!force && !hasRenderChanged('formsConfig', formsSig)) return;
     if (force) renderMemo.formsConfig = formsSig;
     if (els.pcUsageRoleSelect) {
-      els.pcUsageRoleSelect.value = config.pcUsageRole || 'impresion_rip';
+      els.pcUsageRoleSelect.value = config.pcUsageRole || 'general';
+    }
+    if (els.modArtQueueCheckbox) {
+      els.modArtQueueCheckbox.checked = config.artQueueEnabled !== false;
+    }
+    if (els.modRipControlCheckbox) {
+      els.modRipControlCheckbox.checked = isRipModuleActive();
+    }
+    if (els.modLanServerCheckbox) {
+      els.modLanServerCheckbox.checked = Boolean(config.lanServerEnabled);
     }
     if (els.pcUsageNotesInput) {
       els.pcUsageNotesInput.value = config.pcUsageNotes || '';
@@ -2292,7 +2331,7 @@
       els.sidebarPrinterSelect.disabled = targets.length <= 1;
     }
     if (els.sidebarPrinterSwitchWrap) {
-      els.sidebarPrinterSwitchWrap.classList.toggle('hidden', targets.length === 0);
+      els.sidebarPrinterSwitchWrap.classList.toggle('hidden', targets.length === 0 || !isRipModuleActive());
     }
   }
 
@@ -3858,7 +3897,7 @@
         if (els.saveHardwareUsageBtn) els.saveHardwareUsageBtn.disabled = true;
         try {
           const payload = {
-            pcUsageRole: els.pcUsageRoleSelect ? els.pcUsageRoleSelect.value : 'impresion_rip',
+            pcUsageRole: els.pcUsageRoleSelect ? els.pcUsageRoleSelect.value : 'general',
             pcUsageNotes: els.pcUsageNotesInput ? els.pcUsageNotesInput.value.trim() : '',
           };
           const api = window.vcBridge?.saveHardwareUsage ? window.vcBridge : window.letopBridge;
@@ -7937,6 +7976,30 @@
         showToast(res?.message || (res?.ok ? 'Paquete enviado.' : 'Error al enviar paquete.'), res?.ok ? 'success' : 'error');
       } finally {
         els.pkgDispatchRunBtn.disabled = false;
+      }
+    });
+    els.saveModulesBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.saveConfig) return;
+      const artQueueEnabled = els.modArtQueueCheckbox ? els.modArtQueueCheckbox.checked : true;
+      const ripModuleEnabled = els.modRipControlCheckbox ? els.modRipControlCheckbox.checked : false;
+      const lanServerEnabled = els.modLanServerCheckbox ? els.modLanServerCheckbox.checked : false;
+      els.saveModulesBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.saveConfig({
+          artQueueEnabled,
+          ripModuleEnabled,
+          lanServerEnabled,
+        });
+        if (res?.state) {
+          renderState(res.state, { forceForms: true });
+          applyViewMode(activeViewMode, { switchToDefault: false });
+        }
+        showToast(
+          res?.ok ? 'Módulos actualizados y aplicados al instante.' : (res?.message || 'No se pudieron guardar los módulos.'),
+          res?.ok ? 'success' : 'error'
+        );
+      } finally {
+        els.saveModulesBtn.disabled = false;
       }
     });
     els.posSuiteOrdersRefreshBtn?.addEventListener('click', () => {

@@ -45,7 +45,7 @@
           <div id="sidebarGoogleRoleHint" class="meta-muted hidden" style="margin-top: 4px; font-size: 11px;"></div>
         </div>
 
-        <div id="sidebarPrinterSwitchWrap" class="sidebar-printer-box">
+        <div id="sidebarPrinterSwitchWrap" class="sidebar-printer-box rip-only-ui">
           <label for="sidebarPrinterSelect" class="sidebar-printer-label">Impresora activa</label>
           <select id="sidebarPrinterSelect" class="input select-input input-compact" aria-label="Cambiar impresora activa"></select>
         </div>
@@ -194,9 +194,12 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span id="supabaseBadgeText">Sin emparejar</span>
           </div>
-          <div id="letopBadge" class="status-chip status-neutral" role="status" aria-live="polite">
+          <div id="letopBadge" class="status-chip status-neutral rip-only-ui" role="status" aria-live="polite">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="letopBadgeText">Programa no detectado</span>
+          </div>
+          <div id="sidebarModulesSummary" class="sidebar-modules-row" title="Módulos cargados en esta PC">
+            <span class="pill pill-neutral">Módulos: Núcleo · Artes WebP</span>
           </div>
           <div class="sidebar-meta-row">
             <span id="privilegePill" class="pill pill-neutral">Estándar</span>
@@ -2225,6 +2228,34 @@
             <span id="printerIdPill" class="pill pill-mono">ID: --</span>
           </header>
 
+          <!-- Active Modules Selector -->
+          <div class="glass-card modules-card">
+            <div class="card-head">
+              <div>
+                <h2>Módulos activos de esta PC</h2>
+                <p class="card-desc">Solo se cargan los procesos y herramientas necesarios según el puesto. Los módulos de impresora/RIP se activan únicamente en estaciones con impresora (como Billy).</p>
+              </div>
+              <button id="saveModulesBtn" type="button" class="btn btn-primary btn-sm">Aplicar módulos</button>
+            </div>
+            <div class="modules-toggle-grid">
+              <label class="toggle-row" for="modArtQueueCheckbox">
+                <input id="modArtQueueCheckbox" type="checkbox" class="toggle-input" checked />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Cola de Artes WebP compartido</strong> (miniaturas entre PCs e historial 7 días)</span>
+              </label>
+              <label class="toggle-row" for="modRipControlCheckbox">
+                <input id="modRipControlCheckbox" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Control de Impresora / RIP</strong> (solo PCs conectadas a plotter o impresora)</span>
+              </label>
+              <label class="toggle-row rip-only-ui" for="modLanServerCheckbox">
+                <input id="modLanServerCheckbox" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Servidor LAN Android</strong> (control directo por Wi‑Fi local en puerto 47821)</span>
+              </label>
+            </div>
+          </div>
+
           <!-- Identity & Pairing -->
           <div class="glass-card">
             <div class="card-head">
@@ -2237,9 +2268,9 @@
             <form id="identityForm" class="form-row-wrap" novalidate>
               <div class="field-grow">
                 <label for="deviceNameInput" class="field-label">Nombre personalizado de esta PC</label>
-                <input id="deviceNameInput" type="text" class="input" maxlength="120" placeholder="Ej: PC Galaxy - Gran Formato" autocomplete="off" />
+                <input id="deviceNameInput" type="text" class="input" maxlength="120" placeholder="Ej: PC Jonathan - Diseño" autocomplete="off" />
               </div>
-              <div class="field-grow">
+              <div class="field-grow rip-only-ui">
                 <label for="printerNameInput" class="field-label">Nombre de esta impresora</label>
                 <input id="printerNameInput" type="text" class="input" placeholder="Ej: Galaxy DX5 - Taller" autocomplete="off" />
               </div>
@@ -2301,7 +2332,7 @@
           </div>
 
           <!-- Target Window Picker -->
-          <div class="glass-card">
+          <div class="glass-card rip-only-ui">
             <div class="card-head">
               <div>
                 <h2>Ventana del programa de impresión</h2>
@@ -2434,7 +2465,7 @@
           </div>
 
           <!-- Hands-Free Pedal / Global Shortcuts -->
-          <div class="glass-card">
+          <div class="glass-card rip-only-ui">
             <div class="card-head">
               <div>
                 <h2>Control manos libres (Pedal USB / Atajos globales)</h2>
@@ -2485,7 +2516,7 @@
           </div>
 
           <!-- Offline LAN Direct Backup -->
-          <div class="glass-card">
+          <div class="glass-card rip-only-ui">
             <div class="card-head">
               <div>
                 <h2>Respaldo Red Local (LAN Directo)</h2>
@@ -2541,8 +2572,8 @@
                 <p class="card-desc">Clona una configuración probada (.vcprinter.json, sin credenciales Supabase) o mide la latencia real Win32.</p>
               </div>
               <div class="header-actions">
-                <button id="exportProfileBtn" type="button" class="btn btn-ghost btn-sm">Exportar perfil</button>
-                <button id="importProfileBtn" type="button" class="btn btn-ghost btn-sm">Importar perfil</button>
+                <button id="exportProfileBtn" type="button" class="btn btn-ghost btn-sm rip-only-ui">Exportar perfil</button>
+                <button id="importProfileBtn" type="button" class="btn btn-ghost btn-sm rip-only-ui">Importar perfil</button>
                 <button id="exportFullBackupBtn" type="button" class="btn btn-ghost btn-sm">Exportar respaldo completo</button>
                 <button id="importFullBackupBtn" type="button" class="btn btn-ghost btn-sm">Restaurar respaldo</button>
                 <button id="testE2eBtn" type="button" class="btn btn-blue btn-sm">Probar conexión E2E</button>
@@ -2565,7 +2596,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.17.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.27.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, red y operación Visual Corp</p>
                 </div>
               </div>

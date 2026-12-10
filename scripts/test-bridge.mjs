@@ -57,7 +57,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.26.0', 'version debe ser 2.26.0');
+  assert.equal(pkg.version, '2.27.0', 'version debe ser 2.27.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -476,7 +476,7 @@ await runTest('Diff legible de hardware y whitelist externa (computeHardwareDiff
   assert.ok(diff.some((d) => d.includes('Red Ethernet: 100 Mbps -> 1000 Mbps')), 'Debe reportar cambio de enlace');
 
   assert.equal(Object.keys(bridgeCore.PC_USAGE_ROLES).length, 8, 'Debe haber exactamente 8 roles de uso');
-  assert.equal(bridgeCore.sanitizeUsageRole('desconocido'), 'impresion_rip');
+  assert.equal(bridgeCore.sanitizeUsageRole('desconocido'), 'general');
   assert.equal(bridgeCore.isAllowedExternalUrl('https://estebanico.com'), true);
   assert.equal(bridgeCore.isAllowedExternalUrl('https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge'), true);
   assert.equal(bridgeCore.isAllowedExternalUrl('https://evil.example.com'), false);
@@ -1074,7 +1074,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.26.0', 'package.json debe marcar version 2.26.0');
+  assert.equal(pkgJson.version, '2.27.0', 'package.json debe marcar version 2.27.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Control');
 

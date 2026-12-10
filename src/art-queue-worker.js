@@ -662,6 +662,7 @@ async function generateWebpThumbnail(
       const info = await sharp(sourcePath, {
         page: 0,
         limitInputPixels: false,
+        unlimited: true,
         sequentialRead: false,
         failOn: 'none',
       })
@@ -688,6 +689,7 @@ async function generateWebpThumbnail(
       const info = await sharp(sourcePath, {
         page: 0,
         limitInputPixels: false,
+        unlimited: true,
         sequentialRead: false,
         failOn: 'none',
       })
@@ -921,6 +923,100 @@ function createArtQueueService({
   let activeWorkersInfo = [];
   let recentNotifications = [];
   let lastSyncError = '';
+  let lastSnapshotSaveAt = 0;
+  let remoteRefreshBusy = false;
+  const downloadingThumbKeys = new Set();
+  const persistedSnapshotPath = cacheRootDir ? path.join(cacheRootDir, 'art-queue-snapshot.json') : '';
+
+  function hydratePersistedSnapshot() {
+    if (!persistedSnapshotPath) return;
+    try {
+      if (!fs.existsSync(persistedSnapshotPath)) return;
+      const raw = fs.readFileSync(persistedSnapshotPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      const rows = Array.isArray(parsed?.items) ? parsed.items : [];
+      const cutoff7dMs = Date.now() - 7 * 86400000;
+      for (const item of rows) {
+        if (!item || !item.fileKey) continue;
+        if (item.status === 'printed') {
+          const pMs = Date.parse(item.printedAt || item.mtimeAt || item.detectedAt || '');
+          if (Number.isFinite(pMs) && pMs < cutoff7dMs) continue;
+        }
+        const hit = item.localThumbPath && fs.existsSync(item.localThumbPath)
+          ? { path: item.localThumbPath }
+          : findLocalThumbFile(cacheRootDir, item.fileKey, item.queueDate || getLocalQueueDateKey());
+        localItemsByKey.set(item.fileKey, {
+          ...item,
+          thumbDataUrl: '',
+          localThumbPath: hit?.path || '',
+        });
+      }
+    } catch {
+      // Non-fatal snapshot hydrate failure
+    }
+  }
+
+  function persistSnapshotToDisk(items = []) {
+    if (!persistedSnapshotPath || !Array.isArray(items) || !items.length) return;
+    const now = Date.now();
+    if (now - lastSnapshotSaveAt < 15000) return;
+    lastSnapshotSaveAt = now;
+    try {
+      fs.mkdirSync(path.dirname(persistedSnapshotPath), { recursive: true });
+      const slimItems = items.slice(0, 260).map((it) => {
+        const copy = { ...it };
+        delete copy.thumbDataUrl;
+        delete copy.thumbUrl;
+        return copy;
+      });
+      const tmpPath = `${persistedSnapshotPath}.tmp`;
+      fs.writeFileSync(
+        tmpPath,
+        JSON.stringify({ version: 1, savedAt: new Date().toISOString(), items: slimItems }),
+        'utf8'
+      );
+      fs.renameSync(tmpPath, persistedSnapshotPath);
+    } catch {
+      // Non-fatal snapshot write failure
+    }
+  }
+
+  async function cacheRemoteThumbsLocally(items = []) {
+    if (!cacheRootDir || typeof fetch !== 'function') return;
+    const candidates = (Array.isArray(items) ? items : []).filter(
+      (it) => it && it.fileKey && it.thumbUrl && !it.thumbDataUrl && !downloadingThumbKeys.has(it.fileKey)
+    );
+    let count = 0;
+    for (const item of candidates) {
+      if (count >= 8) break;
+      const dateKey = item.queueDate || getLocalQueueDateKey();
+      const targetDir = path.join(cacheRootDir, dateKey);
+      const ext = path.extname(String(item.thumbPath || '')).toLowerCase() || '.webp';
+      const outPath = path.join(targetDir, `${item.fileKey}${ext}`);
+      if (fs.existsSync(outPath)) continue;
+      count += 1;
+      downloadingThumbKeys.add(item.fileKey);
+      try {
+        const resp = await fetch(item.thumbUrl);
+        if (!resp.ok) continue;
+        const arrBuf = await resp.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        if (buf.length < 32) continue;
+        await fs.promises.mkdir(targetDir, { recursive: true });
+        await fs.promises.writeFile(outPath, buf);
+        const existingLocal = localItemsByKey.get(item.fileKey);
+        if (existingLocal) {
+          existingLocal.localThumbPath = outPath;
+        }
+      } catch {
+        // Non-fatal background cache fetch
+      } finally {
+        downloadingThumbKeys.delete(item.fileKey);
+      }
+    }
+  }
+
+  hydratePersistedSnapshot();
 
   async function readLocalThumbDataUrl(thumbPath, contentType = 'image/webp') {
     if (!thumbPath) return '';
@@ -1537,6 +1633,18 @@ function createArtQueueService({
       if (claimErr || !Array.isArray(claimedRows) || !claimedRows.length) return false;
 
       const job = claimedRows[0];
+      if (job.thumb_path) {
+        await sb
+          .from('fleet_art_queue')
+          .update({
+            status: job.printed_at ? 'printed' : 'ready',
+            last_error: '',
+            processed_at: job.processed_at || new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', job.id);
+        return true;
+      }
       let sourcePath = path.join(cfg.artQueueDirPath, job.file_name);
       if (!fs.existsSync(sourcePath) && job.printed_folder) {
         const subCandidate = path.join(cfg.artQueueDirPath, job.printed_folder, job.file_name);
@@ -1853,6 +1961,8 @@ function createArtQueueService({
         }
       }
       const snap = await getSnapshot();
+      persistSnapshotToDisk(snap.items);
+      void cacheRemoteThumbsLocally(snap.items);
       const sig = computeQueueSignature(snap);
       if (forceEmit || sig !== lastEmittedQueueSig) {
         lastEmittedQueueSig = sig;
@@ -1861,6 +1971,26 @@ function createArtQueueService({
       return snap;
     } finally {
       scanBusy = false;
+    }
+  }
+
+  async function refreshRemoteOnly({ forceEmit = false } = {}) {
+    if (remoteRefreshBusy) return null;
+    remoteRefreshBusy = true;
+    try {
+      const snap = await getSnapshot();
+      persistSnapshotToDisk(snap.items);
+      void cacheRemoteThumbsLocally(snap.items);
+      const sig = computeQueueSignature(snap);
+      if (forceEmit || sig !== lastEmittedQueueSig) {
+        lastEmittedQueueSig = sig;
+        onQueueUpdated(snap);
+      }
+      return snap;
+    } catch {
+      return null;
+    } finally {
+      remoteRefreshBusy = false;
     }
   }
 
@@ -1948,6 +2078,7 @@ function createArtQueueService({
     stop,
     setBackgroundMode,
     scanAndProcessOnce,
+    refreshRemoteOnly,
     retryJob,
     markNotificationsRead,
     getSnapshot,
