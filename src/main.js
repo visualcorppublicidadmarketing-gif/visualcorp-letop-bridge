@@ -1234,6 +1234,9 @@ function bootstrap() {
   let deviceHeartbeatTimer = null;
   let reconnectTimer = null;
   let statusPollTimer = null;
+  let emitStateTimer = null;
+  let lastEmitStateAt = 0;
+  let isWindowHiddenOrMinimized = false;
   let packagePollTimer = null;
   let isProcessingPackageRequest = false;
   let remoteScriptPollTimer = null;
@@ -2418,11 +2421,34 @@ function bootstrap() {
     };
   }
 
-  function emitState() {
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+  function flushEmitStateNow() {
+    if (emitStateTimer) {
+      clearTimeout(emitStateTimer);
+      emitStateTimer = null;
+    }
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+      lastEmitStateAt = Date.now();
       mainWindow.webContents.send('bridge:state-changed', getSnapshot());
     }
     updateTrayTooltip();
+  }
+
+  function emitState({ immediate = false } = {}) {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized()) {
+      updateTrayTooltip();
+      return;
+    }
+    const elapsed = Date.now() - lastEmitStateAt;
+    if (immediate || elapsed >= 250) {
+      flushEmitStateNow();
+      return;
+    }
+    if (!emitStateTimer) {
+      emitStateTimer = setTimeout(() => {
+        emitStateTimer = null;
+        flushEmitStateNow();
+      }, Math.max(40, 250 - elapsed));
+    }
   }
 
   function emitUpdateStatus(next) {
@@ -5250,29 +5276,39 @@ function bootstrap() {
     return run;
   }
 
-  function readLatestLogTail(folderPath) {
+  function hasConfiguredRipTarget() {
+    return Boolean(
+      String(config.targetProfile?.processName || '').trim() ||
+      String(config.targetProfile?.windowTitleMatch || '').trim() ||
+      String(config.targetProfile?.exePath || '').trim() ||
+      String(config.ripPresetId || '').trim()
+    );
+  }
+
+  async function readLatestLogTail(folderPath) {
     if (!folderPath) {
       return { logFile: null, logLines: [] };
     }
+    let fh = null;
     try {
-      if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
+      const folderStat = await fs.promises.stat(folderPath).catch(() => null);
+      if (!folderStat || !folderStat.isDirectory()) {
         return { logFile: null, logLines: [] };
       }
       const allowedExt = new Set(['.log', '.txt', '.csv']);
-      const entries = fs
-        .readdirSync(folderPath)
-        .filter((name) => allowedExt.has(path.extname(name).toLowerCase()))
-        .map((name) => {
-          const full = path.join(folderPath, name);
-          try {
-            const st = fs.statSync(full);
-            return st.isFile() ? { name, full, mtimeMs: st.mtimeMs, size: st.size } : null;
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean)
-        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const names = await fs.promises.readdir(folderPath);
+      const entries = [];
+      for (const name of names) {
+        if (!allowedExt.has(path.extname(name).toLowerCase())) continue;
+        const full = path.join(folderPath, name);
+        try {
+          const st = await fs.promises.stat(full);
+          if (st.isFile()) entries.push({ name, full, mtimeMs: st.mtimeMs, size: st.size });
+        } catch {
+          // Skip locked file
+        }
+      }
+      entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
       if (!entries.length) {
         return { logFile: null, logLines: [] };
@@ -5282,13 +5318,9 @@ function bootstrap() {
       const maxBytes = 4096;
       const readLen = Math.min(latest.size, maxBytes);
       const startPos = Math.max(0, latest.size - readLen);
-      const fd = fs.openSync(latest.full, 'r');
+      fh = await fs.promises.open(latest.full, 'r');
       const buf = Buffer.alloc(readLen);
-      try {
-        fs.readSync(fd, buf, 0, readLen, startPos);
-      } finally {
-        fs.closeSync(fd);
-      }
+      await fh.read(buf, 0, readLen, startPos);
 
       const lines = buf
         .toString('utf8')
@@ -5300,10 +5332,17 @@ function bootstrap() {
       return { logFile: latest.name, logLines: lines };
     } catch {
       return { logFile: null, logLines: [] };
+    } finally {
+      if (fh) {
+        await fh.close().catch(() => {});
+      }
     }
   }
 
   async function refreshAppStatus({ force = false } = {}) {
+    if (!force && !hasConfiguredRipTarget() && !workerProc) {
+      return appStatus;
+    }
     if (win32Busy && !force) {
       return appStatus;
     }
@@ -5396,7 +5435,7 @@ function bootstrap() {
       capturedAt: new Date().toISOString(),
     };
 
-    if (config.telemetryEnabled) {
+    if (config.telemetryEnabled && (hasConfiguredRipTarget() || workerProc)) {
       const res = await callWin32(
         {
           mode: 'telemetry',
@@ -5486,7 +5525,7 @@ function bootstrap() {
       }
     }
 
-    const logInfo = readLatestLogTail(config.logFolderPath);
+    const logInfo = await readLatestLogTail(config.logFolderPath);
     const lastLogLine = logInfo.logLines.length ? logInfo.logLines[logInfo.logLines.length - 1] : null;
 
     // Auto-extract m² from a newly seen RIP log line if present
@@ -5658,9 +5697,9 @@ function bootstrap() {
     if (!manual && win32Busy) {
       return { ok: true, alerts: activeAlert ? [activeAlert] : [] };
     }
-    const shouldCheckPopups = manual || Boolean(config.watchdogEnabled);
+    const shouldCheckPopups = (manual || Boolean(config.watchdogEnabled)) && (manual || hasConfiguredRipTarget() || Boolean(workerProc));
     let res = { ok: true, alerts: [], foregroundWindow: null };
-    if (shouldCheckPopups || config.autoSwitchProfile) {
+    if (shouldCheckPopups || (config.autoSwitchProfile && (hasConfiguredRipTarget() || Boolean(workerProc)))) {
       res = await callWin32(
         {
           mode: 'check_popups',
@@ -8396,14 +8435,39 @@ function bootstrap() {
       }
     });
 
+    mainWindow.webContents.on('unresponsive', () => {
+      appendLog('warn', 'La ventana de interfaz tardó en responder; liberando carga en segundo plano.');
+    });
+
     mainWindow.once('ready-to-show', () => {
       if (!process.argv.includes('--hidden')) {
         mainWindow.show();
+      } else {
+        isWindowHiddenOrMinimized = true;
+        if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(true);
       }
     });
 
     mainWindow.on('show', () => {
-      emitState();
+      isWindowHiddenOrMinimized = false;
+      if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(false);
+      emitState({ immediate: true });
+    });
+
+    mainWindow.on('restore', () => {
+      isWindowHiddenOrMinimized = false;
+      if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(false);
+      emitState({ immediate: true });
+    });
+
+    mainWindow.on('hide', () => {
+      isWindowHiddenOrMinimized = true;
+      if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(true);
+    });
+
+    mainWindow.on('minimize', () => {
+      isWindowHiddenOrMinimized = true;
+      if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(true);
     });
 
     mainWindow.on('close', (event) => {
@@ -11632,6 +11696,27 @@ function bootstrap() {
     let suiteEmbedView = null;
     let suiteEmbedAttached = false;
     let lastSuiteRoute = '';
+    let suiteEmbedDisposeTimer = null;
+
+    const disposeSuiteEmbedView = () => {
+      if (suiteEmbedDisposeTimer) {
+        clearTimeout(suiteEmbedDisposeTimer);
+        suiteEmbedDisposeTimer = null;
+      }
+      try {
+        if (suiteEmbedView && suiteEmbedAttached && mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView) {
+          mainWindow.contentView.removeChildView(suiteEmbedView);
+        }
+      } catch {}
+      suiteEmbedAttached = false;
+      try {
+        if (suiteEmbedView && !suiteEmbedView.webContents?.isDestroyed()) {
+          suiteEmbedView.webContents.close();
+        }
+      } catch {}
+      suiteEmbedView = null;
+      lastSuiteRoute = '';
+    };
 
     const isAllowedSuiteEmbedUrl = (targetUrl) => {
       try {
@@ -11689,6 +11774,10 @@ function bootstrap() {
 
     ipcMain.handle('bridge:suite-view-show', async (_event, payload = {}) => {
       try {
+        if (suiteEmbedDisposeTimer) {
+          clearTimeout(suiteEmbedDisposeTimer);
+          suiteEmbedDisposeTimer = null;
+        }
         if (!WebContentsView || !mainWindow || mainWindow.isDestroyed() || !mainWindow.contentView) {
           return { ok: false, message: 'Vista integrada no disponible en esta versión.' };
         }
@@ -11722,6 +11811,14 @@ function bootstrap() {
         if (suiteEmbedView && suiteEmbedAttached && mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView) {
           mainWindow.contentView.removeChildView(suiteEmbedView);
           suiteEmbedAttached = false;
+        }
+        if (suiteEmbedView && !suiteEmbedDisposeTimer) {
+          suiteEmbedDisposeTimer = setTimeout(() => {
+            suiteEmbedDisposeTimer = null;
+            if (!suiteEmbedAttached) {
+              disposeSuiteEmbedView();
+            }
+          }, 90000);
         }
         return { ok: true };
       } catch {
@@ -11765,6 +11862,53 @@ function bootstrap() {
         return { ok: true, orders: Array.isArray(data?.orders) ? data.orders : [] };
       } catch (error) {
         return { ok: false, message: error.message, orders: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:work-orders-list', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Empareja esta PC con Visual Corp Suite para ver órdenes.', jobs: [] };
+        }
+        const areaCode = String(payload?.areaCode || '').trim().toUpperCase() || null;
+        const limit = Math.min(120, Math.max(10, Number(payload?.limit || 60)));
+        const { data, error } = await supabaseClient.rpc('get_bridge_work_orders', {
+          p_organization_id: config.organizationId,
+          p_branch_id: config.branchId,
+          p_area_code: areaCode,
+          p_limit: limit,
+        });
+        if (error) {
+          return { ok: false, message: error.message || 'No se pudieron cargar órdenes.', jobs: [] };
+        }
+        return { ok: true, jobs: Array.isArray(data?.jobs) ? data.jobs : [] };
+      } catch (error) {
+        return { ok: false, message: error?.message || 'Error consultando órdenes.', jobs: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:work-orders-update-step', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient) {
+          return { ok: false, message: 'No hay conexión con Supabase.' };
+        }
+        const stepId = String(payload?.stepId || '').trim();
+        const status = String(payload?.status || '').trim().toLowerCase();
+        const note = String(payload?.note || '').trim() || null;
+        if (!isUuid(stepId) || !['waiting', 'ready', 'in_progress', 'completed', 'blocked'].includes(status)) {
+          return { ok: false, message: 'Parámetros inválidos de sub-orden.' };
+        }
+        const { data, error } = await supabaseClient.rpc('update_bridge_work_order_step', {
+          p_step_id: stepId,
+          p_status: status,
+          p_note: note,
+        });
+        if (error) {
+          return { ok: false, message: error.message || 'No se pudo actualizar la sub-orden.' };
+        }
+        return data || { ok: true };
+      } catch (error) {
+        return { ok: false, message: error?.message || 'Error actualizando sub-orden.' };
       }
     });
 
@@ -12975,7 +13119,7 @@ function bootstrap() {
       } finally {
         scheduleStatusPollLoop();
       }
-    }, STATUS_POLL_INTERVAL_MS);
+    }, isWindowHiddenOrMinimized ? Math.max(STATUS_POLL_INTERVAL_MS, 30000) : STATUS_POLL_INTERVAL_MS);
   }
 
   function scheduleWatchdogLoop() {
@@ -12992,7 +13136,7 @@ function bootstrap() {
       } finally {
         scheduleWatchdogLoop();
       }
-    }, WATCHDOG_INTERVAL_MS);
+    }, isWindowHiddenOrMinimized ? Math.max(WATCHDOG_INTERVAL_MS, 30000) : WATCHDOG_INTERVAL_MS);
   }
 
   function scheduleUpdateCheckLoop() {
@@ -13073,6 +13217,10 @@ function bootstrap() {
     if (watchdogTimer) {
       clearTimeout(watchdogTimer);
       watchdogTimer = null;
+    }
+    if (emitStateTimer) {
+      clearTimeout(emitStateTimer);
+      emitStateTimer = null;
     }
     if (updateTimer) {
       clearTimeout(updateTimer);
@@ -13174,8 +13322,10 @@ function bootstrap() {
     }
 
     const enrolledFromDeepLink = await handleDeepLinkFromArgv(process.argv);
-    await ensureWin32Worker({ ignoreBackoff: true });
-    await refreshAppStatus({ force: true });
+    if (hasConfiguredRipTarget()) {
+      await ensureWin32Worker({ ignoreBackoff: true });
+      await refreshAppStatus({ force: true });
+    }
     if (!enrolledFromDeepLink) await connectSupabase();
 
     lastActiveHoursTickAt = Date.now();

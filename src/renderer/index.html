@@ -74,6 +74,16 @@
               <span id="navArtQueueBadge" class="pill pill-mono hidden">0</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="work-orders" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                <rect x="9" y="3" width="6" height="4" rx="1" />
+                <path d="M9 12h6M9 16h4" />
+              </svg>
+              <span>Órdenes de Trabajo</span>
+              <span id="navWorkOrdersBadge" class="pill pill-mono hidden">0</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="pos-suite" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="2" y="4" width="20" height="16" rx="2" />
@@ -424,6 +434,35 @@
               </div>
             </form>
           </details>
+        </section>
+
+        <!-- VIEW: MULTI-AREA WORK ORDERS -->
+        <section id="view-work-orders" class="view-pane" role="tabpanel" aria-label="Órdenes de Trabajo Multi-Área">
+          <header class="view-header">
+            <div>
+              <h1>Órdenes de Trabajo por Área</h1>
+              <p class="view-subtitle">Orden General (ID + nombre corto) dividida automáticamente entre Diseño, Impresión (TIFF en Cola), Taller/Estructura e Instalación</p>
+            </div>
+            <button id="workOrdersRefreshBtn" type="button" class="btn btn-primary btn-sm">Actualizar órdenes</button>
+          </header>
+
+          <div class="glass-card">
+            <div class="work-orders-toolbar">
+              <div class="art-scope-tabs" role="group" aria-label="Filtrar por área">
+                <button type="button" class="art-scope-btn wo-area-btn is-active" data-wo-area="">Todas</button>
+                <button type="button" class="art-scope-btn wo-area-btn" data-wo-area="DIS">Diseño</button>
+                <button type="button" class="art-scope-btn wo-area-btn" data-wo-area="IMP">Impresión</button>
+                <button type="button" class="art-scope-btn wo-area-btn" data-wo-area="TAL">Taller / Estructura e Instalación</button>
+                <button type="button" class="art-scope-btn wo-area-btn" data-wo-area="SUB">Sublimación</button>
+                <button type="button" class="art-scope-btn wo-area-btn" data-wo-area="LAS">Láser</button>
+              </div>
+              <input id="workOrdersSearchInput" type="search" class="input input-compact" placeholder="Buscar por ID venta, nombre corto o cliente…" />
+            </div>
+            <p id="workOrdersStatusText" class="meta-muted" style="margin: 6px 0 10px;">Cargando órdenes…</p>
+            <div id="workOrdersGrid" class="work-orders-grid">
+              <div class="empty-box">Abre esta pestaña con la PC emparejada para ver las órdenes divididas por área.</div>
+            </div>
+          </div>
         </section>
 
         <!-- VIEW: ADMIN FLEET CONTROL TOWER (MANDO ESTILO WEB) -->

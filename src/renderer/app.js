@@ -30,6 +30,12 @@
     navGroups: Array.from(document.querySelectorAll('.nav-group')),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
     navArtQueueBadge: document.getElementById('navArtQueueBadge'),
+    navWorkOrdersBadge: document.getElementById('navWorkOrdersBadge'),
+    workOrdersRefreshBtn: document.getElementById('workOrdersRefreshBtn'),
+    workOrdersAreaBtns: Array.from(document.querySelectorAll('.wo-area-btn')),
+    workOrdersSearchInput: document.getElementById('workOrdersSearchInput'),
+    workOrdersStatusText: document.getElementById('workOrdersStatusText'),
+    workOrdersGrid: document.getElementById('workOrdersGrid'),
     controlMoreMenu: document.getElementById('controlMoreMenu'),
     // Art Queue & Fleet Tower
     artQueueRefreshBtn: document.getElementById('artQueueRefreshBtn'),
@@ -1999,6 +2005,8 @@
     if (!state) return;
     if (activeView === 'art-queue') {
       void refreshArtQueue({ scanNow: false });
+    } else if (activeView === 'work-orders') {
+      void refreshWorkOrders();
     } else if (activeView === 'pos-suite') {
       void refreshPosRecentOrders();
       void syncDockedSuiteEmbed();
@@ -5339,11 +5347,25 @@
     }
   }
 
+  let pendingRafState = null;
+  let rafStateScheduled = false;
+  function scheduleRenderState(state) {
+    pendingRafState = state;
+    if (rafStateScheduled) return;
+    rafStateScheduled = true;
+    requestAnimationFrame(() => {
+      rafStateScheduled = false;
+      const next = pendingRafState;
+      pendingRafState = null;
+      if (next) renderState(next);
+    });
+  }
+
   async function init() {
     bindEvents();
     syncSequenceTargetInput();
 
-    window.letopBridge.onStateChange((state) => renderState(state));
+    window.letopBridge.onStateChange((state) => scheduleRenderState(state));
     window.letopBridge.onUpdateStatus((status) => renderUpdateStatus(status));
     window.letopBridge.onLog((entry) => {
       if (!appState || !entry) return;
@@ -5426,6 +5448,244 @@
   }
 
   let latestArtQueueSnap = null;
+  let lastArtQueueRenderSig = '';
+  let latestWorkOrders = [];
+  let activeWorkOrderArea = '';
+
+  const WO_STATUS_LABELS = {
+    waiting: { label: 'Esperando paso previo', cls: 'pill-neutral' },
+    ready: { label: 'Listo para iniciar', cls: 'pill-cyan' },
+    in_progress: { label: 'En proceso', cls: 'pill-amber' },
+    completed: { label: 'Completado', cls: 'pill-success' },
+    blocked: { label: 'Bloqueado', cls: 'pill-danger' },
+  };
+
+  function renderWorkOrdersView(jobs = latestWorkOrders) {
+    if (!els.workOrdersGrid) return;
+    const allJobs = Array.isArray(jobs) ? jobs : [];
+    const openCount = allJobs.filter((j) => j.status !== 'completed').length;
+    if (els.navWorkOrdersBadge) {
+      els.navWorkOrdersBadge.textContent = String(openCount);
+      els.navWorkOrdersBadge.classList.toggle('hidden', openCount === 0);
+    }
+
+    for (const btn of els.workOrdersAreaBtns || []) {
+      btn.classList.toggle('is-active', (btn.dataset.woArea || '') === activeWorkOrderArea);
+    }
+
+    const q = String(els.workOrdersSearchInput?.value || '').trim().toLowerCase();
+    const filtered = allJobs.filter((job) => {
+      if (activeWorkOrderArea) {
+        const hasStep = Array.isArray(job.steps) && job.steps.some((s) => String(s.area_code || '').toUpperCase() === activeWorkOrderArea);
+        if (!hasStep) return false;
+      }
+      if (!q) return true;
+      const hay = [
+        job.sale_code,
+        job.short_title,
+        job.title,
+        job.customer_name,
+        job.artwork_reference,
+        job.installation_address,
+        ...(Array.isArray(job.steps) ? job.steps.map((s) => `${s.title} ${s.notes || ''} ${s.area_name || ''}`) : []),
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (els.workOrdersStatusText) {
+      els.workOrdersStatusText.textContent = `${filtered.length} orden(es) mostradas (${openCount} abiertas en total)`;
+    }
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = 'No hay órdenes de trabajo que coincidan con el filtro seleccionado.';
+      els.workOrdersGrid.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const job of filtered) {
+      const card = document.createElement('article');
+      card.className = `work-order-card${job.status === 'completed' ? ' is-completed' : ''}`;
+
+      const head = document.createElement('div');
+      head.className = 'work-order-card-head';
+
+      const left = document.createElement('div');
+      left.className = 'work-order-title-wrap';
+      const idRow = document.createElement('div');
+      idRow.className = 'work-order-id-row';
+      const codePill = document.createElement('span');
+      codePill.className = 'pill pill-cyan';
+      codePill.textContent = job.sale_code || 'SIN ID';
+      idRow.appendChild(codePill);
+
+      const jobStatePill = document.createElement('span');
+      jobStatePill.className = job.status === 'completed' ? 'pill pill-success' : 'pill pill-amber';
+      jobStatePill.textContent = job.status === 'completed' ? 'Completada' : 'Activa';
+      idRow.appendChild(jobStatePill);
+
+      if (job.artwork_reference) {
+        const tiffPill = document.createElement('span');
+        tiffPill.className = 'pill pill-success';
+        tiffPill.textContent = `TIFF listo: ${job.artwork_reference}`;
+        idRow.appendChild(tiffPill);
+      }
+
+      const h3 = document.createElement('h3');
+      h3.className = 'work-order-short-title';
+      h3.textContent = job.short_title || job.title || 'Orden de trabajo';
+      left.appendChild(idRow);
+      left.appendChild(h3);
+
+      const meta = document.createElement('div');
+      meta.className = 'work-order-meta';
+      const dueStr = job.due_at ? formatArtDateShort(job.due_at) : 'Sin fecha límite';
+      meta.textContent = `${job.customer_name || 'Cliente mostrador'}${job.customer_phone ? ` · ${job.customer_phone}` : ''} · Entrega: ${dueStr}`;
+      left.appendChild(meta);
+      head.appendChild(left);
+      card.appendChild(head);
+
+      const specs = job.specifications && typeof job.specifications === 'object' ? job.specifications : {};
+      const stSpecs = specs.structure_specs && typeof specs.structure_specs === 'object' ? specs.structure_specs : null;
+      if (stSpecs && (stSpecs.dimensions || stSpecs.structure_type || stSpecs.materials || stSpecs.notes)) {
+        const stBox = document.createElement('div');
+        stBox.className = 'work-order-spec-box';
+        const b = document.createElement('strong');
+        b.textContent = 'Estructura (Taller): ';
+        stBox.appendChild(b);
+        const span = document.createElement('span');
+        span.textContent = [
+          stSpecs.structure_type && `Tipo: ${stSpecs.structure_type}`,
+          stSpecs.dimensions && `Medidas: ${stSpecs.dimensions}`,
+          stSpecs.materials && `Materiales: ${stSpecs.materials}`,
+          stSpecs.notes,
+        ].filter(Boolean).join(' · ');
+        stBox.appendChild(span);
+        card.appendChild(stBox);
+      }
+
+      if (job.installation_required || job.installation_address) {
+        const inBox = document.createElement('div');
+        inBox.className = 'work-order-spec-box';
+        const b = document.createElement('strong');
+        b.textContent = 'Instalación: ';
+        inBox.appendChild(b);
+        const span = document.createElement('span');
+        const instNotes = specs.installation_specs?.notes ? ` · ${specs.installation_specs.notes}` : '';
+        span.textContent = `${job.installation_address || 'Dirección por confirmar'}${instNotes}`;
+        inBox.appendChild(span);
+        if (job.installation_maps_url) {
+          const mapBtn = document.createElement('button');
+          mapBtn.type = 'button';
+          mapBtn.className = 'btn btn-ghost btn-sm';
+          mapBtn.textContent = 'Abrir Maps';
+          mapBtn.addEventListener('click', () => {
+            void window.letopBridge?.openExternal?.(job.installation_maps_url);
+          });
+          inBox.appendChild(mapBtn);
+        }
+        card.appendChild(inBox);
+      }
+
+      const stepsWrap = document.createElement('div');
+      stepsWrap.className = 'work-order-steps';
+      const steps = Array.isArray(job.steps) ? job.steps : [];
+      for (const step of steps) {
+        const row = document.createElement('div');
+        row.className = `work-order-step-row status-${step.status || 'waiting'}`;
+
+        const info = document.createElement('div');
+        info.className = 'work-order-step-info';
+
+        const top = document.createElement('div');
+        top.className = 'work-order-step-top';
+        const areaBadge = document.createElement('span');
+        areaBadge.className = 'pill pill-mono';
+        areaBadge.textContent = step.area_code || 'AREA';
+        const stepTitle = document.createElement('strong');
+        stepTitle.textContent = step.title || step.step_key;
+        const stInfo = WO_STATUS_LABELS[step.status] || { label: step.status || '—', cls: 'pill-neutral' };
+        const statusPill = document.createElement('span');
+        statusPill.className = `pill ${stInfo.cls}`;
+        statusPill.textContent = stInfo.label;
+
+        top.appendChild(areaBadge);
+        top.appendChild(stepTitle);
+        top.appendChild(statusPill);
+        info.appendChild(top);
+
+        if (step.notes) {
+          const noteEl = document.createElement('div');
+          noteEl.className = 'work-order-step-note';
+          noteEl.textContent = step.notes;
+          info.appendChild(noteEl);
+        }
+        row.appendChild(info);
+
+        if (step.status !== 'completed') {
+          const acts = document.createElement('div');
+          acts.className = 'work-order-step-actions';
+          if (step.status !== 'in_progress') {
+            const startBtn = document.createElement('button');
+            startBtn.type = 'button';
+            startBtn.className = 'btn btn-cyan btn-sm';
+            startBtn.textContent = 'Iniciar';
+            startBtn.addEventListener('click', async () => {
+              startBtn.disabled = true;
+              const res = await window.letopBridge.updateWorkOrderStep({ stepId: step.id, status: 'in_progress' });
+              if (res?.ok) {
+                await refreshWorkOrders();
+              } else {
+                startBtn.disabled = false;
+                showToast(res?.message || 'No se pudo iniciar la sub-orden.', 'error');
+              }
+            });
+            acts.appendChild(startBtn);
+          }
+          const doneBtn = document.createElement('button');
+          doneBtn.type = 'button';
+          doneBtn.className = 'btn btn-primary btn-sm';
+          doneBtn.textContent = 'Completar';
+          doneBtn.addEventListener('click', async () => {
+            doneBtn.disabled = true;
+            const res = await window.letopBridge.updateWorkOrderStep({ stepId: step.id, status: 'completed' });
+            if (res?.ok) {
+              showToast(`Sub-orden "${step.title}" completada.`, 'success');
+              await refreshWorkOrders();
+            } else {
+              doneBtn.disabled = false;
+              showToast(res?.message || 'No se pudo completar la sub-orden.', 'error');
+            }
+          });
+          acts.appendChild(doneBtn);
+          row.appendChild(acts);
+        }
+        stepsWrap.appendChild(row);
+      }
+      card.appendChild(stepsWrap);
+      frag.appendChild(card);
+    }
+
+    els.workOrdersGrid.replaceChildren(frag);
+  }
+
+  async function refreshWorkOrders() {
+    if (!window.letopBridge?.listWorkOrders) return;
+    if (els.workOrdersStatusText) {
+      els.workOrdersStatusText.textContent = 'Actualizando órdenes de trabajo…';
+    }
+    const res = await window.letopBridge.listWorkOrders({ areaCode: activeWorkOrderArea || null, limit: 60 });
+    if (!res?.ok) {
+      if (els.workOrdersStatusText) {
+        els.workOrdersStatusText.textContent = res?.message || 'No se pudieron consultar las órdenes.';
+      }
+      return;
+    }
+    latestWorkOrders = Array.isArray(res.jobs) ? res.jobs : [];
+    renderWorkOrdersView(latestWorkOrders);
+  }
   let artQueueDraftMappings = [];
   let activeArtScope = 'pending';
   let activeArtViewMode = (() => {
@@ -6016,12 +6276,40 @@
     container.appendChild(wrap);
   }
 
-  function renderArtQueueView(snap) {
+  function renderArtQueueView(snap, { force = false } = {}) {
     if (!snap || !els.artQueueGrid) return;
     latestArtQueueSnap = snap;
     updateArtQueueBadge(snap);
 
     const allItems = Array.isArray(snap.items) ? snap.items : [];
+    const qVal = String(els.artQueueSearchInput?.value || '').trim().toLowerCase();
+    const matVal = String(els.artQueueMaterialFilter?.value || '').trim().toLowerCase();
+    const advVal = String(els.artQueueAdvisorFilter?.value || '').trim();
+    const desVal = String(els.artQueueDesignerFilter?.value || '').trim();
+    const urgVal = String(els.artQueueUrgencyFilter?.value || 'all');
+    const todayVal = els.artQueueOnlyTodayCheckbox?.checked ? '1' : '0';
+    const sortVal = String(els.artQueueSortSelect?.value || 'priority');
+    const groupVal = String(els.artQueueGroupSelect?.value || 'none');
+    const viewSig = [
+      activeArtScope,
+      activeArtViewMode,
+      qVal,
+      matVal,
+      advVal,
+      desVal,
+      urgVal,
+      todayVal,
+      sortVal,
+      groupVal,
+      snap.dirPath || '',
+      allItems.length,
+      (snap.notifications || []).slice(0, 12).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(','),
+      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}`).join('|'),
+    ].join('::');
+    if (!force && viewSig === lastArtQueueRenderSig) {
+      return;
+    }
+    lastArtQueueRenderSig = viewSig;
     const pendingItems = allItems.filter((i) => i.status !== 'printed' && i.status !== 'archived');
     const printedItems = allItems.filter((i) => i.status === 'printed');
     const urgentCount = pendingItems.filter((i) => i.isUrgent || i.agingLevel === 'overdue').length;
@@ -7332,6 +7620,18 @@
   }
 
   function bindArtQueueAndFleetTowerEvents() {
+    els.workOrdersRefreshBtn?.addEventListener('click', () => {
+      void refreshWorkOrders();
+    });
+    for (const btn of els.workOrdersAreaBtns || []) {
+      btn.addEventListener('click', () => {
+        activeWorkOrderArea = btn.dataset.woArea || '';
+        renderWorkOrdersView(latestWorkOrders);
+      });
+    }
+    els.workOrdersSearchInput?.addEventListener('input', () => {
+      renderWorkOrdersView(latestWorkOrders);
+    });
     els.artQueueRefreshBtn?.addEventListener('click', () => {
       void refreshArtQueue({ scanNow: true });
     });

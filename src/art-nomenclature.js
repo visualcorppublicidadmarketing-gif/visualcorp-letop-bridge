@@ -666,6 +666,24 @@ function readTiffHeaderMeta(filePath) {
   }
 }
 
+async function readTiffHeaderMetaAsync(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  if (ext !== '.tif' && ext !== '.tiff') return null;
+  let fh = null;
+  try {
+    fh = await fs.promises.open(filePath, 'r');
+    const buf = Buffer.alloc(65536);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    return readTiffHeaderFromBuffer(buf.subarray(0, bytesRead));
+  } catch {
+    return null;
+  } finally {
+    if (fh) {
+      await fh.close().catch(() => {});
+    }
+  }
+}
+
 module.exports = {
   MATERIAL_CODES,
   getLocalQueueDateKey,
@@ -678,4 +696,5 @@ module.exports = {
   resolveOriginTags,
   readTiffHeaderFromBuffer,
   readTiffHeaderMeta,
+  readTiffHeaderMetaAsync,
 };
