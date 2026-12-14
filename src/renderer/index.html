@@ -2596,7 +2596,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.27.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.28.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, red y operación Visual Corp</p>
                 </div>
               </div>
@@ -2800,14 +2800,69 @@
     <div id="artPreviewModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="artPreviewModalTitle">
       <div class="modal-card modal-card-wide glass-card">
         <div class="card-head">
-          <div>
+          <div style="min-width: 0; flex: 1 1 260px;">
             <h2 id="artPreviewModalTitle">Vista previa de arte</h2>
             <p id="artPreviewModalMeta" class="card-desc">--</p>
           </div>
-          <button id="closeArtPreviewModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+          <div class="art-preview-actions">
+            <button id="artPreviewOpenBtn" type="button" class="btn btn-ghost btn-sm">Abrir ubicación</button>
+            <button id="artPreviewRenameBtn" type="button" class="btn btn-ghost btn-sm">Renombrar</button>
+            <button id="artPreviewDeleteBtn" type="button" class="btn btn-danger-outline btn-sm">Eliminar</button>
+            <button id="closeArtPreviewModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+          </div>
         </div>
         <div class="art-preview-stage">
           <img id="artPreviewModalImg" class="art-preview-img" alt="Vista previa del arte" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Art Rename Modal -->
+    <div id="artRenameModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="artRenameModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="artRenameModalTitle">Renombrar archivo de arte</h2>
+            <p id="artRenameCurrentName" class="card-desc">--</p>
+          </div>
+          <button id="closeArtRenameModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <form id="artRenameForm" class="stack-form" novalidate>
+          <div>
+            <label for="artRenameInput" class="field-label">Nuevo nombre del archivo</label>
+            <div class="art-rename-input-row">
+              <input id="artRenameInput" type="text" class="input" maxlength="200" placeholder="Ej. LOGO CLIENTE VN 120X80 2V VICKY" autocomplete="off" required />
+              <span id="artRenameExtBadge" class="pill pill-mono">.tif</span>
+            </div>
+            <p class="art-rename-hint">La extensión original se conserva protegida y las etiquetas (material, medidas, copias, asesor) se recalculan al guardar.</p>
+          </div>
+          <div id="artRenameError" class="art-modal-error hidden" role="alert"></div>
+          <div class="art-modal-footer">
+            <button id="cancelArtRenameBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+            <button id="submitArtRenameBtn" type="submit" class="btn btn-primary btn-sm">Guardar nombre</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Art Delete Confirmation Modal -->
+    <div id="artDeleteModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="artDeleteModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="artDeleteModalTitle">Confirmar eliminación de archivo</h2>
+            <p class="card-desc">Esta acción quitará el archivo de la carpeta y de la cola sincronizada.</p>
+          </div>
+          <button id="closeArtDeleteModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <div class="art-delete-warning">
+          <strong id="artDeleteFileName">--</strong>
+          <small id="artDeleteFileMeta">--</small>
+          <p>En unidades locales se enviará a la Papelera cuando Windows lo permita; en discos de red compartidos (como <code>W:\</code>) la eliminación es permanente y el archivo desaparecerá de todas las PCs.</p>
+        </div>
+        <div class="art-modal-footer">
+          <button id="cancelArtDeleteBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+          <button id="confirmArtDeleteBtn" type="button" class="btn btn-danger btn-sm">Confirmar eliminación</button>
         </div>
       </div>
     </div>

@@ -11612,6 +11612,73 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:rename-art-file', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        if (!artQueueService || typeof artQueueService.renameArtFile !== 'function') {
+          return { ok: false, message: 'Servicio de Cola de Artes no disponible.' };
+        }
+        const res = await artQueueService.renameArtFile(payload || {});
+        recordAudit({
+          operatorName,
+          source: 'art_queue',
+          action: 'art_rename',
+          label: `${String(payload?.fileName || '')} -> ${String(res?.newFileName || payload?.newFileName || '')}`,
+          ok: Boolean(res?.ok),
+          message: res?.ok
+            ? `Renombrado a ${res.newFileName}`
+            : String(res?.message || 'Error al renombrar archivo.'),
+        });
+        emitState();
+        return res;
+      } catch (error) {
+        recordAudit({
+          operatorName,
+          source: 'art_queue',
+          action: 'art_rename',
+          label: String(payload?.fileName || 'art_rename'),
+          ok: false,
+          message: error.message,
+        });
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:delete-art-file', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        if (!artQueueService || typeof artQueueService.deleteArtFile !== 'function') {
+          return { ok: false, message: 'Servicio de Cola de Artes no disponible.' };
+        }
+        const res = await artQueueService.deleteArtFile({
+          ...(payload || {}),
+          trashFn: (targetPath) => shell.trashItem(targetPath),
+        });
+        recordAudit({
+          operatorName,
+          source: 'art_queue',
+          action: 'art_delete',
+          label: String(payload?.fileName || ''),
+          ok: Boolean(res?.ok),
+          message: res?.ok
+            ? `Eliminado (${res.deletionMode === 'trash' ? 'Papelera' : res.deletionMode === 'permanent' ? 'Disco/Red' : 'Limpieza'})`
+            : String(res?.message || 'Error al eliminar archivo.'),
+        });
+        emitState();
+        return res;
+      } catch (error) {
+        recordAudit({
+          operatorName,
+          source: 'art_queue',
+          action: 'art_delete',
+          label: String(payload?.fileName || 'art_delete'),
+          ok: false,
+          message: error.message,
+        });
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:get-admin-fleet-overview', async () => {
       try {
         if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {

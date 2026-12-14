@@ -889,6 +889,88 @@ function autoDetectArtQueueDir(activeMappings = [], smbMounts = []) {
   return { found: false, dirPath: '' };
 }
 
+const WINDOWS_RESERVED_FILENAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const WINDOWS_FORBIDDEN_FILE_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
+
+/**
+ * Validates and normalizes a user-requested filename for an art file,
+ * preserving the original extension if omitted and blocking unsafe characters.
+ */
+function sanitizeArtRenameTarget(currentFileName, requestedName) {
+  const currentClean = String(currentFileName || '').trim();
+  const currentExt = path.extname(currentClean);
+  let nextRaw = String(requestedName || '').trim();
+  if (!nextRaw) {
+    return { ok: false, message: 'Escribe un nombre nuevo para el archivo.' };
+  }
+  if (nextRaw.includes('..') || nextRaw.includes('/') || nextRaw.includes('\\')) {
+    return { ok: false, message: 'El nombre no puede incluir rutas ni "..".' };
+  }
+  if (WINDOWS_FORBIDDEN_FILE_CHARS.test(nextRaw)) {
+    return { ok: false, message: 'El nombre contiene caracteres no permitidos en Windows (< > : " / \\ | ? *).' };
+  }
+  nextRaw = nextRaw.replace(/[. ]+$/, '').trim();
+  if (!nextRaw) {
+    return { ok: false, message: 'Escribe un nombre válido.' };
+  }
+
+  let finalName = nextRaw;
+  if (currentExt) {
+    const extLower = currentExt.toLowerCase();
+    if (!finalName.toLowerCase().endsWith(extLower)) {
+      finalName = `${finalName}${currentExt}`;
+    }
+  }
+  const stem = (currentExt ? finalName.slice(0, finalName.length - currentExt.length) : finalName)
+    .replace(/[. ]+$/, '')
+    .trim();
+  if (!stem) {
+    return { ok: false, message: 'El nombre base no puede quedar vacío.' };
+  }
+  if (finalName.length > 220) {
+    return { ok: false, message: 'El nombre es demasiado largo (máximo 220 caracteres).' };
+  }
+  if (WINDOWS_RESERVED_FILENAMES.test(stem)) {
+    return { ok: false, message: `"${stem}" es un nombre reservado del sistema Windows.` };
+  }
+  return { ok: true, fileName: `${stem}${currentExt}`, stem, ext: currentExt };
+}
+
+/**
+ * Safely resolves an art file inside `dirPath` (root or `printedFolder`),
+ * preventing directory traversal outside the configured queue directory.
+ */
+function resolveArtFilePath(dirPath, fileName, printedFolder = '') {
+  const baseStr = String(dirPath || '').trim();
+  if (!baseStr) {
+    return { ok: false, message: 'No hay carpeta de Artes Finales configurada.' };
+  }
+  const cleanFile = String(fileName || '').trim();
+  if (!cleanFile || cleanFile.includes('..') || cleanFile.includes('/') || cleanFile.includes('\\') || path.basename(cleanFile) !== cleanFile) {
+    return { ok: false, message: 'Nombre de archivo no válido.' };
+  }
+  const cleanFolder = String(printedFolder || '').trim().replace(/^[/\\]+|[/\\]+$/g, '');
+  if (cleanFolder && (cleanFolder.includes('..') || path.isAbsolute(cleanFolder))) {
+    return { ok: false, message: 'Subcarpeta no válida.' };
+  }
+  const resolvedBase = path.resolve(baseStr);
+  const targetPath = cleanFolder
+    ? path.resolve(resolvedBase, cleanFolder, cleanFile)
+    : path.resolve(resolvedBase, cleanFile);
+  const rel = path.relative(resolvedBase, targetPath);
+  if (!rel || rel === '.' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return { ok: false, message: 'Ruta fuera de la carpeta de Artes Finales.' };
+  }
+  return {
+    ok: true,
+    resolvedBase,
+    targetPath,
+    targetDir: path.dirname(targetPath),
+    fileName: cleanFile,
+    printedFolder: cleanFolder,
+  };
+}
+
 function createArtQueueService({
   getConfig,
   getSupabaseClient,
@@ -956,10 +1038,10 @@ function createArtQueueService({
     }
   }
 
-  function persistSnapshotToDisk(items = []) {
-    if (!persistedSnapshotPath || !Array.isArray(items) || !items.length) return;
+  function persistSnapshotToDisk(items = [], { force = false } = {}) {
+    if (!persistedSnapshotPath || (!force && (!Array.isArray(items) || !items.length))) return;
     const now = Date.now();
-    if (now - lastSnapshotSaveAt < 15000) return;
+    if (!force && now - lastSnapshotSaveAt < 15000) return;
     lastSnapshotSaveAt = now;
     try {
       fs.mkdirSync(path.dirname(persistedSnapshotPath), { recursive: true });
@@ -2073,6 +2155,408 @@ function createArtQueueService({
     return { ok: !error };
   }
 
+  function findLocalItemEntry({ id = '', fileKey = '', fileName = '', printedFolder = '' } = {}) {
+    const cleanKey = String(fileKey || '').trim();
+    const cleanId = String(id || '').trim();
+    const lowerName = String(fileName || '').trim().toLowerCase();
+    const cleanFolder = String(printedFolder || '').trim();
+    if (cleanKey && localItemsByKey.has(cleanKey)) {
+      return { key: cleanKey, item: localItemsByKey.get(cleanKey) };
+    }
+    for (const [k, it] of localItemsByKey.entries()) {
+      if (cleanId && String(it.id || '') === cleanId) {
+        return { key: k, item: it };
+      }
+      if (
+        lowerName &&
+        String(it.fileName || '').toLowerCase() === lowerName &&
+        String(it.printedFolder || '') === cleanFolder
+      ) {
+        return { key: k, item: it };
+      }
+    }
+    return null;
+  }
+
+  async function renameArtFile({
+    id = '',
+    fileKey = '',
+    fileName = '',
+    printedFolder = '',
+    newFileName = '',
+  } = {}) {
+    const cfg = getConfig?.() || {};
+    const dirPath = String(cfg.artQueueDirPath || '').trim();
+    const resolved = resolveArtFilePath(dirPath, fileName, printedFolder);
+    if (!resolved.ok) return resolved;
+
+    if (!fs.existsSync(resolved.targetPath)) {
+      return { ok: false, message: `El archivo "${resolved.fileName}" ya no se encuentra en esa carpeta.` };
+    }
+
+    const sanitized = sanitizeArtRenameTarget(resolved.fileName, newFileName);
+    if (!sanitized.ok) return sanitized;
+
+    if (sanitized.fileName === resolved.fileName) {
+      return { ok: false, message: 'El nombre nuevo es igual al actual.' };
+    }
+
+    const destResolved = resolveArtFilePath(dirPath, sanitized.fileName, resolved.printedFolder);
+    if (!destResolved.ok) return destResolved;
+
+    const isCaseOnlyRename = sanitized.fileName.toLowerCase() === resolved.fileName.toLowerCase();
+    if (!isCaseOnlyRename && fs.existsSync(destResolved.targetPath)) {
+      return { ok: false, message: `Ya existe un archivo llamado "${sanitized.fileName}" en esa carpeta.` };
+    }
+
+    try {
+      await fs.promises.rename(resolved.targetPath, destResolved.targetPath);
+    } catch (err) {
+      return { ok: false, message: err?.message || 'No se pudo renombrar el archivo en disco.' };
+    }
+
+    let stat;
+    try {
+      stat = await fs.promises.stat(destResolved.targetPath);
+    } catch (err) {
+      return { ok: false, message: err?.message || 'El archivo fue renombrado, pero no se pudo leer su estado.' };
+    }
+
+    const { todayKey } = ensureTodayCacheDir();
+    const hitEntry = findLocalItemEntry({ id, fileKey, fileName: resolved.fileName, printedFolder: resolved.printedFolder });
+    const oldItem = hitEntry?.item || null;
+    const oldKey = hitEntry?.key || String(fileKey || '').trim() || oldItem?.fileKey || '';
+    const newFileKey = computeArtFileKey(sanitized.fileName, stat.size, stat.mtimeMs);
+
+    const parsed = parseArtFilename(sanitized.fileName);
+    const hostname = oldItem?.sourceHostname || cfg.deviceName || os.hostname();
+    const owner = oldItem?.sourceOwner || '';
+    const combinedMappings = [
+      ...(Array.isArray(cfg.artQueuePcMappings) ? cfg.artQueuePcMappings : []),
+      ...(Array.isArray(pcRoleMappings) ? pcRoleMappings : []),
+    ];
+    const origin = resolveOriginTags({
+      parsed,
+      sourceHostname: hostname,
+      sourceOwner: owner,
+      pcRoleMappings: combinedMappings,
+      fallbackDesigner: cfg.artQueueDesignerName || oldItem?.designerName || '',
+      fallbackAdvisor: cfg.artQueueDefaultAdvisor || oldItem?.advisorName || '',
+    });
+
+    const tiffMeta = oldItem?.tiffMeta || {};
+    const preflightWarnings = evaluateArtPreflight(parsed, tiffMeta, stat.size);
+
+    // Continuity: copy/rename cached WebP thumbnail under the new fileKey
+    let nextLocalThumbPath = '';
+    const thumbQueueDate = oldItem?.queueDate || getLocalQueueDateKey(new Date(stat.mtimeMs || Date.now()));
+    const oldThumbHit =
+      oldItem?.localThumbPath && fs.existsSync(oldItem.localThumbPath)
+        ? { path: oldItem.localThumbPath }
+        : oldKey
+          ? findLocalThumbFile(cacheRootDir, oldKey, thumbQueueDate)
+          : null;
+    if (oldThumbHit?.path && cacheRootDir) {
+      try {
+        const thumbExt = path.extname(oldThumbHit.path) || '.webp';
+        const targetThumbDir = path.join(cacheRootDir, thumbQueueDate || todayKey);
+        await fs.promises.mkdir(targetThumbDir, { recursive: true });
+        const destThumbPath = path.join(targetThumbDir, `${newFileKey}${thumbExt}`);
+        if (oldThumbHit.path !== destThumbPath) {
+          await fs.promises.copyFile(oldThumbHit.path, destThumbPath);
+          localThumbDataCache.delete(oldThumbHit.path);
+          try {
+            await fs.promises.unlink(oldThumbHit.path);
+          } catch {
+            // Ignore cleanup failure of old thumb file
+          }
+        }
+        nextLocalThumbPath = destThumbPath;
+      } catch {
+        nextLocalThumbPath = oldThumbHit.path;
+      }
+    }
+
+    const updatedItem = {
+      ...(oldItem || {
+        queueDate: thumbQueueDate,
+        shareKey: path.basename(String(dirPath || 'default')).toLowerCase() || 'default',
+        detectedAt: new Date(stat.birthtimeMs || stat.mtimeMs || Date.now()).toISOString(),
+        status: resolved.printedFolder ? 'printed' : 'pending',
+        printedAt: resolved.printedFolder ? new Date(stat.mtimeMs || Date.now()).toISOString() : null,
+        printedFolder: resolved.printedFolder || '',
+        saleId: null,
+        customerName: '',
+        customerPhone: '',
+        paymentStatus: '',
+        saleTotal: null,
+        salePaid: null,
+        saleBalance: null,
+        thumbPath: '',
+        thumbUrl: '',
+        workerHostname: '',
+      }),
+      fileKey: newFileKey,
+      fileName: sanitized.fileName,
+      fullPath: destResolved.targetPath,
+      ext: sanitized.ext.toLowerCase(),
+      sizeBytes: stat.size,
+      mtimeAt: new Date(stat.mtimeMs || Date.now()).toISOString(),
+      orderCode: parsed.orderCode || '',
+      preflightWarnings,
+      materialCode: parsed.materialCode,
+      materialLabel: parsed.materialLabel,
+      jobTitle: parsed.jobTitle,
+      widthCm: parsed.widthCm ?? tiffMeta.realWidthCm ?? oldItem?.widthCm ?? null,
+      heightCm: parsed.heightCm ?? tiffMeta.realHeightCm ?? oldItem?.heightCm ?? null,
+      copies: parsed.copies,
+      totalSqm: parsed.totalSqm,
+      advisorName: origin.advisorName,
+      designerName: origin.designerName,
+      sourceHostname: hostname,
+      sourceOwner: owner,
+      tags: origin.tags,
+      isUrgent: Boolean(parsed.isUrgent),
+      deliveryTimeText: parsed.deliveryTimeText || '',
+      finishTags: Array.isArray(parsed.finishTags) ? parsed.finishTags : [],
+      localThumbPath: nextLocalThumbPath,
+      thumbDataUrl: '',
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Update tracker immediately so the renamed file does not briefly vanish into "printed" on next poll
+    tracker.seen.delete(resolved.fileName);
+    tracker.seen.set(sanitized.fileName, {
+      sig: `${stat.size}|${Math.round(stat.mtimeMs)}`,
+      firstStableAt: Date.now() - 10000,
+    });
+
+    if (oldKey && oldKey !== newFileKey) {
+      localItemsByKey.delete(oldKey);
+    }
+    localItemsByKey.set(newFileKey, updatedItem);
+
+    if (resolved.printedFolder && Array.isArray(cachedPrintedSubfolderItems)) {
+      for (const pf of cachedPrintedSubfolderItems) {
+        if (
+          String(pf.fileName || '').toLowerCase() === resolved.fileName.toLowerCase() &&
+          String(pf.printedFolder || '') === resolved.printedFolder
+        ) {
+          pf.fileName = sanitized.fileName;
+          pf.fullPath = destResolved.targetPath;
+        }
+      }
+    }
+
+    const sb = getSupabaseClient?.();
+    const { organizationId, branchId } = getDeviceIds?.() || {};
+    if (sb && organizationId && branchId) {
+      try {
+        const cleanId = String(id || oldItem?.id || '').trim();
+        const updatePayload = {
+          file_key: newFileKey,
+          file_name: sanitized.fileName,
+          file_ext: updatedItem.ext,
+          file_size_bytes: stat.size,
+          file_mtime_at: updatedItem.mtimeAt,
+          job_title: updatedItem.jobTitle || sanitized.fileName,
+          material_code: updatedItem.materialCode || '',
+          material_label: updatedItem.materialLabel || '',
+          width_cm: updatedItem.widthCm,
+          height_cm: updatedItem.heightCm,
+          copies: updatedItem.copies || 1,
+          total_sqm: updatedItem.totalSqm,
+          advisor_name: updatedItem.advisorName || '',
+          designer_name: updatedItem.designerName || '',
+          tags: updatedItem.tags || [],
+          order_code: updatedItem.orderCode || '',
+          preflight_warnings: updatedItem.preflightWarnings || [],
+          is_urgent: Boolean(updatedItem.isUrgent),
+          delivery_time_text: updatedItem.deliveryTimeText || '',
+          finish_tags: updatedItem.finishTags || [],
+          updated_at: updatedItem.updatedAt,
+        };
+        let query = sb
+          .from('fleet_art_queue')
+          .update(updatePayload)
+          .eq('organization_id', organizationId)
+          .eq('branch_id', branchId);
+        if (cleanId) {
+          query = query.eq('id', cleanId);
+        } else if (oldKey) {
+          query = query.eq('file_key', oldKey);
+        } else {
+          query = query.eq('file_name', resolved.fileName);
+        }
+        const { error: updateErr } = await query;
+        if (updateErr) {
+          appendLog('warn', `Renombrar Cola de Artes (Supabase): ${updateErr.message}`);
+        } else if (cleanId && updatedItem.orderCode) {
+          try {
+            await sb.rpc('sync_art_queue_pos_link', { p_art_queue_id: cleanId });
+          } catch {
+            // Non-fatal POS re-link
+          }
+        }
+      } catch (err) {
+        appendLog('warn', `Renombrar Cola de Artes (Supabase): ${err?.message || err}`);
+      }
+    }
+
+    const snap = await getSnapshot();
+    persistSnapshotToDisk(snap.items, { force: true });
+    lastEmittedQueueSig = computeQueueSignature(snap);
+    onQueueUpdated(snap);
+    appendLog('info', `Cola de Artes: renombrado "${resolved.fileName}" -> "${sanitized.fileName}".`);
+    return {
+      ok: true,
+      oldFileName: resolved.fileName,
+      newFileName: sanitized.fileName,
+      fileKey: newFileKey,
+      snapshot: snap,
+    };
+  }
+
+  async function deleteArtFile({
+    id = '',
+    fileKey = '',
+    fileName = '',
+    printedFolder = '',
+    trashFn = null,
+  } = {}) {
+    const cfg = getConfig?.() || {};
+    const dirPath = String(cfg.artQueueDirPath || '').trim();
+    const resolved = resolveArtFilePath(dirPath, fileName, printedFolder);
+    if (!resolved.ok) return resolved;
+
+    const hitEntry = findLocalItemEntry({ id, fileKey, fileName: resolved.fileName, printedFolder: resolved.printedFolder });
+    const oldItem = hitEntry?.item || null;
+    const oldKey = hitEntry?.key || String(fileKey || '').trim() || oldItem?.fileKey || '';
+
+    let deletionMode = 'cleanup';
+    if (fs.existsSync(resolved.targetPath)) {
+      if (typeof trashFn === 'function') {
+        try {
+          await trashFn(resolved.targetPath);
+          deletionMode = 'trash';
+        } catch {
+          await fs.promises.unlink(resolved.targetPath);
+          deletionMode = 'permanent';
+        }
+      } else {
+        await fs.promises.unlink(resolved.targetPath);
+        deletionMode = 'permanent';
+      }
+    }
+
+    tracker.seen.delete(resolved.fileName);
+
+    // Clean cached WebP thumbnail locally
+    const cachedHit =
+      oldItem?.localThumbPath && fs.existsSync(oldItem.localThumbPath)
+        ? { path: oldItem.localThumbPath }
+        : oldKey && cacheRootDir
+          ? findLocalThumbFile(cacheRootDir, oldKey, oldItem?.queueDate || getLocalQueueDateKey())
+          : null;
+    if (cachedHit?.path) {
+      localThumbDataCache.delete(cachedHit.path);
+      try {
+        await fs.promises.unlink(cachedHit.path);
+      } catch {
+        // Ignore ENOENT / unlink failure
+      }
+    }
+
+    if (oldKey) {
+      localItemsByKey.delete(oldKey);
+    }
+    for (const [k, it] of localItemsByKey.entries()) {
+      if (
+        String(it.fileName || '').toLowerCase() === resolved.fileName.toLowerCase() &&
+        String(it.printedFolder || '') === resolved.printedFolder
+      ) {
+        localItemsByKey.delete(k);
+      }
+    }
+    if (Array.isArray(cachedPrintedSubfolderItems)) {
+      cachedPrintedSubfolderItems = cachedPrintedSubfolderItems.filter(
+        (pf) =>
+          !(
+            String(pf.fileName || '').toLowerCase() === resolved.fileName.toLowerCase() &&
+            String(pf.printedFolder || '') === resolved.printedFolder
+          )
+      );
+    }
+
+    const sb = getSupabaseClient?.();
+    const { organizationId, branchId } = getDeviceIds?.() || {};
+    if (sb && organizationId && branchId) {
+      try {
+        const cleanId = String(id || oldItem?.id || '').trim();
+        let thumbPathToRemove = String(oldItem?.thumbPath || '').trim();
+
+        let selectQuery = sb
+          .from('fleet_art_queue')
+          .select('id, thumb_path')
+          .eq('organization_id', organizationId)
+          .eq('branch_id', branchId);
+        if (cleanId) {
+          selectQuery = selectQuery.eq('id', cleanId);
+        } else if (oldKey) {
+          selectQuery = selectQuery.eq('file_key', oldKey);
+        } else {
+          selectQuery = selectQuery.eq('file_name', resolved.fileName);
+        }
+        const { data: matchedRows } = await selectQuery.limit(5);
+        const idsToDelete = (matchedRows || []).map((r) => r.id).filter(Boolean);
+        if (!thumbPathToRemove && Array.isArray(matchedRows) && matchedRows[0]?.thumb_path) {
+          thumbPathToRemove = matchedRows[0].thumb_path;
+        }
+
+        if (idsToDelete.length) {
+          const { error: delErr } = await sb
+            .from('fleet_art_queue')
+            .delete()
+            .in('id', idsToDelete);
+          if (delErr) {
+            appendLog('warn', `Eliminar Cola de Artes (Supabase): ${delErr.message}`);
+          }
+        } else if (cleanId || oldKey) {
+          let fallbackDel = sb
+            .from('fleet_art_queue')
+            .delete()
+            .eq('organization_id', organizationId)
+            .eq('branch_id', branchId);
+          fallbackDel = cleanId ? fallbackDel.eq('id', cleanId) : fallbackDel.eq('file_key', oldKey);
+          await fallbackDel;
+        }
+
+        if (thumbPathToRemove) {
+          signedUrlCache.delete(thumbPathToRemove);
+          try {
+            await sb.storage.from('art-queue-thumbs').remove([thumbPathToRemove]);
+          } catch {
+            // Non-fatal storage cleanup
+          }
+        }
+      } catch (err) {
+        appendLog('warn', `Eliminar Cola de Artes (Supabase): ${err?.message || err}`);
+      }
+    }
+
+    const snap = await getSnapshot();
+    persistSnapshotToDisk(snap.items, { force: true });
+    lastEmittedQueueSig = computeQueueSignature(snap);
+    onQueueUpdated(snap);
+    appendLog('info', `Cola de Artes: eliminado "${resolved.fileName}" (${deletionMode}).`);
+    return {
+      ok: true,
+      deletedFileName: resolved.fileName,
+      deletionMode,
+      snapshot: snap,
+    };
+  }
+
   return {
     start,
     stop,
@@ -2080,6 +2564,8 @@ function createArtQueueService({
     scanAndProcessOnce,
     refreshRemoteOnly,
     retryJob,
+    renameArtFile,
+    deleteArtFile,
     markNotificationsRead,
     getSnapshot,
     refreshPcRoleMappings,
@@ -2099,5 +2585,7 @@ module.exports = {
   extractEmbeddedPreviewBuffer,
   generateWebpThumbnail,
   autoDetectArtQueueDir,
+  sanitizeArtRenameTarget,
+  resolveArtFilePath,
   createArtQueueService,
 };

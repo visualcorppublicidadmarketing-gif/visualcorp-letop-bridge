@@ -35,9 +35,9 @@ async function main() {
   assert.equal(isPrinterStationRole('ventas'), false);
   assert.equal(isPrinterStationRole('general'), false);
 
-  // 3. package.json admin elevation & version
+  // 3. package.json admin elevation & version (>= 2.27.0)
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.27.0', 'package.json debe ser v2.27.0');
+  assert.match(pkg.version, /^2\.(2[7-9]|[3-9]\d)\.\d+$/, 'package.json debe ser v2.27.0 o superior');
   assert.equal(
     pkg.build?.win?.requestedExecutionLevel,
     'requireAdministrator',
@@ -72,7 +72,7 @@ async function main() {
   // 6. Renderer modular UI contracts
   const htmlSrc = fs.readFileSync(path.join(rootDir, 'src/renderer/index.html'), 'utf8');
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/renderer/app.js'), 'utf8');
-  assert.match(htmlSrc, /id="aboutVersionLabel"[^>]*>v2\.27\.0</, 'Acerca debe mostrar v2.27.0');
+  assert.match(htmlSrc, /id="aboutVersionLabel"[^>]*>v2\.(2[7-9]|[3-9]\d)\.\d+</, 'Acerca debe mostrar v2.27.0+');
   assert.match(htmlSrc, /id="saveModulesBtn"/, 'Ajustes debe incluir tarjeta de módulos activos');
   assert.ok((htmlSrc.match(/rip-only-ui/g) || []).length >= 5, 'Controles RIP deben tener clase rip-only-ui');
   assert.match(appSrc, /function isRipModuleActive\(/, 'app.js debe comprobar el módulo rip_control');

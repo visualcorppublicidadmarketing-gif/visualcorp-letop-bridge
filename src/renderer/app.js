@@ -72,7 +72,25 @@
     artPreviewModalTitle: document.getElementById('artPreviewModalTitle'),
     artPreviewModalMeta: document.getElementById('artPreviewModalMeta'),
     artPreviewModalImg: document.getElementById('artPreviewModalImg'),
+    artPreviewOpenBtn: document.getElementById('artPreviewOpenBtn'),
+    artPreviewRenameBtn: document.getElementById('artPreviewRenameBtn'),
+    artPreviewDeleteBtn: document.getElementById('artPreviewDeleteBtn'),
     closeArtPreviewModalBtn: document.getElementById('closeArtPreviewModalBtn'),
+    artRenameModalOverlay: document.getElementById('artRenameModalOverlay'),
+    artRenameForm: document.getElementById('artRenameForm'),
+    artRenameCurrentName: document.getElementById('artRenameCurrentName'),
+    artRenameInput: document.getElementById('artRenameInput'),
+    artRenameExtBadge: document.getElementById('artRenameExtBadge'),
+    artRenameError: document.getElementById('artRenameError'),
+    closeArtRenameModalBtn: document.getElementById('closeArtRenameModalBtn'),
+    cancelArtRenameBtn: document.getElementById('cancelArtRenameBtn'),
+    submitArtRenameBtn: document.getElementById('submitArtRenameBtn'),
+    artDeleteModalOverlay: document.getElementById('artDeleteModalOverlay'),
+    artDeleteFileName: document.getElementById('artDeleteFileName'),
+    artDeleteFileMeta: document.getElementById('artDeleteFileMeta'),
+    closeArtDeleteModalBtn: document.getElementById('closeArtDeleteModalBtn'),
+    cancelArtDeleteBtn: document.getElementById('cancelArtDeleteBtn'),
+    confirmArtDeleteBtn: document.getElementById('confirmArtDeleteBtn'),
     fleetTowerRefreshBtn: document.getElementById('fleetTowerRefreshBtn'),
     fleetTowerSubtitle: document.getElementById('fleetTowerSubtitle'),
     fleetTowerOnlinePill: document.getElementById('fleetTowerOnlinePill'),
@@ -4293,6 +4311,14 @@
 
     window.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
+      if (els.artDeleteModalOverlay && !els.artDeleteModalOverlay.classList.contains('hidden')) {
+        closeArtDeleteModal();
+        return;
+      }
+      if (els.artRenameModalOverlay && !els.artRenameModalOverlay.classList.contains('hidden')) {
+        closeArtRenameModal();
+        return;
+      }
       if (els.supportModalOverlay && !els.supportModalOverlay.classList.contains('hidden')) {
         closeSupportModal();
       }
@@ -5488,6 +5514,9 @@
 
   let latestArtQueueSnap = null;
   let lastArtQueueRenderSig = '';
+  let activeArtPreviewItem = null;
+  let activeArtRenameItem = null;
+  let activeArtDeleteItem = null;
   let latestWorkOrders = [];
   let activeWorkOrderArea = '';
 
@@ -5769,28 +5798,42 @@
     els.navArtQueueBadge.classList.toggle('hidden', pendingCount === 0);
   }
 
+  function splitArtFileNameParts(fileName) {
+    const raw = String(fileName || '').trim();
+    const dotIdx = raw.lastIndexOf('.');
+    if (dotIdx > 0 && dotIdx < raw.length - 1) {
+      return { stem: raw.slice(0, dotIdx), ext: raw.slice(dotIdx) };
+    }
+    return { stem: raw, ext: '' };
+  }
+
+  function formatArtItemSummaryMeta(item) {
+    if (!item) return '--';
+    return [
+      item.materialLabel || item.materialCode?.toUpperCase(),
+      item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
+      item.copies > 1 ? `${item.copies}V` : null,
+      item.totalSqm ? `${item.totalSqm} m²` : null,
+      item.orderCode ? `Orden ${item.orderCode}` : null,
+      item.customerName ? `Cliente: ${item.customerName}` : null,
+      item.paymentStatus === 'paid'
+        ? 'POS Pagado'
+        : (item.paymentStatus === 'partial'
+          ? `Abono (Debe $${Number(item.saleBalance || 0).toFixed(2)})`
+          : (item.paymentStatus === 'unpaid' ? `Sin abono ($${Number(item.saleBalance || 0).toFixed(2)})` : null)),
+      item.advisorName ? `Asesor: ${item.advisorName}` : null,
+      item.designerName ? `Diseño: ${item.designerName}` : null,
+      formatBytesCompact(item.sizeBytes),
+    ].filter(Boolean).join(' · ');
+  }
+
   function openArtPreviewModal(item) {
     const src = item?.thumbUrl || item?.thumbDataUrl || '';
     if (!src || !els.artPreviewModalOverlay) return;
+    activeArtPreviewItem = item;
     if (els.artPreviewModalTitle) els.artPreviewModalTitle.textContent = item.jobTitle || item.fileName || 'Vista previa';
     if (els.artPreviewModalMeta) {
-      const parts = [
-        item.materialLabel || item.materialCode?.toUpperCase(),
-        item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : null,
-        item.copies > 1 ? `${item.copies}V` : null,
-        item.totalSqm ? `${item.totalSqm} m²` : null,
-        item.orderCode ? `Orden ${item.orderCode}` : null,
-        item.customerName ? `Cliente: ${item.customerName}` : null,
-        item.paymentStatus === 'paid'
-          ? 'POS Pagado'
-          : (item.paymentStatus === 'partial'
-            ? `Abono (Debe $${Number(item.saleBalance || 0).toFixed(2)})`
-            : (item.paymentStatus === 'unpaid' ? `Sin abono ($${Number(item.saleBalance || 0).toFixed(2)})` : null)),
-        item.advisorName ? `Asesor: ${item.advisorName}` : null,
-        item.designerName ? `Diseño: ${item.designerName}` : null,
-        formatBytesCompact(item.sizeBytes),
-      ].filter(Boolean);
-      els.artPreviewModalMeta.textContent = parts.join(' · ');
+      els.artPreviewModalMeta.textContent = formatArtItemSummaryMeta(item) || '--';
     }
     if (els.artPreviewModalImg) {
       els.artPreviewModalImg.src = src;
@@ -5801,7 +5844,76 @@
   function closeArtPreviewModal() {
     if (!els.artPreviewModalOverlay) return;
     els.artPreviewModalOverlay.classList.add('hidden');
+    activeArtPreviewItem = null;
     if (els.artPreviewModalImg) els.artPreviewModalImg.removeAttribute('src');
+  }
+
+  function openArtRenameModal(item) {
+    if (!item || !els.artRenameModalOverlay) return;
+    activeArtRenameItem = item;
+    const { stem, ext } = splitArtFileNameParts(item.fileName);
+    if (els.artRenameCurrentName) {
+      els.artRenameCurrentName.textContent = item.printedFolder
+        ? `Actual: ${item.fileName} (carpeta ${item.printedFolder})`
+        : `Actual: ${item.fileName}`;
+    }
+    if (els.artRenameInput) {
+      els.artRenameInput.value = stem;
+    }
+    if (els.artRenameExtBadge) {
+      els.artRenameExtBadge.textContent = ext || 'sin ext.';
+      els.artRenameExtBadge.classList.toggle('hidden', !ext);
+    }
+    if (els.artRenameError) {
+      els.artRenameError.textContent = '';
+      els.artRenameError.classList.add('hidden');
+    }
+    if (els.submitArtRenameBtn) {
+      els.submitArtRenameBtn.disabled = false;
+      els.submitArtRenameBtn.textContent = 'Guardar nombre';
+    }
+    els.artRenameModalOverlay.classList.remove('hidden');
+    setTimeout(() => {
+      els.artRenameInput?.focus();
+      els.artRenameInput?.select();
+    }, 20);
+  }
+
+  function closeArtRenameModal() {
+    if (!els.artRenameModalOverlay) return;
+    els.artRenameModalOverlay.classList.add('hidden');
+    activeArtRenameItem = null;
+    if (els.artRenameError) {
+      els.artRenameError.textContent = '';
+      els.artRenameError.classList.add('hidden');
+    }
+  }
+
+  function openArtDeleteModal(item) {
+    if (!item || !els.artDeleteModalOverlay) return;
+    activeArtDeleteItem = item;
+    if (els.artDeleteFileName) {
+      els.artDeleteFileName.textContent = item.fileName || item.jobTitle || 'Archivo sin nombre';
+    }
+    if (els.artDeleteFileMeta) {
+      const locationLabel = item.printedFolder ? `Subcarpeta "${item.printedFolder}"` : 'Raíz (pendiente por imprimir)';
+      els.artDeleteFileMeta.textContent = [
+        locationLabel,
+        formatBytesCompact(item.sizeBytes),
+        item.advisorName ? `Asesor: ${item.advisorName}` : null,
+      ].filter(Boolean).join(' · ');
+    }
+    if (els.confirmArtDeleteBtn) {
+      els.confirmArtDeleteBtn.disabled = false;
+      els.confirmArtDeleteBtn.textContent = 'Confirmar eliminación';
+    }
+    els.artDeleteModalOverlay.classList.remove('hidden');
+  }
+
+  function closeArtDeleteModal() {
+    if (!els.artDeleteModalOverlay) return;
+    els.artDeleteModalOverlay.classList.add('hidden');
+    activeArtDeleteItem = null;
   }
 
   function renderArtPcMappings(mappings) {
@@ -6190,6 +6302,9 @@
         actions.appendChild(waBtn);
       }
 
+      const btnGroup = document.createElement('div');
+      btnGroup.className = 'art-card-action-btns';
+
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'btn btn-ghost btn-sm';
@@ -6201,7 +6316,23 @@
         });
         if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
       });
-      actions.appendChild(openBtn);
+      btnGroup.appendChild(openBtn);
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'btn btn-ghost btn-sm';
+      renameBtn.textContent = 'Renombrar';
+      renameBtn.addEventListener('click', () => openArtRenameModal(item));
+      btnGroup.appendChild(renameBtn);
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'btn btn-danger-outline btn-sm';
+      deleteBtn.textContent = 'Eliminar';
+      deleteBtn.addEventListener('click', () => openArtDeleteModal(item));
+      btnGroup.appendChild(deleteBtn);
+
+      actions.appendChild(btnGroup);
       card.appendChild(actions);
 
       grid.appendChild(card);
@@ -6234,6 +6365,23 @@
         item.status === 'printed' ? 'Impreso' : (item.isUrgent ? 'URGENTE' : item.waitingLabel || null),
       ].filter(Boolean).join(' · ');
       tile.appendChild(meta);
+
+      const tileActions = document.createElement('div');
+      tileActions.className = 'art-icon-actions';
+      const tileRenameBtn = document.createElement('button');
+      tileRenameBtn.type = 'button';
+      tileRenameBtn.className = 'btn btn-ghost btn-sm';
+      tileRenameBtn.textContent = 'Renombrar';
+      tileRenameBtn.addEventListener('click', () => openArtRenameModal(item));
+      tileActions.appendChild(tileRenameBtn);
+
+      const tileDeleteBtn = document.createElement('button');
+      tileDeleteBtn.type = 'button';
+      tileDeleteBtn.className = 'btn btn-danger-outline btn-sm';
+      tileDeleteBtn.textContent = 'Eliminar';
+      tileDeleteBtn.addEventListener('click', () => openArtDeleteModal(item));
+      tileActions.appendChild(tileDeleteBtn);
+      tile.appendChild(tileActions);
 
       grid.appendChild(tile);
     }
@@ -6293,6 +6441,9 @@
       tr.appendChild(tdState);
 
       const tdAct = document.createElement('td');
+      const actWrap = document.createElement('div');
+      actWrap.className = 'art-table-actions';
+
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'btn btn-ghost btn-sm';
@@ -6304,7 +6455,23 @@
         });
         if (!res?.ok) showToast(res?.message || 'No se pudo abrir.', 'error');
       });
-      tdAct.appendChild(openBtn);
+      actWrap.appendChild(openBtn);
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'btn btn-ghost btn-sm';
+      renameBtn.textContent = 'Renombrar';
+      renameBtn.addEventListener('click', () => openArtRenameModal(item));
+      actWrap.appendChild(renameBtn);
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'btn btn-danger-outline btn-sm';
+      deleteBtn.textContent = 'Eliminar';
+      deleteBtn.addEventListener('click', () => openArtDeleteModal(item));
+      actWrap.appendChild(deleteBtn);
+
+      tdAct.appendChild(actWrap);
       tr.appendChild(tdAct);
 
       tbody.appendChild(tr);
@@ -7874,6 +8041,152 @@
     els.closeArtPreviewModalBtn?.addEventListener('click', closeArtPreviewModal);
     els.artPreviewModalOverlay?.addEventListener('click', (ev) => {
       if (ev.target === els.artPreviewModalOverlay) closeArtPreviewModal();
+    });
+    els.artPreviewOpenBtn?.addEventListener('click', async () => {
+      if (!activeArtPreviewItem || !window.letopBridge?.openArtFile) return;
+      const res = await window.letopBridge.openArtFile({
+        fileName: activeArtPreviewItem.fileName,
+        printedFolder: activeArtPreviewItem.printedFolder || '',
+      });
+      if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
+    });
+    els.artPreviewRenameBtn?.addEventListener('click', () => {
+      if (activeArtPreviewItem) openArtRenameModal(activeArtPreviewItem);
+    });
+    els.artPreviewDeleteBtn?.addEventListener('click', () => {
+      if (activeArtPreviewItem) openArtDeleteModal(activeArtPreviewItem);
+    });
+
+    els.closeArtRenameModalBtn?.addEventListener('click', closeArtRenameModal);
+    els.cancelArtRenameBtn?.addEventListener('click', closeArtRenameModal);
+    els.artRenameModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.artRenameModalOverlay) closeArtRenameModal();
+    });
+    els.artRenameForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!activeArtRenameItem) return;
+      const targetItem = activeArtRenameItem;
+      const { ext } = splitArtFileNameParts(targetItem.fileName);
+      const rawInput = String(els.artRenameInput?.value || '').trim();
+      const requestedName = ext && !rawInput.toLowerCase().endsWith(ext.toLowerCase())
+        ? `${rawInput}${ext}`
+        : rawInput;
+      if (!rawInput) {
+        if (els.artRenameError) {
+          els.artRenameError.textContent = 'Escribe un nombre nuevo para el archivo.';
+          els.artRenameError.classList.remove('hidden');
+        }
+        els.artRenameInput?.focus();
+        return;
+      }
+      if (!window.letopBridge?.renameArtFile) {
+        showToast('Actualiza la aplicación para usar esta función.', 'error');
+        return;
+      }
+      if (els.artRenameError) {
+        els.artRenameError.textContent = '';
+        els.artRenameError.classList.add('hidden');
+      }
+      if (els.submitArtRenameBtn) {
+        els.submitArtRenameBtn.disabled = true;
+        els.submitArtRenameBtn.textContent = 'Renombrando…';
+      }
+      try {
+        const res = await window.letopBridge.renameArtFile({
+          id: targetItem.id || '',
+          fileKey: targetItem.fileKey || '',
+          fileName: targetItem.fileName,
+          printedFolder: targetItem.printedFolder || '',
+          newFileName: requestedName,
+        });
+        if (!res?.ok) {
+          const errMsg = res?.message || 'No se pudo renombrar el archivo.';
+          if (els.artRenameError) {
+            els.artRenameError.textContent = errMsg;
+            els.artRenameError.classList.remove('hidden');
+          }
+          showToast(errMsg, 'error');
+          return;
+        }
+        const wasPreviewSame = activeArtPreviewItem && activeArtPreviewItem.fileName === targetItem.fileName;
+        closeArtRenameModal();
+        if (res.snapshot) {
+          renderArtQueueView(res.snapshot, { force: true });
+          if (wasPreviewSame) {
+            const refreshedItem = (res.snapshot.items || []).find((i) => i.fileName === res.newFileName);
+            if (refreshedItem && (refreshedItem.thumbUrl || refreshedItem.thumbDataUrl)) {
+              openArtPreviewModal(refreshedItem);
+            } else {
+              closeArtPreviewModal();
+            }
+          }
+        }
+        showToast(`Renombrado a ${res.newFileName}`, 'success');
+      } catch (err) {
+        const errMsg = err?.message || 'Error al renombrar el archivo.';
+        if (els.artRenameError) {
+          els.artRenameError.textContent = errMsg;
+          els.artRenameError.classList.remove('hidden');
+        }
+        showToast(errMsg, 'error');
+      } finally {
+        if (els.submitArtRenameBtn) {
+          els.submitArtRenameBtn.disabled = false;
+          els.submitArtRenameBtn.textContent = 'Guardar nombre';
+        }
+      }
+    });
+
+    els.closeArtDeleteModalBtn?.addEventListener('click', closeArtDeleteModal);
+    els.cancelArtDeleteBtn?.addEventListener('click', closeArtDeleteModal);
+    els.artDeleteModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.artDeleteModalOverlay) closeArtDeleteModal();
+    });
+    els.confirmArtDeleteBtn?.addEventListener('click', async () => {
+      if (!activeArtDeleteItem) return;
+      const targetItem = activeArtDeleteItem;
+      if (!window.letopBridge?.deleteArtFile) {
+        showToast('Actualiza la aplicación para usar esta función.', 'error');
+        return;
+      }
+      if (els.confirmArtDeleteBtn) {
+        els.confirmArtDeleteBtn.disabled = true;
+        els.confirmArtDeleteBtn.textContent = 'Eliminando…';
+      }
+      try {
+        const res = await window.letopBridge.deleteArtFile({
+          id: targetItem.id || '',
+          fileKey: targetItem.fileKey || '',
+          fileName: targetItem.fileName,
+          printedFolder: targetItem.printedFolder || '',
+        });
+        if (!res?.ok) {
+          showToast(res?.message || 'No se pudo eliminar el archivo.', 'error');
+          return;
+        }
+        const wasPreviewSame = activeArtPreviewItem && activeArtPreviewItem.fileName === targetItem.fileName;
+        closeArtDeleteModal();
+        if (wasPreviewSame) {
+          closeArtPreviewModal();
+        }
+        if (res.snapshot) {
+          renderArtQueueView(res.snapshot, { force: true });
+        }
+        const modeText =
+          res.deletionMode === 'trash'
+            ? 'enviado a la Papelera'
+            : res.deletionMode === 'cleanup'
+              ? 'limpiado de la cola'
+              : 'eliminado del disco/red';
+        showToast(`"${res.deletedFileName}" ${modeText}.`, 'success');
+      } catch (err) {
+        showToast(err?.message || 'Error al eliminar el archivo.', 'error');
+      } finally {
+        if (els.confirmArtDeleteBtn) {
+          els.confirmArtDeleteBtn.disabled = false;
+          els.confirmArtDeleteBtn.textContent = 'Confirmar eliminación';
+        }
+      }
     });
     els.fleetTowerRefreshBtn?.addEventListener('click', () => {
       void refreshFleetTower();
