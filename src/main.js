@@ -110,6 +110,18 @@ const {
   createArtQueueService,
 } = require('./art-queue-worker');
 const {
+  resolveExplorerPath,
+  listDirectory: listExplorerDirectory,
+  getExplorerThumbnail,
+  createFolder: createExplorerFolder,
+  renameEntry: renameExplorerEntry,
+  moveEntries: moveExplorerEntries,
+  copyEntries: copyExplorerEntries,
+  deleteEntries: deleteExplorerEntries,
+  inspectThumbCache,
+  cleanThumbCache,
+} = require('./art-explorer');
+const {
   PC_USAGE_ROLES,
   sanitizeUsageRole,
   normalizeHardwareLabel,
@@ -11644,6 +11656,15 @@ function bootstrap() {
       }
     });
 
+    const activeExplorerOps = new Map();
+    const getArtCacheRootDir = () => path.join(app.getPath('userData'), 'art-cache');
+    const getArtExplorerBaseDir = () => normalizeSafeFolderPath(config.artQueueDirPath);
+    const refreshArtQueueIfRootTouched = (res) => {
+      if (res?.touchedRoot && artQueueService && typeof artQueueService.scanAndProcessOnce === 'function') {
+        void artQueueService.scanAndProcessOnce({ forceEmit: true }).catch(() => {});
+      }
+    };
+
     ipcMain.handle('bridge:delete-art-file', async (_event, payload = {}) => {
       const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
       try {
@@ -11675,6 +11696,258 @@ function bootstrap() {
           ok: false,
           message: error.message,
         });
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-list', async (_event, payload = {}) => {
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        if (!baseDir) {
+          return { ok: false, message: 'Configura primero la carpeta New Artes Finales.' };
+        }
+        return await listExplorerDirectory({
+          baseDir,
+          relPath: payload?.relPath || '',
+          search: payload?.search || '',
+          sortBy: payload?.sortBy || 'name',
+          sortDir: payload?.sortDir || 'asc',
+        });
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-thumb', async (_event, payload = {}) => {
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        if (!baseDir) {
+          return { ok: false, message: 'Configura primero la carpeta New Artes Finales.' };
+        }
+        return await getExplorerThumbnail({
+          baseDir,
+          relPath: payload?.relPath || '',
+          cacheRootDir: getArtCacheRootDir(),
+          maxWidth: Number(payload?.maxWidth) || 360,
+        });
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-mkdir', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        const res = await createExplorerFolder({
+          baseDir,
+          parentRelPath: payload?.parentRelPath || '',
+          folderName: payload?.folderName || '',
+        });
+        recordAudit({
+          operatorName,
+          source: 'art_explorer',
+          action: 'explorer_mkdir',
+          label: String(res?.relPath || payload?.folderName || ''),
+          ok: Boolean(res?.ok),
+          message: res?.ok ? `Carpeta creada: ${res.name}` : String(res?.message || 'Error al crear carpeta.'),
+        });
+        emitState();
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-rename', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        const res = await renameExplorerEntry({
+          baseDir,
+          relPath: payload?.relPath || '',
+          newName: payload?.newName || '',
+        });
+        recordAudit({
+          operatorName,
+          source: 'art_explorer',
+          action: 'explorer_rename',
+          label: `${String(payload?.relPath || '')} -> ${String(res?.newName || payload?.newName || '')}`,
+          ok: Boolean(res?.ok),
+          message: res?.ok ? `Renombrado a ${res.newName}` : String(res?.message || 'Error al renombrar.'),
+        });
+        refreshArtQueueIfRootTouched(res);
+        emitState();
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-move', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        const res = await moveExplorerEntries({
+          baseDir,
+          sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
+          destDirRelPath: payload?.destDirRelPath || '',
+          conflictPolicy: payload?.conflictPolicy || 'rename',
+        });
+        recordAudit({
+          operatorName,
+          source: 'art_explorer',
+          action: 'explorer_move',
+          label: `${(res?.moved || []).length} movidos -> ${String(payload?.destDirRelPath || 'raíz')}`,
+          ok: Boolean(res?.ok),
+          message: res?.ok
+            ? `Movidos ${(res.moved || []).length} elementos${(res.failed || []).length ? ` (${res.failed.length} con error)` : ''}`
+            : String(res?.message || 'Error al mover.'),
+        });
+        refreshArtQueueIfRootTouched(res);
+        emitState();
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-copy', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      const opId = String(payload?.opId || `copy-${Date.now()}`);
+      const controller = new AbortController();
+      activeExplorerOps.set(opId, controller);
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        const res = await copyExplorerEntries({
+          baseDir,
+          sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
+          destDirRelPath: payload?.destDirRelPath || '',
+          conflictPolicy: payload?.conflictPolicy || 'rename',
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('bridge:art-explorer-progress', { opId, ...progress });
+            }
+          },
+        });
+        recordAudit({
+          operatorName,
+          source: 'art_explorer',
+          action: 'explorer_copy',
+          label: `${(res?.copied || []).length} copiados -> ${String(payload?.destDirRelPath || 'raíz')}`,
+          ok: Boolean(res?.ok),
+          message: res?.cancelled
+            ? 'Copia cancelada por usuario'
+            : (res?.ok
+              ? `Copiados ${(res.copied || []).length} elementos`
+              : String(res?.message || 'Error al copiar.')),
+        });
+        refreshArtQueueIfRootTouched(res);
+        emitState();
+        return { ...res, opId };
+      } catch (error) {
+        return { ok: false, opId, message: error.message };
+      } finally {
+        activeExplorerOps.delete(opId);
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-cancel', async (_event, opId) => {
+      const key = String(opId || '').trim();
+      const ctrl = activeExplorerOps.get(key);
+      if (!ctrl) {
+        return { ok: false, message: 'No hay operación activa para cancelar.' };
+      }
+      ctrl.abort();
+      return { ok: true };
+    });
+
+    ipcMain.handle('bridge:art-explorer-delete', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        const res = await deleteExplorerEntries({
+          baseDir,
+          relPaths: Array.isArray(payload?.relPaths) ? payload.relPaths : [],
+          trashFn: (targetPath) => shell.trashItem(targetPath),
+          cacheRootDir: getArtCacheRootDir(),
+        });
+        recordAudit({
+          operatorName,
+          source: 'art_explorer',
+          action: 'explorer_delete',
+          label: `${(res?.deleted || []).length} eliminados`,
+          ok: Boolean(res?.ok),
+          message: res?.ok
+            ? `Eliminados ${(res.deleted || []).length} elementos`
+            : String(res?.message || 'Error al eliminar.'),
+        });
+        refreshArtQueueIfRootTouched(res);
+        emitState();
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-open', async (_event, payload = {}) => {
+      try {
+        const baseDir = getArtExplorerBaseDir();
+        const resolved = resolveExplorerPath(baseDir, payload?.relPath || '');
+        if (!resolved.ok) return resolved;
+        if (!fs.existsSync(resolved.targetPath)) {
+          return { ok: false, message: 'El archivo o carpeta ya no existe.' };
+        }
+        if (payload?.mode === 'open') {
+          const errStr = await shell.openPath(resolved.targetPath);
+          return errStr ? { ok: false, message: errStr } : { ok: true };
+        }
+        shell.showItemInFolder(resolved.targetPath);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-cache-inspect', async () => {
+      try {
+        const activeKeys = artQueueService?.getActiveFileKeys ? artQueueService.getActiveFileKeys() : new Set();
+        return await inspectThumbCache({
+          cacheRootDir: getArtCacheRootDir(),
+          activeFileKeys: activeKeys,
+          maxAgeDays: 3,
+        });
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-cache-clean', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        const activeKeys = artQueueService?.getActiveFileKeys ? artQueueService.getActiveFileKeys() : new Set();
+        const mode = payload?.mode || 'orphaned';
+        const res = await cleanThumbCache({
+          cacheRootDir: getArtCacheRootDir(),
+          mode,
+          maxAgeDays: Number(payload?.maxAgeDays) || 3,
+          activeFileKeys: activeKeys,
+        });
+        if (artQueueService?.clearMemoryThumbCache) {
+          artQueueService.clearMemoryThumbCache();
+        }
+        recordAudit({
+          operatorName,
+          source: 'art_queue',
+          action: 'art_cache_clean',
+          label: `Caché (${mode})`,
+          ok: Boolean(res?.ok),
+          message: `Limpiados ${res?.removedFiles || 0} archivos (${Math.round((res?.freedBytes || 0) / 1024)} KB)`,
+        });
+        emitState();
+        return res;
+      } catch (error) {
         return { ok: false, message: error.message };
       }
     });

@@ -2557,6 +2557,23 @@ function createArtQueueService({
     };
   }
 
+  function getActiveFileKeys() {
+    const keys = new Set();
+    for (const item of localItemsByKey.values()) {
+      if (item && item.fileKey) keys.add(item.fileKey);
+    }
+    return keys;
+  }
+
+  function clearMemoryThumbCache() {
+    localThumbDataCache.clear();
+    for (const item of localItemsByKey.values()) {
+      if (item && item.localThumbPath && !fs.existsSync(item.localThumbPath)) {
+        item.localThumbPath = '';
+      }
+    }
+  }
+
   return {
     start,
     stop,
@@ -2569,6 +2586,8 @@ function createArtQueueService({
     markNotificationsRead,
     getSnapshot,
     refreshPcRoleMappings,
+    getActiveFileKeys,
+    clearMemoryThumbCache,
   };
 }
 

@@ -39,6 +39,7 @@
     workOrdersGrid: document.getElementById('workOrdersGrid'),
     controlMoreMenu: document.getElementById('controlMoreMenu'),
     // Art Queue & Fleet Tower
+    artCacheCleanBtn: document.getElementById('artCacheCleanBtn'),
     artQueueRefreshBtn: document.getElementById('artQueueRefreshBtn'),
     artQueueWorkerSummary: document.getElementById('artQueueWorkerSummary'),
     artQueueCountPill: document.getElementById('artQueueCountPill'),
@@ -50,7 +51,9 @@
     artScopePrintedCount: document.getElementById('artScopePrintedCount'),
     artScopeAllCount: document.getElementById('artScopeAllCount'),
     artScopeBtns: Array.from(document.querySelectorAll('.art-scope-btn')),
+    artQueueViewSwitcher: document.getElementById('artQueueViewSwitcher'),
     artViewBtns: Array.from(document.querySelectorAll('.art-view-btn')),
+    artQueueToolbar: document.getElementById('artQueueToolbar'),
     artQueueSearchInput: document.getElementById('artQueueSearchInput'),
     artQueueSortSelect: document.getElementById('artQueueSortSelect'),
     artQueueGroupSelect: document.getElementById('artQueueGroupSelect'),
@@ -60,6 +63,59 @@
     artQueueDesignerFilter: document.getElementById('artQueueDesignerFilter'),
     artQueueOnlyTodayCheckbox: document.getElementById('artQueueOnlyTodayCheckbox'),
     artQueueGrid: document.getElementById('artQueueGrid'),
+    artExplorerPane: document.getElementById('artExplorerPane'),
+    artExplorerUpBtn: document.getElementById('artExplorerUpBtn'),
+    artExplorerBreadcrumbs: document.getElementById('artExplorerBreadcrumbs'),
+    artExplorerRefreshBtn: document.getElementById('artExplorerRefreshBtn'),
+    artExplorerNewFolderBtn: document.getElementById('artExplorerNewFolderBtn'),
+    artExplorerSearchInput: document.getElementById('artExplorerSearchInput'),
+    artExplorerSortSelect: document.getElementById('artExplorerSortSelect'),
+    artExplorerViewBtns: Array.from(document.querySelectorAll('.art-explorer-view-btn')),
+    artExplorerSelectionSummary: document.getElementById('artExplorerSelectionSummary'),
+    artExplorerCopyBtn: document.getElementById('artExplorerCopyBtn'),
+    artExplorerCutBtn: document.getElementById('artExplorerCutBtn'),
+    artExplorerPasteBtn: document.getElementById('artExplorerPasteBtn'),
+    artExplorerClearClipBtn: document.getElementById('artExplorerClearClipBtn'),
+    artExplorerMoveBtn: document.getElementById('artExplorerMoveBtn'),
+    artExplorerRenameBtn: document.getElementById('artExplorerRenameBtn'),
+    artExplorerOpenBtn: document.getElementById('artExplorerOpenBtn'),
+    artExplorerDeleteBtn: document.getElementById('artExplorerDeleteBtn'),
+    artExplorerProgressBar: document.getElementById('artExplorerProgressBar'),
+    artExplorerProgressLabel: document.getElementById('artExplorerProgressLabel'),
+    artExplorerProgressPct: document.getElementById('artExplorerProgressPct'),
+    artExplorerProgressFill: document.getElementById('artExplorerProgressFill'),
+    artExplorerCancelOpBtn: document.getElementById('artExplorerCancelOpBtn'),
+    artExplorerBody: document.getElementById('artExplorerBody'),
+    artExplorerPreviewPanel: document.getElementById('artExplorerPreviewPanel'),
+    artExplorerPreviewName: document.getElementById('artExplorerPreviewName'),
+    artExplorerPreviewCloseBtn: document.getElementById('artExplorerPreviewCloseBtn'),
+    artExplorerPreviewBox: document.getElementById('artExplorerPreviewBox'),
+    artExplorerPreviewMeta: document.getElementById('artExplorerPreviewMeta'),
+    artExplorerNewFolderModalOverlay: document.getElementById('artExplorerNewFolderModalOverlay'),
+    artExplorerNewFolderForm: document.getElementById('artExplorerNewFolderForm'),
+    artExplorerNewFolderParent: document.getElementById('artExplorerNewFolderParent'),
+    artExplorerNewFolderInput: document.getElementById('artExplorerNewFolderInput'),
+    artExplorerNewFolderError: document.getElementById('artExplorerNewFolderError'),
+    closeArtExplorerNewFolderModalBtn: document.getElementById('closeArtExplorerNewFolderModalBtn'),
+    cancelArtExplorerNewFolderBtn: document.getElementById('cancelArtExplorerNewFolderBtn'),
+    submitArtExplorerNewFolderBtn: document.getElementById('submitArtExplorerNewFolderBtn'),
+    artExplorerMoveModalOverlay: document.getElementById('artExplorerMoveModalOverlay'),
+    artExplorerMoveSummary: document.getElementById('artExplorerMoveSummary'),
+    artExplorerMoveUpBtn: document.getElementById('artExplorerMoveUpBtn'),
+    artExplorerMoveCurrentPath: document.getElementById('artExplorerMoveCurrentPath'),
+    artExplorerMoveFolderList: document.getElementById('artExplorerMoveFolderList'),
+    artExplorerMoveError: document.getElementById('artExplorerMoveError'),
+    closeArtExplorerMoveModalBtn: document.getElementById('closeArtExplorerMoveModalBtn'),
+    cancelArtExplorerMoveBtn: document.getElementById('cancelArtExplorerMoveBtn'),
+    confirmArtExplorerMoveBtn: document.getElementById('confirmArtExplorerMoveBtn'),
+    artCacheModalOverlay: document.getElementById('artCacheModalOverlay'),
+    artCacheTotalVal: document.getElementById('artCacheTotalVal'),
+    artCacheOrphanVal: document.getElementById('artCacheOrphanVal'),
+    artCacheActiveVal: document.getElementById('artCacheActiveVal'),
+    closeArtCacheModalBtn: document.getElementById('closeArtCacheModalBtn'),
+    closeArtCacheFooterBtn: document.getElementById('closeArtCacheFooterBtn'),
+    cleanArtCacheOrphanBtn: document.getElementById('cleanArtCacheOrphanBtn'),
+    cleanArtCacheAllBtn: document.getElementById('cleanArtCacheAllBtn'),
     artQueueConfigForm: document.getElementById('artQueueConfigForm'),
     artQueueDirInput: document.getElementById('artQueueDirInput'),
     artQueueAutoDetectBtn: document.getElementById('artQueueAutoDetectBtn'),
@@ -4310,27 +4366,41 @@
     }
 
     window.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Escape') return;
-      if (els.artDeleteModalOverlay && !els.artDeleteModalOverlay.classList.contains('hidden')) {
-        closeArtDeleteModal();
-        return;
+      if (ev.key === 'Escape') {
+        if (els.artCacheModalOverlay && !els.artCacheModalOverlay.classList.contains('hidden')) {
+          closeArtCacheModal();
+          return;
+        }
+        if (els.artExplorerMoveModalOverlay && !els.artExplorerMoveModalOverlay.classList.contains('hidden')) {
+          closeArtExplorerMoveModal();
+          return;
+        }
+        if (els.artExplorerNewFolderModalOverlay && !els.artExplorerNewFolderModalOverlay.classList.contains('hidden')) {
+          closeArtExplorerNewFolderModal();
+          return;
+        }
+        if (els.artDeleteModalOverlay && !els.artDeleteModalOverlay.classList.contains('hidden')) {
+          closeArtDeleteModal();
+          return;
+        }
+        if (els.artRenameModalOverlay && !els.artRenameModalOverlay.classList.contains('hidden')) {
+          closeArtRenameModal();
+          return;
+        }
+        if (els.supportModalOverlay && !els.supportModalOverlay.classList.contains('hidden')) {
+          closeSupportModal();
+        }
+        if (els.quickTileModalOverlay && !els.quickTileModalOverlay.classList.contains('hidden')) {
+          closeQuickTileModal();
+        }
+        if (els.quickQrModalOverlay && !els.quickQrModalOverlay.classList.contains('hidden')) {
+          closeQuickQrModal();
+        }
+        if (els.artPreviewModalOverlay && !els.artPreviewModalOverlay.classList.contains('hidden')) {
+          closeArtPreviewModal();
+        }
       }
-      if (els.artRenameModalOverlay && !els.artRenameModalOverlay.classList.contains('hidden')) {
-        closeArtRenameModal();
-        return;
-      }
-      if (els.supportModalOverlay && !els.supportModalOverlay.classList.contains('hidden')) {
-        closeSupportModal();
-      }
-      if (els.quickTileModalOverlay && !els.quickTileModalOverlay.classList.contains('hidden')) {
-        closeQuickTileModal();
-      }
-      if (els.quickQrModalOverlay && !els.quickQrModalOverlay.classList.contains('hidden')) {
-        closeQuickQrModal();
-      }
-      if (els.artPreviewModalOverlay && !els.artPreviewModalOverlay.classList.contains('hidden')) {
-        closeArtPreviewModal();
-      }
+      handleArtExplorerKeydown(ev);
     });
 
     if (els.supportTicketForm) {
@@ -5487,6 +5557,11 @@
         }
       });
     }
+    if (typeof window.letopBridge.onArtExplorerProgress === 'function') {
+      window.letopBridge.onArtExplorerProgress((progress) => {
+        updateArtExplorerProgress(progress);
+      });
+    }
     if (typeof window.letopBridge.onFleetPresenceUpdate === 'function') {
       window.letopBridge.onFleetPresenceUpdate(() => {
         if (activeView === 'fleet-tower') {
@@ -5851,18 +5926,21 @@
   function openArtRenameModal(item) {
     if (!item || !els.artRenameModalOverlay) return;
     activeArtRenameItem = item;
-    const { stem, ext } = splitArtFileNameParts(item.fileName);
+    const isDir = Boolean(item._isExplorerEntry && item._isDir);
+    const { stem, ext } = isDir ? { stem: item.fileName, ext: '' } : splitArtFileNameParts(item.fileName);
     if (els.artRenameCurrentName) {
-      els.artRenameCurrentName.textContent = item.printedFolder
-        ? `Actual: ${item.fileName} (carpeta ${item.printedFolder})`
-        : `Actual: ${item.fileName}`;
+      els.artRenameCurrentName.textContent = item._isExplorerEntry
+        ? `Actual: ${item.relPath}`
+        : (item.printedFolder
+          ? `Actual: ${item.fileName} (carpeta ${item.printedFolder})`
+          : `Actual: ${item.fileName}`);
     }
     if (els.artRenameInput) {
       els.artRenameInput.value = stem;
     }
     if (els.artRenameExtBadge) {
-      els.artRenameExtBadge.textContent = ext || 'sin ext.';
-      els.artRenameExtBadge.classList.toggle('hidden', !ext);
+      els.artRenameExtBadge.textContent = isDir ? 'carpeta' : (ext || 'sin ext.');
+      els.artRenameExtBadge.classList.toggle('hidden', !isDir && !ext);
     }
     if (els.artRenameError) {
       els.artRenameError.textContent = '';
@@ -5893,15 +5971,21 @@
     if (!item || !els.artDeleteModalOverlay) return;
     activeArtDeleteItem = item;
     if (els.artDeleteFileName) {
-      els.artDeleteFileName.textContent = item.fileName || item.jobTitle || 'Archivo sin nombre';
+      els.artDeleteFileName.textContent = item._isExplorerDelete
+        ? item._displayTitle
+        : (item.fileName || item.jobTitle || 'Archivo sin nombre');
     }
     if (els.artDeleteFileMeta) {
-      const locationLabel = item.printedFolder ? `Subcarpeta "${item.printedFolder}"` : 'Raíz (pendiente por imprimir)';
-      els.artDeleteFileMeta.textContent = [
-        locationLabel,
-        formatBytesCompact(item.sizeBytes),
-        item.advisorName ? `Asesor: ${item.advisorName}` : null,
-      ].filter(Boolean).join(' · ');
+      if (item._isExplorerDelete) {
+        els.artDeleteFileMeta.textContent = item._displayMeta || 'Explorador de New Artes Finales';
+      } else {
+        const locationLabel = item.printedFolder ? `Subcarpeta "${item.printedFolder}"` : 'Raíz (pendiente por imprimir)';
+        els.artDeleteFileMeta.textContent = [
+          locationLabel,
+          formatBytesCompact(item.sizeBytes),
+          item.advisorName ? `Asesor: ${item.advisorName}` : null,
+        ].filter(Boolean).join(' · ');
+      }
     }
     if (els.confirmArtDeleteBtn) {
       els.confirmArtDeleteBtn.disabled = false;
@@ -6482,10 +6566,784 @@
     container.appendChild(wrap);
   }
 
+  const artExplorerState = {
+    relPath: '',
+    parentRelPath: '',
+    breadcrumbs: [{ label: 'New Artes Finales', relPath: '' }],
+    entries: [],
+    selected: new Set(),
+    lastSelectedRel: '',
+    clipboard: null,
+    viewMode: 'list',
+    search: '',
+    sortBy: 'name',
+    sortDir: 'asc',
+    loading: false,
+    loadedOnce: false,
+    visibleLimit: 120,
+    activeOpId: null,
+    thumbCache: new Map(),
+    thumbGenToken: 0,
+    thumbObserver: null,
+    previewRelPath: '',
+    moveBrowseRelPath: '',
+  };
+
+  function getExplorerEntryIcon(entry) {
+    if (!entry) return '📄';
+    if (entry.isDir) return '📁';
+    const ext = String(entry.ext || '').toLowerCase();
+    if (ext === '.tif' || ext === '.tiff' || ext === '.psd') return '🖼️';
+    if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp') return '🎨';
+    if (ext === '.pdf' || ext === '.ai' || ext === '.cdr' || ext === '.eps') return '📐';
+    if (ext === '.zip' || ext === '.rar' || ext === '.7z') return '🗜️';
+    return '📄';
+  }
+
+  function syncArtQueueExplorerVisibility() {
+    const isExplorer = activeArtScope === 'explorer';
+    els.artQueueToolbar?.classList.toggle('hidden', isExplorer);
+    els.artQueueViewSwitcher?.classList.toggle('hidden', isExplorer);
+    els.artQueueGrid?.classList.toggle('hidden', isExplorer);
+    els.artExplorerPane?.classList.toggle('hidden', !isExplorer);
+  }
+
+  function getSelectedExplorerEntries() {
+    return artExplorerState.entries.filter((e) => artExplorerState.selected.has(e.relPath));
+  }
+
+  function isAnyModalOpen() {
+    const overlays = [
+      els.artPreviewModalOverlay,
+      els.artRenameModalOverlay,
+      els.artDeleteModalOverlay,
+      els.artExplorerNewFolderModalOverlay,
+      els.artExplorerMoveModalOverlay,
+      els.artCacheModalOverlay,
+      els.pcIdentityModalOverlay,
+      els.supportModalOverlay,
+      els.quickTileModalOverlay,
+      els.quickQrModalOverlay,
+      els.fleetEvidenceModalOverlay,
+    ];
+    return overlays.some((ov) => ov && !ov.classList.contains('hidden'));
+  }
+
+  function updateArtExplorerProgress(progress) {
+    if (!els.artExplorerProgressBar) return;
+    if (!progress || !artExplorerState.activeOpId || (progress.opId && progress.opId !== artExplorerState.activeOpId)) {
+      return;
+    }
+    els.artExplorerProgressBar.classList.remove('hidden');
+    const pct = Math.max(0, Math.min(100, Number(progress.percent || 0)));
+    if (els.artExplorerProgressPct) els.artExplorerProgressPct.textContent = `${pct}%`;
+    if (els.artExplorerProgressFill) els.artExplorerProgressFill.style.width = `${pct}%`;
+    if (els.artExplorerProgressLabel) {
+      const filePart = progress.currentFile ? `: ${progress.currentFile}` : '';
+      const bytesPart = progress.totalBytes > 0
+        ? ` (${formatBytesCompact(progress.bytesCopied)} / ${formatBytesCompact(progress.totalBytes)})`
+        : '';
+      els.artExplorerProgressLabel.textContent = `Copiando${filePart}${bytesPart}`;
+    }
+  }
+
+  function hideArtExplorerProgress() {
+    artExplorerState.activeOpId = null;
+    els.artExplorerProgressBar?.classList.add('hidden');
+    if (els.artExplorerProgressFill) els.artExplorerProgressFill.style.width = '0%';
+    if (els.artExplorerProgressPct) els.artExplorerProgressPct.textContent = '0%';
+  }
+
+  function updateArtExplorerActionBar() {
+    const selectedEntries = getSelectedExplorerEntries();
+    const selCount = selectedEntries.length;
+    const clip = artExplorerState.clipboard;
+    const clipCount = Array.isArray(clip?.relPaths) ? clip.relPaths.length : 0;
+
+    if (els.artExplorerSelectionSummary) {
+      els.artExplorerSelectionSummary.textContent = selCount === 1
+        ? `1 seleccionado: ${selectedEntries[0].name}`
+        : `${selCount} seleccionados`;
+    }
+    if (els.artExplorerUpBtn) {
+      els.artExplorerUpBtn.disabled = !artExplorerState.relPath || artExplorerState.loading;
+    }
+    if (els.artExplorerCopyBtn) els.artExplorerCopyBtn.disabled = selCount === 0;
+    if (els.artExplorerCutBtn) els.artExplorerCutBtn.disabled = selCount === 0;
+    if (els.artExplorerMoveBtn) els.artExplorerMoveBtn.disabled = selCount === 0;
+    if (els.artExplorerRenameBtn) els.artExplorerRenameBtn.disabled = selCount !== 1;
+    if (els.artExplorerOpenBtn) els.artExplorerOpenBtn.disabled = selCount !== 1;
+    if (els.artExplorerDeleteBtn) els.artExplorerDeleteBtn.disabled = selCount === 0;
+
+    if (els.artExplorerPasteBtn) {
+      els.artExplorerPasteBtn.disabled = clipCount === 0 || Boolean(artExplorerState.activeOpId);
+      if (clipCount > 0) {
+        els.artExplorerPasteBtn.textContent = clip.mode === 'cut'
+          ? `Mover aquí (${clipCount})`
+          : `Pegar (${clipCount})`;
+      } else {
+        els.artExplorerPasteBtn.textContent = 'Pegar';
+      }
+    }
+    if (els.artExplorerClearClipBtn) {
+      els.artExplorerClearClipBtn.classList.toggle('hidden', clipCount === 0);
+    }
+  }
+
+  function setExplorerThumbFromCache(imgEl, thumbKey, fallbackIcon) {
+    const cached = artExplorerState.thumbCache.get(thumbKey);
+    if (cached && imgEl) {
+      imgEl.src = cached;
+      imgEl.classList.remove('hidden');
+      return true;
+    }
+    return false;
+  }
+
+  function cacheExplorerThumb(thumbKey, dataUrl) {
+    if (!thumbKey || !dataUrl) return;
+    if (artExplorerState.thumbCache.size >= 180) {
+      const oldest = artExplorerState.thumbCache.keys().next().value;
+      if (oldest) artExplorerState.thumbCache.delete(oldest);
+    }
+    artExplorerState.thumbCache.set(thumbKey, dataUrl);
+  }
+
+  async function showExplorerPreview(entry) {
+    if (!els.artExplorerPreviewPanel) return;
+    if (!entry || entry.isDir) {
+      artExplorerState.previewRelPath = '';
+      els.artExplorerPreviewPanel.classList.add('hidden');
+      return;
+    }
+    artExplorerState.previewRelPath = entry.relPath;
+    els.artExplorerPreviewPanel.classList.remove('hidden');
+    if (els.artExplorerPreviewName) els.artExplorerPreviewName.textContent = entry.name;
+    if (els.artExplorerPreviewMeta) {
+      els.artExplorerPreviewMeta.textContent = [
+        formatBytesCompact(entry.sizeBytes),
+        formatArtDateShort(new Date(entry.mtimeMs).toISOString()),
+      ].join(' · ');
+    }
+    if (!els.artExplorerPreviewBox) return;
+
+    if (!entry.isPreviewable) {
+      els.artExplorerPreviewBox.innerHTML = `<span style="font-size:40px;">${getExplorerEntryIcon(entry)}</span>`;
+      return;
+    }
+
+    const thumbKey = `${entry.relPath}:${entry.sizeBytes}:${entry.mtimeMs}`;
+    const cached = artExplorerState.thumbCache.get(thumbKey);
+    if (cached) {
+      const img = document.createElement('img');
+      img.src = cached;
+      img.alt = entry.name;
+      els.artExplorerPreviewBox.replaceChildren(img);
+      return;
+    }
+
+    els.artExplorerPreviewBox.innerHTML = '<span class="meta-muted">Cargando vista previa…</span>';
+    if (!window.letopBridge?.getArtExplorerThumb) return;
+    const reqToken = artExplorerState.thumbGenToken;
+    const res = await window.letopBridge.getArtExplorerThumb({ relPath: entry.relPath, maxWidth: 420 }).catch(() => null);
+    if (reqToken !== artExplorerState.thumbGenToken || artExplorerState.previewRelPath !== entry.relPath) return;
+    if (res?.ok && res.dataUrl) {
+      cacheExplorerThumb(thumbKey, res.dataUrl);
+      const img = document.createElement('img');
+      img.src = res.dataUrl;
+      img.alt = entry.name;
+      els.artExplorerPreviewBox.replaceChildren(img);
+    } else {
+      els.artExplorerPreviewBox.innerHTML = `<span class="meta-muted">${res?.message || 'Sin vista previa disponible.'}</span>`;
+    }
+  }
+
+  function handleExplorerRowClick(ev, entry) {
+    const rel = entry.relPath;
+    if (ev.shiftKey && artExplorerState.lastSelectedRel) {
+      const idxA = artExplorerState.entries.findIndex((e) => e.relPath === artExplorerState.lastSelectedRel);
+      const idxB = artExplorerState.entries.findIndex((e) => e.relPath === rel);
+      if (idxA >= 0 && idxB >= 0) {
+        const [start, end] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
+        if (!ev.ctrlKey && !ev.metaKey) artExplorerState.selected.clear();
+        for (let i = start; i <= end; i += 1) {
+          artExplorerState.selected.add(artExplorerState.entries[i].relPath);
+        }
+        renderArtExplorer();
+        return;
+      }
+    }
+    if (ev.ctrlKey || ev.metaKey) {
+      if (artExplorerState.selected.has(rel)) {
+        artExplorerState.selected.delete(rel);
+      } else {
+        artExplorerState.selected.add(rel);
+      }
+    } else {
+      artExplorerState.selected.clear();
+      artExplorerState.selected.add(rel);
+    }
+    artExplorerState.lastSelectedRel = rel;
+    renderArtExplorer();
+    if (artExplorerState.selected.size === 1) {
+      void showExplorerPreview(entry);
+    }
+  }
+
+  async function handleExplorerOpenEntry(entry) {
+    if (!entry) return;
+    if (entry.isDir) {
+      await loadArtExplorerDir(entry.relPath);
+      return;
+    }
+    if (entry.isPreviewable) {
+      await showExplorerPreview(entry);
+      return;
+    }
+    if (window.letopBridge?.openArtExplorerEntry) {
+      const res = await window.letopBridge.openArtExplorerEntry({ relPath: entry.relPath, mode: 'folder' });
+      if (!res?.ok) showToast(res?.message || 'No se pudo abrir en Windows.', 'error');
+    }
+  }
+
+  function renderArtExplorerBreadcrumbs() {
+    if (!els.artExplorerBreadcrumbs) return;
+    const frag = document.createDocumentFragment();
+    const crumbs = Array.isArray(artExplorerState.breadcrumbs) ? artExplorerState.breadcrumbs : [];
+    crumbs.forEach((crumb, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'art-explorer-crumb-sep';
+        sep.textContent = '›';
+        frag.appendChild(sep);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `art-explorer-crumb${idx === crumbs.length - 1 ? ' is-current' : ''}`;
+      btn.textContent = crumb.label;
+      btn.title = crumb.relPath || 'New Artes Finales';
+      btn.addEventListener('click', () => {
+        if (crumb.relPath !== artExplorerState.relPath) {
+          void loadArtExplorerDir(crumb.relPath);
+        }
+      });
+      frag.appendChild(btn);
+    });
+    els.artExplorerBreadcrumbs.replaceChildren(frag);
+  }
+
+  function renderArtExplorer() {
+    if (!els.artExplorerBody) return;
+    renderArtExplorerBreadcrumbs();
+    updateArtExplorerActionBar();
+
+    for (const btn of els.artExplorerViewBtns || []) {
+      btn.classList.toggle('is-active', btn.dataset.explorerView === artExplorerState.viewMode);
+    }
+
+    if (artExplorerState.thumbObserver) {
+      artExplorerState.thumbObserver.disconnect();
+      artExplorerState.thumbObserver = null;
+    }
+
+    if (artExplorerState.loading && !artExplorerState.entries.length) {
+      els.artExplorerBody.innerHTML = '<div class="empty-box">Cargando carpeta…</div>';
+      return;
+    }
+
+    const entries = artExplorerState.entries;
+    if (!entries.length) {
+      els.artExplorerBody.innerHTML = '<div class="empty-box">Esta carpeta está vacía o ningún archivo coincide con el filtro.</div>';
+      return;
+    }
+
+    const cutSet = new Set(
+      artExplorerState.clipboard?.mode === 'cut' ? (artExplorerState.clipboard.relPaths || []) : []
+    );
+    const visibleEntries = entries.slice(0, artExplorerState.visibleLimit);
+    const frag = document.createDocumentFragment();
+
+    if (artExplorerState.viewMode === 'icons') {
+      const grid = document.createElement('div');
+      grid.className = 'art-explorer-icons-grid';
+      const token = artExplorerState.thumbGenToken;
+      const toObserve = [];
+
+      for (const entry of visibleEntries) {
+        const tile = document.createElement('div');
+        tile.className = 'art-explorer-tile';
+        if (artExplorerState.selected.has(entry.relPath)) tile.classList.add('is-selected');
+        if (cutSet.has(entry.relPath)) tile.classList.add('is-cut');
+
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'art-explorer-tile-thumb';
+        const iconSpan = document.createElement('span');
+        iconSpan.textContent = getExplorerEntryIcon(entry);
+        thumbWrap.appendChild(iconSpan);
+
+        if (entry.isPreviewable) {
+          const thumbKey = `${entry.relPath}:${entry.sizeBytes}:${entry.mtimeMs}`;
+          const img = document.createElement('img');
+          img.alt = entry.name;
+          img.className = 'hidden';
+          if (setExplorerThumbFromCache(img, thumbKey)) {
+            iconSpan.classList.add('hidden');
+          } else {
+            img.dataset.relPath = entry.relPath;
+            img.dataset.thumbKey = thumbKey;
+            toObserve.push({ img, iconSpan });
+          }
+          thumbWrap.appendChild(img);
+        }
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'art-explorer-tile-name';
+        nameEl.textContent = entry.name;
+        nameEl.title = entry.name;
+
+        const metaEl = document.createElement('small');
+        metaEl.className = 'meta-muted';
+        metaEl.textContent = entry.isDir ? 'Carpeta' : formatBytesCompact(entry.sizeBytes);
+
+        tile.append(thumbWrap, nameEl, metaEl);
+        tile.addEventListener('click', (ev) => handleExplorerRowClick(ev, entry));
+        tile.addEventListener('dblclick', () => { void handleExplorerOpenEntry(entry); });
+        grid.appendChild(tile);
+      }
+
+      frag.appendChild(grid);
+
+      if (toObserve.length && typeof IntersectionObserver === 'function' && window.letopBridge?.getArtExplorerThumb) {
+        const itemByImg = new Map(toObserve.map((o) => [o.img, o]));
+        const observer = new IntersectionObserver((obsEntries) => {
+          for (const obs of obsEntries) {
+            if (!obs.isIntersecting) continue;
+            const img = obs.target;
+            observer.unobserve(img);
+            const info = itemByImg.get(img);
+            if (!info || token !== artExplorerState.thumbGenToken) continue;
+            const relPath = img.dataset.relPath;
+            const thumbKey = img.dataset.thumbKey;
+            window.letopBridge.getArtExplorerThumb({ relPath, maxWidth: 260 }).then((res) => {
+              if (token !== artExplorerState.thumbGenToken || !res?.ok || !res.dataUrl) return;
+              cacheExplorerThumb(thumbKey, res.dataUrl);
+              img.src = res.dataUrl;
+              img.classList.remove('hidden');
+              info.iconSpan.classList.add('hidden');
+            }).catch(() => {});
+          }
+        }, { rootMargin: '120px' });
+        toObserve.forEach((o) => observer.observe(o.img));
+        artExplorerState.thumbObserver = observer;
+      }
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'art-explorer-table';
+
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      const thChk = document.createElement('th');
+      thChk.style.width = '34px';
+      const allChk = document.createElement('input');
+      allChk.type = 'checkbox';
+      allChk.ariaLabel = 'Seleccionar todos visibles';
+      allChk.checked = visibleEntries.length > 0 && visibleEntries.every((e) => artExplorerState.selected.has(e.relPath));
+      allChk.addEventListener('change', () => {
+        if (allChk.checked) {
+          visibleEntries.forEach((e) => artExplorerState.selected.add(e.relPath));
+        } else {
+          visibleEntries.forEach((e) => artExplorerState.selected.delete(e.relPath));
+        }
+        renderArtExplorer();
+      });
+      thChk.appendChild(allChk);
+
+      const thName = document.createElement('th');
+      thName.textContent = 'Nombre';
+      const thType = document.createElement('th');
+      thType.textContent = 'Tipo';
+      const thSize = document.createElement('th');
+      thSize.textContent = 'Peso';
+      const thDate = document.createElement('th');
+      thDate.textContent = 'Modificado';
+      headRow.append(thChk, thName, thType, thSize, thDate);
+      thead.appendChild(headRow);
+      tbl.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const entry of visibleEntries) {
+        const tr = document.createElement('tr');
+        tr.className = 'art-explorer-row';
+        if (artExplorerState.selected.has(entry.relPath)) tr.classList.add('is-selected');
+        if (cutSet.has(entry.relPath)) tr.classList.add('is-cut');
+
+        const tdChk = document.createElement('td');
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = artExplorerState.selected.has(entry.relPath);
+        chk.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (chk.checked) {
+            artExplorerState.selected.add(entry.relPath);
+          } else {
+            artExplorerState.selected.delete(entry.relPath);
+          }
+          artExplorerState.lastSelectedRel = entry.relPath;
+          renderArtExplorer();
+        });
+        tdChk.appendChild(chk);
+
+        const tdName = document.createElement('td');
+        const nameWrap = document.createElement('div');
+        nameWrap.className = 'art-explorer-name-cell';
+        const ico = document.createElement('span');
+        ico.textContent = getExplorerEntryIcon(entry);
+        const label = document.createElement('span');
+        label.textContent = entry.name;
+        nameWrap.append(ico, label);
+        tdName.appendChild(nameWrap);
+
+        const tdType = document.createElement('td');
+        tdType.textContent = entry.isDir ? 'Carpeta' : (entry.ext ? entry.ext.slice(1).toUpperCase() : 'Archivo');
+
+        const tdSize = document.createElement('td');
+        tdSize.textContent = entry.isDir ? '—' : formatBytesCompact(entry.sizeBytes);
+
+        const tdDate = document.createElement('td');
+        tdDate.textContent = entry.mtimeMs ? formatArtDateShort(new Date(entry.mtimeMs).toISOString()) : '—';
+
+        tr.append(tdChk, tdName, tdType, tdSize, tdDate);
+        tr.addEventListener('click', (ev) => handleExplorerRowClick(ev, entry));
+        tr.addEventListener('dblclick', () => { void handleExplorerOpenEntry(entry); });
+        tbody.appendChild(tr);
+      }
+
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      frag.appendChild(wrap);
+    }
+
+    if (entries.length > artExplorerState.visibleLimit) {
+      const moreWrap = document.createElement('div');
+      moreWrap.className = 'art-explorer-loadmore';
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'btn btn-ghost btn-sm';
+      const remaining = entries.length - artExplorerState.visibleLimit;
+      moreBtn.textContent = `Mostrar más (${remaining} restantes de ${entries.length})`;
+      moreBtn.addEventListener('click', () => {
+        artExplorerState.visibleLimit += 120;
+        renderArtExplorer();
+      });
+      moreWrap.appendChild(moreBtn);
+      frag.appendChild(moreWrap);
+    }
+
+    els.artExplorerBody.replaceChildren(frag);
+  }
+
+  async function loadArtExplorerDir(relPath = artExplorerState.relPath, { keepSelection = false } = {}) {
+    if (!window.letopBridge?.listArtExplorer) return;
+    artExplorerState.loading = true;
+    artExplorerState.thumbGenToken += 1;
+    updateArtExplorerActionBar();
+    if (!artExplorerState.loadedOnce && els.artExplorerBody) {
+      els.artExplorerBody.innerHTML = '<div class="empty-box">Leyendo carpeta…</div>';
+    }
+    try {
+      const res = await window.letopBridge.listArtExplorer({
+        relPath,
+        search: artExplorerState.search,
+        sortBy: artExplorerState.sortBy,
+        sortDir: artExplorerState.sortDir,
+      });
+      if (!res?.ok) {
+        if (els.artExplorerBody) {
+          els.artExplorerBody.innerHTML = `<div class="empty-box">${res?.message || 'No se pudo abrir la carpeta.'}</div>`;
+        }
+        return;
+      }
+      artExplorerState.relPath = res.relPath || '';
+      artExplorerState.parentRelPath = res.parentRelPath || '';
+      artExplorerState.breadcrumbs = Array.isArray(res.breadcrumbs) ? res.breadcrumbs : [{ label: 'New Artes Finales', relPath: '' }];
+      artExplorerState.entries = Array.isArray(res.entries) ? res.entries : [];
+      artExplorerState.loadedOnce = true;
+      artExplorerState.visibleLimit = 120;
+
+      if (!keepSelection) {
+        artExplorerState.selected.clear();
+        artExplorerState.lastSelectedRel = '';
+        if (els.artExplorerPreviewPanel) els.artExplorerPreviewPanel.classList.add('hidden');
+        artExplorerState.previewRelPath = '';
+      } else {
+        const present = new Set(artExplorerState.entries.map((e) => e.relPath));
+        for (const s of Array.from(artExplorerState.selected)) {
+          if (!present.has(s)) artExplorerState.selected.delete(s);
+        }
+      }
+      renderArtExplorer();
+    } catch (err) {
+      if (els.artExplorerBody) {
+        els.artExplorerBody.innerHTML = `<div class="empty-box">${err?.message || 'Error leyendo carpeta.'}</div>`;
+      }
+    } finally {
+      artExplorerState.loading = false;
+      updateArtExplorerActionBar();
+    }
+  }
+
+  function setExplorerClipboard(mode) {
+    const selected = getSelectedExplorerEntries();
+    if (!selected.length) return;
+    artExplorerState.clipboard = {
+      mode: mode === 'cut' ? 'cut' : 'copy',
+      relPaths: selected.map((e) => e.relPath),
+    };
+    renderArtExplorer();
+    showToast(
+      `${selected.length} ${selected.length === 1 ? 'elemento listo' : 'elementos listos'} para ${mode === 'cut' ? 'mover' : 'pegar'}.`,
+      'info'
+    );
+  }
+
+  async function executeExplorerPaste() {
+    const clip = artExplorerState.clipboard;
+    if (!clip || !Array.isArray(clip.relPaths) || !clip.relPaths.length) return;
+    if (artExplorerState.activeOpId) return;
+
+    if (clip.mode === 'cut') {
+      if (!window.letopBridge?.moveArtExplorerEntries) return;
+      const res = await window.letopBridge.moveArtExplorerEntries({
+        sourceRelPaths: clip.relPaths,
+        destDirRelPath: artExplorerState.relPath,
+        conflictPolicy: 'rename',
+      });
+      if (res?.moved?.length) {
+        artExplorerState.clipboard = null;
+        showToast(`Movidos ${res.moved.length} elementos.`, 'success');
+      } else {
+        showToast(res?.message || 'No se pudieron mover los elementos.', 'error');
+      }
+      if (res?.failed?.length && res?.moved?.length) {
+        showToast(`${res.failed.length} elemento(s) fallaron: ${res.failed[0].message}`, 'warn');
+      }
+      await loadArtExplorerDir(artExplorerState.relPath);
+      return;
+    }
+
+    if (!window.letopBridge?.copyArtExplorerEntries) return;
+    const opId = `copy-${Date.now()}`;
+    artExplorerState.activeOpId = opId;
+    updateArtExplorerActionBar();
+    updateArtExplorerProgress({ opId, percent: 0, currentFile: 'Preparando…', bytesCopied: 0, totalBytes: 0 });
+    try {
+      const res = await window.letopBridge.copyArtExplorerEntries({
+        opId,
+        sourceRelPaths: clip.relPaths,
+        destDirRelPath: artExplorerState.relPath,
+        conflictPolicy: 'rename',
+      });
+      if (res?.cancelled) {
+        showToast('Copia cancelada.', 'warn');
+      } else if (res?.copied?.length) {
+        showToast(`Copiados ${res.copied.length} elementos.`, 'success');
+        if (res?.failed?.length) {
+          showToast(`${res.failed.length} elemento(s) fallaron: ${res.failed[0].message}`, 'warn');
+        }
+      } else {
+        showToast(res?.message || 'No se pudieron copiar los elementos.', 'error');
+      }
+      await loadArtExplorerDir(artExplorerState.relPath);
+    } finally {
+      hideArtExplorerProgress();
+      updateArtExplorerActionBar();
+    }
+  }
+
+  function openArtExplorerNewFolderModal() {
+    if (!els.artExplorerNewFolderModalOverlay) return;
+    if (els.artExplorerNewFolderParent) {
+      els.artExplorerNewFolderParent.textContent = artExplorerState.relPath
+        ? `Destino: New Artes Finales/${artExplorerState.relPath}`
+        : 'Destino: New Artes Finales (raíz)';
+    }
+    if (els.artExplorerNewFolderInput) els.artExplorerNewFolderInput.value = '';
+    if (els.artExplorerNewFolderError) {
+      els.artExplorerNewFolderError.textContent = '';
+      els.artExplorerNewFolderError.classList.add('hidden');
+    }
+    els.artExplorerNewFolderModalOverlay.classList.remove('hidden');
+    setTimeout(() => els.artExplorerNewFolderInput?.focus(), 20);
+  }
+
+  function closeArtExplorerNewFolderModal() {
+    els.artExplorerNewFolderModalOverlay?.classList.add('hidden');
+  }
+
+  async function loadMoveModalFolders(browseRel = '') {
+    if (!els.artExplorerMoveFolderList || !window.letopBridge?.listArtExplorer) return;
+    artExplorerState.moveBrowseRelPath = browseRel;
+    if (els.artExplorerMoveCurrentPath) {
+      els.artExplorerMoveCurrentPath.textContent = browseRel ? `New Artes Finales/${browseRel}` : 'New Artes Finales';
+    }
+    if (els.artExplorerMoveUpBtn) {
+      els.artExplorerMoveUpBtn.disabled = !browseRel;
+    }
+    els.artExplorerMoveFolderList.innerHTML = '<div class="empty-box">Cargando carpetas…</div>';
+    const res = await window.letopBridge.listArtExplorer({ relPath: browseRel, sortBy: 'name', sortDir: 'asc' });
+    if (!res?.ok) {
+      els.artExplorerMoveFolderList.innerHTML = `<div class="empty-box">${res?.message || 'Error leyendo carpetas.'}</div>`;
+      return;
+    }
+    const dirs = (res.entries || []).filter((e) => e.isDir);
+    if (!dirs.length) {
+      els.artExplorerMoveFolderList.innerHTML = '<div class="empty-box">No hay subcarpetas aquí. Pulsa "Mover aquí" para usar esta ubicación.</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const d of dirs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'art-explorer-move-item';
+      const left = document.createElement('span');
+      left.textContent = `📁 ${d.name}`;
+      const right = document.createElement('small');
+      right.className = 'meta-muted';
+      right.textContent = 'Abrir ›';
+      btn.append(left, right);
+      btn.addEventListener('click', () => {
+        void loadMoveModalFolders(d.relPath);
+      });
+      frag.appendChild(btn);
+    }
+    els.artExplorerMoveFolderList.replaceChildren(frag);
+  }
+
+  function openArtExplorerMoveModal() {
+    const selected = getSelectedExplorerEntries();
+    if (!selected.length || !els.artExplorerMoveModalOverlay) return;
+    if (els.artExplorerMoveSummary) {
+      els.artExplorerMoveSummary.textContent = selected.length === 1
+        ? `Mover "${selected[0].name}" a:`
+        : `Mover ${selected.length} elementos seleccionados a:`;
+    }
+    if (els.artExplorerMoveError) {
+      els.artExplorerMoveError.textContent = '';
+      els.artExplorerMoveError.classList.add('hidden');
+    }
+    els.artExplorerMoveModalOverlay.classList.remove('hidden');
+    void loadMoveModalFolders(artExplorerState.relPath);
+  }
+
+  function closeArtExplorerMoveModal() {
+    els.artExplorerMoveModalOverlay?.classList.add('hidden');
+  }
+
+  async function refreshArtCacheStats() {
+    if (!window.letopBridge?.inspectArtThumbCache) return;
+    const stats = await window.letopBridge.inspectArtThumbCache().catch(() => null);
+    if (!stats?.ok) {
+      if (els.artCacheTotalVal) els.artCacheTotalVal.textContent = 'Error';
+      return;
+    }
+    if (els.artCacheTotalVal) {
+      els.artCacheTotalVal.textContent = `${stats.totalFiles} (${formatBytesCompact(stats.totalBytes)})`;
+    }
+    if (els.artCacheOrphanVal) {
+      els.artCacheOrphanVal.textContent = `${stats.orphanedFiles} (${formatBytesCompact(stats.orphanedBytes)})`;
+    }
+    if (els.artCacheActiveVal) {
+      els.artCacheActiveVal.textContent = `${stats.activeFiles} (${formatBytesCompact(stats.activeBytes)})`;
+    }
+  }
+
+  function openArtCacheModal() {
+    if (!els.artCacheModalOverlay) return;
+    els.artCacheModalOverlay.classList.remove('hidden');
+    void refreshArtCacheStats();
+  }
+
+  function closeArtCacheModal() {
+    els.artCacheModalOverlay?.classList.add('hidden');
+  }
+
+  function openExplorerRenameAction() {
+    const selected = getSelectedExplorerEntries();
+    if (selected.length !== 1) return;
+    const entry = selected[0];
+    openArtRenameModal({
+      _isExplorerEntry: true,
+      _isDir: entry.isDir,
+      relPath: entry.relPath,
+      fileName: entry.name,
+    });
+  }
+
+  function openExplorerDeleteAction() {
+    const selected = getSelectedExplorerEntries();
+    if (!selected.length) return;
+    openArtDeleteModal({
+      _isExplorerDelete: true,
+      relPaths: selected.map((e) => e.relPath),
+      _displayTitle: selected.length === 1
+        ? selected[0].name
+        : `${selected.length} elementos seleccionados`,
+      _displayMeta: selected.length === 1
+        ? `Ubicación: ${selected[0].relPath}${selected[0].isDir ? ' (Carpeta y contenido)' : ` · ${formatBytesCompact(selected[0].sizeBytes)}`}`
+        : `Carpeta actual: ${artExplorerState.relPath || 'Raíz de New Artes Finales'}`,
+    });
+  }
+
+  function handleArtExplorerKeydown(ev) {
+    if (activeView !== 'art-queue' || activeArtScope !== 'explorer') return;
+    if (isAnyModalOpen()) return;
+    const tag = String(document.activeElement?.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    const mod = ev.ctrlKey || ev.metaKey;
+    if (mod && ev.key.toLowerCase() === 'c') {
+      ev.preventDefault();
+      setExplorerClipboard('copy');
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'x') {
+      ev.preventDefault();
+      setExplorerClipboard('cut');
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'v') {
+      ev.preventDefault();
+      void executeExplorerPaste();
+      return;
+    }
+    if (ev.key === 'F2') {
+      ev.preventDefault();
+      openExplorerRenameAction();
+      return;
+    }
+    if (ev.key === 'Delete') {
+      ev.preventDefault();
+      openExplorerDeleteAction();
+      return;
+    }
+    if (ev.key === 'Backspace' && artExplorerState.relPath) {
+      ev.preventDefault();
+      void loadArtExplorerDir(artExplorerState.parentRelPath);
+      return;
+    }
+    if (ev.key === 'Escape' && artExplorerState.selected.size > 0) {
+      artExplorerState.selected.clear();
+      renderArtExplorer();
+    }
+  }
+
   function renderArtQueueView(snap, { force = false } = {}) {
     if (!snap || !els.artQueueGrid) return;
     latestArtQueueSnap = snap;
     updateArtQueueBadge(snap);
+    syncArtQueueExplorerVisibility();
 
     const allItems = Array.isArray(snap.items) ? snap.items : [];
     const qVal = String(els.artQueueSearchInput?.value || '').trim().toLowerCase();
@@ -6543,6 +7401,10 @@
       els.artQueueWorkerSummary.textContent = snap.dirPath
         ? `Escaneando ${snap.dirPath} · Historial semanal activo (${snap.todayKey || ''})`
         : 'Configura abajo la carpeta raíz de New Artes Finales para comenzar.';
+    }
+
+    if (activeArtScope === 'explorer') {
+      return;
     }
 
     renderArtAlertsBar(allItems, snap.notifications);
@@ -7851,9 +8713,174 @@
     for (const btn of els.artScopeBtns || []) {
       btn.addEventListener('click', () => {
         activeArtScope = btn.dataset.artScope || 'pending';
+        syncArtQueueExplorerVisibility();
+        for (const b of els.artScopeBtns || []) {
+          b.classList.toggle('is-active', b.dataset.artScope === activeArtScope);
+        }
+        if (activeArtScope === 'explorer') {
+          if (!artExplorerState.loadedOnce) {
+            void loadArtExplorerDir(artExplorerState.relPath);
+          } else {
+            renderArtExplorer();
+          }
+          return;
+        }
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
       });
     }
+    els.artCacheCleanBtn?.addEventListener('click', openArtCacheModal);
+    els.closeArtCacheModalBtn?.addEventListener('click', closeArtCacheModal);
+    els.closeArtCacheFooterBtn?.addEventListener('click', closeArtCacheModal);
+    els.artCacheModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.artCacheModalOverlay) closeArtCacheModal();
+    });
+    const runCacheClean = async (mode) => {
+      if (!window.letopBridge?.cleanArtThumbCache) return;
+      if (els.cleanArtCacheOrphanBtn) els.cleanArtCacheOrphanBtn.disabled = true;
+      if (els.cleanArtCacheAllBtn) els.cleanArtCacheAllBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.cleanArtThumbCache({ mode, maxAgeDays: 3 });
+        if (!res?.ok) {
+          showToast(res?.message || 'No se pudo limpiar la caché.', 'error');
+          return;
+        }
+        artExplorerState.thumbCache.clear();
+        lastArtQueueRenderSig = '';
+        await refreshArtCacheStats();
+        if (activeArtScope === 'explorer') renderArtExplorer();
+        showToast(`Caché limpiado: ${res.removedFiles} miniaturas (${formatBytesCompact(res.freedBytes)} liberados).`, 'success');
+      } finally {
+        if (els.cleanArtCacheOrphanBtn) els.cleanArtCacheOrphanBtn.disabled = false;
+        if (els.cleanArtCacheAllBtn) els.cleanArtCacheAllBtn.disabled = false;
+      }
+    };
+    els.cleanArtCacheOrphanBtn?.addEventListener('click', () => { void runCacheClean('orphaned'); });
+    els.cleanArtCacheAllBtn?.addEventListener('click', () => { void runCacheClean('all'); });
+
+    els.artExplorerUpBtn?.addEventListener('click', () => {
+      if (artExplorerState.relPath) void loadArtExplorerDir(artExplorerState.parentRelPath);
+    });
+    els.artExplorerRefreshBtn?.addEventListener('click', () => {
+      void loadArtExplorerDir(artExplorerState.relPath, { keepSelection: true });
+    });
+    els.artExplorerNewFolderBtn?.addEventListener('click', openArtExplorerNewFolderModal);
+    els.artExplorerSearchInput?.addEventListener('input', () => {
+      artExplorerState.search = String(els.artExplorerSearchInput?.value || '').trim();
+      void loadArtExplorerDir(artExplorerState.relPath);
+    });
+    els.artExplorerSortSelect?.addEventListener('change', () => {
+      const [sBy, sDir] = String(els.artExplorerSortSelect?.value || 'name:asc').split(':');
+      artExplorerState.sortBy = sBy || 'name';
+      artExplorerState.sortDir = sDir || 'asc';
+      void loadArtExplorerDir(artExplorerState.relPath, { keepSelection: true });
+    });
+    for (const btn of els.artExplorerViewBtns || []) {
+      btn.addEventListener('click', () => {
+        artExplorerState.viewMode = btn.dataset.explorerView === 'icons' ? 'icons' : 'list';
+        renderArtExplorer();
+      });
+    }
+    els.artExplorerCopyBtn?.addEventListener('click', () => setExplorerClipboard('copy'));
+    els.artExplorerCutBtn?.addEventListener('click', () => setExplorerClipboard('cut'));
+    els.artExplorerPasteBtn?.addEventListener('click', () => { void executeExplorerPaste(); });
+    els.artExplorerClearClipBtn?.addEventListener('click', () => {
+      artExplorerState.clipboard = null;
+      renderArtExplorer();
+    });
+    els.artExplorerMoveBtn?.addEventListener('click', openArtExplorerMoveModal);
+    els.artExplorerRenameBtn?.addEventListener('click', openExplorerRenameAction);
+    els.artExplorerOpenBtn?.addEventListener('click', async () => {
+      const selected = getSelectedExplorerEntries();
+      if (selected.length !== 1 || !window.letopBridge?.openArtExplorerEntry) return;
+      const res = await window.letopBridge.openArtExplorerEntry({ relPath: selected[0].relPath, mode: 'folder' });
+      if (!res?.ok) showToast(res?.message || 'No se pudo abrir en Windows.', 'error');
+    });
+    els.artExplorerDeleteBtn?.addEventListener('click', openExplorerDeleteAction);
+    els.artExplorerCancelOpBtn?.addEventListener('click', async () => {
+      if (artExplorerState.activeOpId && window.letopBridge?.cancelArtExplorerOp) {
+        await window.letopBridge.cancelArtExplorerOp(artExplorerState.activeOpId);
+      }
+    });
+    els.artExplorerPreviewCloseBtn?.addEventListener('click', () => {
+      artExplorerState.previewRelPath = '';
+      els.artExplorerPreviewPanel?.classList.add('hidden');
+    });
+
+    els.closeArtExplorerNewFolderModalBtn?.addEventListener('click', closeArtExplorerNewFolderModal);
+    els.cancelArtExplorerNewFolderBtn?.addEventListener('click', closeArtExplorerNewFolderModal);
+    els.artExplorerNewFolderModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.artExplorerNewFolderModalOverlay) closeArtExplorerNewFolderModal();
+    });
+    els.artExplorerNewFolderForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const folderName = String(els.artExplorerNewFolderInput?.value || '').trim();
+      if (!folderName) {
+        if (els.artExplorerNewFolderError) {
+          els.artExplorerNewFolderError.textContent = 'Escribe un nombre para la carpeta.';
+          els.artExplorerNewFolderError.classList.remove('hidden');
+        }
+        return;
+      }
+      if (!window.letopBridge?.createArtExplorerFolder) return;
+      if (els.submitArtExplorerNewFolderBtn) els.submitArtExplorerNewFolderBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.createArtExplorerFolder({
+          parentRelPath: artExplorerState.relPath,
+          folderName,
+        });
+        if (!res?.ok) {
+          if (els.artExplorerNewFolderError) {
+            els.artExplorerNewFolderError.textContent = res?.message || 'No se pudo crear la carpeta.';
+            els.artExplorerNewFolderError.classList.remove('hidden');
+          }
+          return;
+        }
+        closeArtExplorerNewFolderModal();
+        showToast(`Carpeta "${res.name}" creada.`, 'success');
+        await loadArtExplorerDir(artExplorerState.relPath);
+      } finally {
+        if (els.submitArtExplorerNewFolderBtn) els.submitArtExplorerNewFolderBtn.disabled = false;
+      }
+    });
+
+    els.closeArtExplorerMoveModalBtn?.addEventListener('click', closeArtExplorerMoveModal);
+    els.cancelArtExplorerMoveBtn?.addEventListener('click', closeArtExplorerMoveModal);
+    els.artExplorerMoveModalOverlay?.addEventListener('click', (ev) => {
+      if (ev.target === els.artExplorerMoveModalOverlay) closeArtExplorerMoveModal();
+    });
+    els.artExplorerMoveUpBtn?.addEventListener('click', () => {
+      const cur = artExplorerState.moveBrowseRelPath;
+      if (!cur) return;
+      const parent = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) : '';
+      void loadMoveModalFolders(parent);
+    });
+    els.confirmArtExplorerMoveBtn?.addEventListener('click', async () => {
+      const selected = getSelectedExplorerEntries();
+      if (!selected.length || !window.letopBridge?.moveArtExplorerEntries) return;
+      if (els.confirmArtExplorerMoveBtn) els.confirmArtExplorerMoveBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.moveArtExplorerEntries({
+          sourceRelPaths: selected.map((e) => e.relPath),
+          destDirRelPath: artExplorerState.moveBrowseRelPath,
+          conflictPolicy: 'rename',
+        });
+        if (!res?.moved?.length) {
+          if (els.artExplorerMoveError) {
+            els.artExplorerMoveError.textContent = res?.message || 'No se pudieron mover los elementos.';
+            els.artExplorerMoveError.classList.remove('hidden');
+          }
+          return;
+        }
+        closeArtExplorerMoveModal();
+        showToast(`Movidos ${res.moved.length} elementos.`, 'success');
+        if (res?.failed?.length) {
+          showToast(`${res.failed.length} fallaron: ${res.failed[0].message}`, 'warn');
+        }
+        await loadArtExplorerDir(artExplorerState.relPath);
+      } finally {
+        if (els.confirmArtExplorerMoveBtn) els.confirmArtExplorerMoveBtn.disabled = false;
+      }
+    });
     for (const btn of els.artViewBtns || []) {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.artView || 'cards';
@@ -8066,21 +9093,18 @@
       ev.preventDefault();
       if (!activeArtRenameItem) return;
       const targetItem = activeArtRenameItem;
-      const { ext } = splitArtFileNameParts(targetItem.fileName);
       const rawInput = String(els.artRenameInput?.value || '').trim();
-      const requestedName = ext && !rawInput.toLowerCase().endsWith(ext.toLowerCase())
+      const isExplorerDir = Boolean(targetItem._isExplorerEntry && targetItem._isDir);
+      const { ext } = isExplorerDir ? { ext: '' } : splitArtFileNameParts(targetItem.fileName);
+      const requestedName = !isExplorerDir && ext && !rawInput.toLowerCase().endsWith(ext.toLowerCase())
         ? `${rawInput}${ext}`
         : rawInput;
       if (!rawInput) {
         if (els.artRenameError) {
-          els.artRenameError.textContent = 'Escribe un nombre nuevo para el archivo.';
+          els.artRenameError.textContent = 'Escribe un nombre nuevo.';
           els.artRenameError.classList.remove('hidden');
         }
         els.artRenameInput?.focus();
-        return;
-      }
-      if (!window.letopBridge?.renameArtFile) {
-        showToast('Actualiza la aplicación para usar esta función.', 'error');
         return;
       }
       if (els.artRenameError) {
@@ -8092,6 +9116,33 @@
         els.submitArtRenameBtn.textContent = 'Renombrando…';
       }
       try {
+        if (targetItem._isExplorerEntry) {
+          if (!window.letopBridge?.renameArtExplorerEntry) {
+            showToast('Actualiza la aplicación para usar esta función.', 'error');
+            return;
+          }
+          const res = await window.letopBridge.renameArtExplorerEntry({
+            relPath: targetItem.relPath,
+            newName: requestedName,
+          });
+          if (!res?.ok) {
+            const errMsg = res?.message || 'No se pudo renombrar.';
+            if (els.artRenameError) {
+              els.artRenameError.textContent = errMsg;
+              els.artRenameError.classList.remove('hidden');
+            }
+            showToast(errMsg, 'error');
+            return;
+          }
+          closeArtRenameModal();
+          showToast(`Renombrado a ${res.newName}`, 'success');
+          await loadArtExplorerDir(artExplorerState.relPath);
+          return;
+        }
+        if (!window.letopBridge?.renameArtFile) {
+          showToast('Actualiza la aplicación para usar esta función.', 'error');
+          return;
+        }
         const res = await window.letopBridge.renameArtFile({
           id: targetItem.id || '',
           fileKey: targetItem.fileKey || '',
@@ -8123,7 +9174,7 @@
         }
         showToast(`Renombrado a ${res.newFileName}`, 'success');
       } catch (err) {
-        const errMsg = err?.message || 'Error al renombrar el archivo.';
+        const errMsg = err?.message || 'Error al renombrar.';
         if (els.artRenameError) {
           els.artRenameError.textContent = errMsg;
           els.artRenameError.classList.remove('hidden');
@@ -8145,15 +9196,35 @@
     els.confirmArtDeleteBtn?.addEventListener('click', async () => {
       if (!activeArtDeleteItem) return;
       const targetItem = activeArtDeleteItem;
-      if (!window.letopBridge?.deleteArtFile) {
-        showToast('Actualiza la aplicación para usar esta función.', 'error');
-        return;
-      }
       if (els.confirmArtDeleteBtn) {
         els.confirmArtDeleteBtn.disabled = true;
         els.confirmArtDeleteBtn.textContent = 'Eliminando…';
       }
       try {
+        if (targetItem._isExplorerDelete) {
+          if (!window.letopBridge?.deleteArtExplorerEntries) {
+            showToast('Actualiza la aplicación para usar esta función.', 'error');
+            return;
+          }
+          const res = await window.letopBridge.deleteArtExplorerEntries({
+            relPaths: targetItem.relPaths || [],
+          });
+          if (!res?.deleted?.length) {
+            showToast(res?.message || 'No se pudo eliminar.', 'error');
+            return;
+          }
+          closeArtDeleteModal();
+          showToast(`Eliminados ${res.deleted.length} elemento(s).`, 'success');
+          if (res?.failed?.length) {
+            showToast(`${res.failed.length} fallaron: ${res.failed[0].message}`, 'warn');
+          }
+          await loadArtExplorerDir(artExplorerState.relPath);
+          return;
+        }
+        if (!window.letopBridge?.deleteArtFile) {
+          showToast('Actualiza la aplicación para usar esta función.', 'error');
+          return;
+        }
         const res = await window.letopBridge.deleteArtFile({
           id: targetItem.id || '',
           fileKey: targetItem.fileKey || '',

@@ -302,6 +302,7 @@
               <p class="view-subtitle">Pendientes en la raíz de New Artes Finales e impresos de los últimos 7 días con miniaturas protegidas</p>
             </div>
             <div class="header-actions">
+              <button id="artCacheCleanBtn" type="button" class="btn btn-ghost btn-sm">Limpiar caché</button>
               <button id="artQueueRefreshBtn" type="button" class="btn btn-primary btn-sm">Escanear ahora</button>
             </div>
           </header>
@@ -332,15 +333,16 @@
                 <button type="button" class="art-scope-btn is-active" data-art-scope="pending">Pendientes (<span id="artScopePendingCount">0</span>)</button>
                 <button type="button" class="art-scope-btn" data-art-scope="printed">Impresos 7 días (<span id="artScopePrintedCount">0</span>)</button>
                 <button type="button" class="art-scope-btn" data-art-scope="all">Todos (<span id="artScopeAllCount">0</span>)</button>
+                <button type="button" class="art-scope-btn" data-art-scope="explorer">Explorador</button>
               </div>
-              <div class="art-view-switcher" role="group" aria-label="Modo de vista">
+              <div id="artQueueViewSwitcher" class="art-view-switcher" role="group" aria-label="Modo de vista">
                 <button type="button" class="art-view-btn is-active" data-art-view="cards">Tarjetas</button>
                 <button type="button" class="art-view-btn" data-art-view="table">Tabla</button>
                 <button type="button" class="art-view-btn" data-art-view="icons">Iconos</button>
               </div>
             </div>
 
-            <div class="art-queue-toolbar">
+            <div id="artQueueToolbar" class="art-queue-toolbar">
               <input id="artQueueSearchInput" type="search" class="input input-compact" placeholder="Buscar trabajo, acabado, asesor, carpeta..." aria-label="Buscar arte" />
               <select id="artQueueSortSelect" class="input select-input input-compact" aria-label="Ordenar cola">
                 <option value="priority">Urgentes y espera primero</option>
@@ -383,6 +385,75 @@
 
             <div id="artQueueGrid" class="art-queue-container">
               <div class="empty-box">Configura la carpeta de New Artes Finales abajo para ver los trabajos en tiempo real.</div>
+            </div>
+
+            <div id="artExplorerPane" class="art-explorer-pane hidden">
+              <div class="art-explorer-nav">
+                <div class="art-explorer-nav-left">
+                  <button id="artExplorerUpBtn" type="button" class="btn btn-ghost btn-sm" title="Subir un nivel (Backspace)">↑ Subir</button>
+                  <nav id="artExplorerBreadcrumbs" class="art-explorer-breadcrumbs" aria-label="Ruta actual"></nav>
+                </div>
+                <div class="art-explorer-nav-right">
+                  <button id="artExplorerRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+                  <button id="artExplorerNewFolderBtn" type="button" class="btn btn-cyan btn-sm">+ Nueva carpeta</button>
+                </div>
+              </div>
+
+              <div class="art-explorer-filterbar">
+                <input id="artExplorerSearchInput" type="search" class="input input-compact" placeholder="Filtrar esta carpeta..." aria-label="Filtrar archivos o carpetas" />
+                <select id="artExplorerSortSelect" class="input select-input input-compact" aria-label="Ordenar explorador">
+                  <option value="name:asc">Nombre (A-Z)</option>
+                  <option value="name:desc">Nombre (Z-A)</option>
+                  <option value="mtime:desc">Más recientes</option>
+                  <option value="mtime:asc">Más antiguos</option>
+                  <option value="size:desc">Peso: mayor a menor</option>
+                  <option value="size:asc">Peso: menor a mayor</option>
+                  <option value="ext:asc">Tipo / Extensión</option>
+                </select>
+                <div id="artExplorerViewToggle" class="art-view-switcher" role="group" aria-label="Vista del explorador">
+                  <button type="button" class="art-explorer-view-btn is-active" data-explorer-view="list">Lista</button>
+                  <button type="button" class="art-explorer-view-btn" data-explorer-view="icons">Iconos</button>
+                </div>
+              </div>
+
+              <div id="artExplorerActionBar" class="art-explorer-actions">
+                <span id="artExplorerSelectionSummary" class="pill pill-neutral">0 seleccionados</span>
+                <div class="art-explorer-action-btns">
+                  <button id="artExplorerCopyBtn" type="button" class="btn btn-ghost btn-sm" disabled>Copiar</button>
+                  <button id="artExplorerCutBtn" type="button" class="btn btn-ghost btn-sm" disabled>Cortar</button>
+                  <button id="artExplorerPasteBtn" type="button" class="btn btn-cyan btn-sm" disabled>Pegar</button>
+                  <button id="artExplorerClearClipBtn" type="button" class="btn btn-ghost btn-sm hidden" title="Vaciar portapapeles">✕</button>
+                  <button id="artExplorerMoveBtn" type="button" class="btn btn-ghost btn-sm" disabled>Mover a…</button>
+                  <button id="artExplorerRenameBtn" type="button" class="btn btn-ghost btn-sm" disabled>Renombrar</button>
+                  <button id="artExplorerOpenBtn" type="button" class="btn btn-ghost btn-sm" disabled>Abrir en Windows</button>
+                  <button id="artExplorerDeleteBtn" type="button" class="btn btn-danger btn-sm" disabled>Eliminar</button>
+                </div>
+              </div>
+
+              <div id="artExplorerProgressBar" class="art-explorer-progress hidden">
+                <div class="art-explorer-progress-info">
+                  <span id="artExplorerProgressLabel">Copiando…</span>
+                  <span id="artExplorerProgressPct" class="pill pill-cyan">0%</span>
+                </div>
+                <div class="art-explorer-progress-track">
+                  <div id="artExplorerProgressFill" class="art-explorer-progress-fill" style="width: 0%;"></div>
+                </div>
+                <button id="artExplorerCancelOpBtn" type="button" class="btn btn-danger btn-sm">Cancelar</button>
+              </div>
+
+              <div class="art-explorer-workspace">
+                <div id="artExplorerBody" class="art-explorer-body"></div>
+                <aside id="artExplorerPreviewPanel" class="art-explorer-preview hidden">
+                  <div class="art-explorer-preview-head">
+                    <strong id="artExplorerPreviewName">--</strong>
+                    <button id="artExplorerPreviewCloseBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar vista previa">✕</button>
+                  </div>
+                  <div id="artExplorerPreviewBox" class="art-explorer-preview-box">
+                    <span class="meta-muted">Selecciona un archivo visual para previsualizar.</span>
+                  </div>
+                  <small id="artExplorerPreviewMeta" class="meta-muted">--</small>
+                </aside>
+              </div>
             </div>
           </div>
 
@@ -2863,6 +2934,76 @@
         <div class="art-modal-footer">
           <button id="cancelArtDeleteBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
           <button id="confirmArtDeleteBtn" type="button" class="btn btn-danger btn-sm">Confirmar eliminación</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Explorer New Folder Modal -->
+    <div id="artExplorerNewFolderModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="artExplorerNewFolderModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="artExplorerNewFolderModalTitle">Nueva carpeta</h2>
+            <p id="artExplorerNewFolderParent" class="card-desc">Destino: New Artes Finales</p>
+          </div>
+          <button id="closeArtExplorerNewFolderModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <form id="artExplorerNewFolderForm" class="stack-form" novalidate>
+          <div>
+            <label for="artExplorerNewFolderInput" class="field-label">Nombre de la carpeta</label>
+            <input id="artExplorerNewFolderInput" type="text" class="input" maxlength="200" placeholder="Ej. 2026-12-15 o CLIENTES VARIOS" autocomplete="off" required />
+          </div>
+          <div id="artExplorerNewFolderError" class="art-modal-error hidden" role="alert"></div>
+          <div class="art-modal-footer">
+            <button id="cancelArtExplorerNewFolderBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+            <button id="submitArtExplorerNewFolderBtn" type="submit" class="btn btn-primary btn-sm">Crear carpeta</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Explorer Move Destination Modal -->
+    <div id="artExplorerMoveModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="artExplorerMoveModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="artExplorerMoveModalTitle">Mover a carpeta…</h2>
+            <p id="artExplorerMoveSummary" class="card-desc">Selecciona la carpeta de destino dentro de New Artes Finales.</p>
+          </div>
+          <button id="closeArtExplorerMoveModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <div class="art-explorer-move-nav">
+          <button id="artExplorerMoveUpBtn" type="button" class="btn btn-ghost btn-sm">↑ Subir</button>
+          <span id="artExplorerMoveCurrentPath" class="pill pill-mono">New Artes Finales</span>
+        </div>
+        <div id="artExplorerMoveFolderList" class="art-explorer-move-list"></div>
+        <div id="artExplorerMoveError" class="art-modal-error hidden" role="alert"></div>
+        <div class="art-modal-footer">
+          <button id="cancelArtExplorerMoveBtn" type="button" class="btn btn-ghost btn-sm">Cancelar</button>
+          <button id="confirmArtExplorerMoveBtn" type="button" class="btn btn-primary btn-sm">Mover aquí</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Thumbnail Cache Cleanup Modal -->
+    <div id="artCacheModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="artCacheModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="artCacheModalTitle">Limpieza de caché de miniaturas</h2>
+            <p class="card-desc">Elimina miniaturas antiguas o de archivos que ya no están en carpeta sin tocar tus archivos reales de diseño.</p>
+          </div>
+          <button id="closeArtCacheModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <div id="artCacheStatsBox" class="art-cache-stats-grid">
+          <div class="art-cache-stat"><span>Total en caché</span><strong id="artCacheTotalVal">--</strong></div>
+          <div class="art-cache-stat"><span>Huérfanas / antiguas</span><strong id="artCacheOrphanVal">--</strong></div>
+          <div class="art-cache-stat"><span>Activas (en uso)</span><strong id="artCacheActiveVal">--</strong></div>
+        </div>
+        <div class="art-modal-footer art-cache-footer">
+          <button id="closeArtCacheFooterBtn" type="button" class="btn btn-ghost btn-sm">Cerrar</button>
+          <button id="cleanArtCacheOrphanBtn" type="button" class="btn btn-cyan btn-sm">Limpiar huérfanas y antiguas</button>
+          <button id="cleanArtCacheAllBtn" type="button" class="btn btn-danger btn-sm">Vaciar todo el caché</button>
         </div>
       </div>
     </div>
