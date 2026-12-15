@@ -172,12 +172,24 @@
     adminExecRefreshBtn: document.getElementById('adminExecRefreshBtn'),
     remoteScriptTargetSelect: document.getElementById('remoteScriptTargetSelect'),
     remoteScriptShellSelect: document.getElementById('remoteScriptShellSelect'),
+    remoteScriptExecModeSelect: document.getElementById('remoteScriptExecModeSelect'),
+    remoteScriptScheduleWrap: document.getElementById('remoteScriptScheduleWrap'),
+    remoteScriptScheduleInput: document.getElementById('remoteScriptScheduleInput'),
     remoteScriptTitleInput: document.getElementById('remoteScriptTitleInput'),
+    remoteScriptCopyBtn: document.getElementById('remoteScriptCopyBtn'),
+    remoteScriptPasteBtn: document.getElementById('remoteScriptPasteBtn'),
     remoteScriptBodyInput: document.getElementById('remoteScriptBodyInput'),
     remoteScriptRunBtn: document.getElementById('remoteScriptRunBtn'),
     remoteScriptStatusText: document.getElementById('remoteScriptStatusText'),
     remoteScriptRefreshBtn: document.getElementById('remoteScriptRefreshBtn'),
     remoteScriptHistoryList: document.getElementById('remoteScriptHistoryList'),
+    remoteScriptApprovalModalOverlay: document.getElementById('remoteScriptApprovalModalOverlay'),
+    remoteScriptApprovalTitle: document.getElementById('remoteScriptApprovalTitle'),
+    remoteScriptApprovalMeta: document.getElementById('remoteScriptApprovalMeta'),
+    remoteScriptApprovalCode: document.getElementById('remoteScriptApprovalCode'),
+    closeRemoteScriptApprovalBtn: document.getElementById('closeRemoteScriptApprovalBtn'),
+    declineRemoteScriptBtn: document.getElementById('declineRemoteScriptBtn'),
+    acceptRemoteScriptBtn: document.getElementById('acceptRemoteScriptBtn'),
     pkgDispatchTargetSelect: document.getElementById('pkgDispatchTargetSelect'),
     pkgDispatchSelect: document.getElementById('pkgDispatchSelect'),
     pkgDispatchRunBtn: document.getElementById('pkgDispatchRunBtn'),
@@ -207,6 +219,7 @@
     letopBadgeText: document.getElementById('letopBadgeText'),
     privilegePill: document.getElementById('privilegePill'),
     machineSubtitle: document.getElementById('machineSubtitle'),
+    sidebarRestartUpdateBtn: document.getElementById('sidebarRestartUpdateBtn'),
     sidebarSupportBtn: document.getElementById('sidebarSupportBtn'),
     sidebarWebsiteLink: document.getElementById('sidebarWebsiteLink'),
     sidebarCreditLink: document.getElementById('sidebarCreditLink'),
@@ -593,6 +606,7 @@
     handsFreeStatusText: document.getElementById('handsFreeStatusText'),
     hfCaptureButtons: Array.from(document.querySelectorAll('[data-hf-capture]')),
     checkUpdatesBtn: document.getElementById('checkUpdatesBtn'),
+    forceRestartUpdateBtn: document.getElementById('forceRestartUpdateBtn'),
     installUpdateBtn: document.getElementById('installUpdateBtn'),
     updateBanner: document.getElementById('updateBanner'),
     updateBannerText: document.getElementById('updateBannerText'),
@@ -3732,6 +3746,23 @@
       const res = await window.letopBridge.checkForUpdates();
       if (res?.message) showToast(res.message, res.ok ? 'info' : 'error');
     });
+
+    const handleForceRestartAndUpdate = async () => {
+      if (!window.letopBridge?.forceRestartAndUpdate) return;
+      if (els.forceRestartUpdateBtn) els.forceRestartUpdateBtn.disabled = true;
+      if (els.sidebarRestartUpdateBtn) els.sidebarRestartUpdateBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.forceRestartAndUpdate({ allowPlainRestart: true });
+        if (res?.message) showToast(res.message, res.ok ? 'info' : 'warn');
+      } finally {
+        setTimeout(() => {
+          if (els.forceRestartUpdateBtn) els.forceRestartUpdateBtn.disabled = false;
+          if (els.sidebarRestartUpdateBtn) els.sidebarRestartUpdateBtn.disabled = false;
+        }, 2500);
+      }
+    };
+    els.forceRestartUpdateBtn?.addEventListener('click', handleForceRestartAndUpdate);
+    els.sidebarRestartUpdateBtn?.addEventListener('click', handleForceRestartAndUpdate);
 
     els.installUpdateBtn.addEventListener('click', async () => {
       const res = await window.letopBridge.installUpdate();
@@ -8413,6 +8444,11 @@
       title: 'Reconectar discos SMB y Tailscale',
       body: 'tailscale status; net use; Test-NetConnection -ComputerName 100.108.44.121 -Port 445',
     },
+    smbDiag: {
+      shell: 'powershell',
+      title: 'Diagnóstico SMB, Red, Tailscale y RAM',
+      body: 'Get-NetIPConfiguration | Where-Object {$_.IPv4Address} | Select InterfaceAlias,@{N="IP";E={$_.IPv4Address.IPAddress -join ","}}; tailscale status; foreach($h in @("192.168.0.102","100.101.73.61","Esteban")){ $t=Test-NetConnection $h -Port 445 -WarningAction SilentlyContinue; "$h => $($t.TcpTestSucceeded)" }; Get-SmbClientConfiguration | Select EnableInsecureGuestLogons,RequireSecuritySignature; net use; Get-Process | Sort WorkingSet64 -Desc | Select -First 8 Name,@{N="MB";E={[math]::Round($_.WorkingSet64/1MB,1)}}',
+    },
     smbWin11: {
       shell: 'powershell',
       title: 'Habilitar SMB Win11 y montar W:',
@@ -8653,18 +8689,24 @@
     }
 
     const frag = document.createDocumentFragment();
+    const modeBadges = {
+      scheduled: 'Programado',
+      user_prompt: 'A elección',
+      immediate: '',
+    };
     for (const s of scripts) {
       const row = document.createElement('div');
       row.className = 'remote-script-item';
       const head = document.createElement('div');
       head.className = 'pos-order-chip-head';
       const title = document.createElement('strong');
-      title.textContent = `${s.title || s.shell || 'Script'} (${String(s.shell || 'ps').toUpperCase()})`;
+      const modeTag = modeBadges[s.execution_mode] ? ` · ${modeBadges[s.execution_mode]}` : '';
+      title.textContent = `${s.title || s.shell || 'Script'} (${String(s.shell || 'ps').toUpperCase()}${modeTag})`;
       const pill = document.createElement('span');
       const st = String(s.status || 'pending');
-      pill.className = st === 'succeeded' || st === 'done'
+      pill.className = st === 'completed' || st === 'succeeded' || st === 'done'
         ? 'pill pill-success'
-        : (st === 'failed' || st === 'error' ? 'pill pill-danger' : 'pill pill-amber');
+        : (st === 'failed' || st === 'error' || st === 'declined' || st === 'cancelled' ? 'pill pill-danger' : 'pill pill-amber');
       pill.textContent = s.exit_code !== null && s.exit_code !== undefined ? `${st} · exit ${s.exit_code}` : st;
       head.appendChild(title);
       head.appendChild(pill);
@@ -8672,7 +8714,9 @@
 
       const meta = document.createElement('span');
       meta.className = 'meta-muted';
-      meta.textContent = `${s.target_device_id === 'ALL' ? 'Todas las PCs' : `PC: ${s.target_device_id}`} · ${formatTime(s.created_at)}`;
+      const senderLabel = s.requested_by_name || s.requested_by_email || '';
+      const schedLabel = s.execution_mode === 'scheduled' && s.scheduled_for ? ` · Prog: ${formatTime(s.scheduled_for)}` : '';
+      meta.textContent = `${s.target_device_id === 'ALL' ? 'Todas las PCs' : `PC: ${s.target_device_id}`}${senderLabel ? ` · Por: ${senderLabel}` : ''}${schedLabel} · ${formatTime(s.created_at)}`;
       row.appendChild(meta);
 
       const outText = [s.stdout_log, s.stderr_log].filter(Boolean).join('\n').trim();
@@ -9318,14 +9362,102 @@
         if (els.remoteScriptBodyInput) els.remoteScriptBodyInput.value = preset.body;
       });
     }
+    let activePendingPromptScript = null;
+    function openRemoteScriptApprovalModal(promptData) {
+      if (!promptData?.id || !els.remoteScriptApprovalModalOverlay) return;
+      activePendingPromptScript = promptData;
+      if (els.remoteScriptApprovalTitle) {
+        els.remoteScriptApprovalTitle.textContent = promptData.title || 'Script remoto pendiente';
+      }
+      if (els.remoteScriptApprovalMeta) {
+        const who = promptData.requestedByName || promptData.requestedByEmail || 'Administrador';
+        els.remoteScriptApprovalMeta.textContent = `Enviado por ${who} · Plataforma: ${String(promptData.shell || 'powershell').toUpperCase()}`;
+      }
+      if (els.remoteScriptApprovalCode) {
+        els.remoteScriptApprovalCode.textContent = promptData.scriptBody || '';
+      }
+      els.remoteScriptApprovalModalOverlay.classList.remove('hidden');
+    }
+    function closeRemoteScriptApprovalModal() {
+      els.remoteScriptApprovalModalOverlay?.classList.add('hidden');
+      activePendingPromptScript = null;
+    }
+    const handleRemoteScriptPromptDecision = async (accept) => {
+      if (!activePendingPromptScript?.id || !window.letopBridge?.respondRemoteScriptPrompt) return;
+      const scriptId = activePendingPromptScript.id;
+      if (els.acceptRemoteScriptBtn) els.acceptRemoteScriptBtn.disabled = true;
+      if (els.declineRemoteScriptBtn) els.declineRemoteScriptBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.respondRemoteScriptPrompt({ scriptId, accept });
+        closeRemoteScriptApprovalModal();
+        showToast(res?.message || (accept ? 'Script ejecutado.' : 'Script rechazado.'), res?.ok ? 'success' : 'warn');
+      } finally {
+        if (els.acceptRemoteScriptBtn) els.acceptRemoteScriptBtn.disabled = false;
+        if (els.declineRemoteScriptBtn) els.declineRemoteScriptBtn.disabled = false;
+      }
+    };
+    els.acceptRemoteScriptBtn?.addEventListener('click', () => { void handleRemoteScriptPromptDecision(true); });
+    els.declineRemoteScriptBtn?.addEventListener('click', () => { void handleRemoteScriptPromptDecision(false); });
+    els.closeRemoteScriptApprovalBtn?.addEventListener('click', closeRemoteScriptApprovalModal);
+    if (typeof window.letopBridge?.onRemoteScriptPrompt === 'function') {
+      window.letopBridge.onRemoteScriptPrompt((promptData) => {
+        openRemoteScriptApprovalModal(promptData);
+      });
+    }
+
+    els.remoteScriptExecModeSelect?.addEventListener('change', () => {
+      const mode = els.remoteScriptExecModeSelect?.value || 'immediate';
+      els.remoteScriptScheduleWrap?.classList.toggle('hidden', mode !== 'scheduled');
+    });
+    els.remoteScriptCopyBtn?.addEventListener('click', async () => {
+      const text = String(els.remoteScriptBodyInput?.value || '');
+      if (!text.trim()) {
+        showToast('No hay código para copiar.', 'warn');
+        return;
+      }
+      try {
+        if (window.letopBridge?.copyText) {
+          await window.letopBridge.copyText(text);
+        } else if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        }
+        showToast('Código copiado al portapapeles.', 'success');
+      } catch {
+        showToast('No se pudo copiar el código.', 'error');
+      }
+    });
+    els.remoteScriptPasteBtn?.addEventListener('click', async () => {
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (!clip) {
+          showToast('El portapapeles está vacío.', 'warn');
+          return;
+        }
+        if (els.remoteScriptBodyInput) {
+          els.remoteScriptBodyInput.value = clip;
+          els.remoteScriptBodyInput.focus();
+        }
+        showToast('Código pegado.', 'success');
+      } catch {
+        showToast('No se pudo leer el portapapeles; usa Ctrl+V en el cuadro de código.', 'warn');
+      }
+    });
+
     els.remoteScriptRunBtn?.addEventListener('click', async () => {
       if (!window.letopBridge?.dispatchAdminRemoteScript) return;
       const targetDeviceId = els.remoteScriptTargetSelect?.value || 'ALL';
-      const shell = els.remoteScriptShellSelect?.value === 'cmd' ? 'cmd' : 'powershell';
+      const shell = els.remoteScriptShellSelect?.value || 'powershell';
+      const executionMode = els.remoteScriptExecModeSelect?.value || 'immediate';
+      const rawSched = els.remoteScriptScheduleInput?.value || '';
+      const scheduledFor = executionMode === 'scheduled' && rawSched ? new Date(rawSched).toISOString() : null;
       const title = els.remoteScriptTitleInput?.value?.trim() || 'Script Admin remoto';
       const scriptBody = els.remoteScriptBodyInput?.value?.trim() || '';
       if (!scriptBody) {
         showToast('Escribe o elige un script antes de ejecutar.', 'error');
+        return;
+      }
+      if (executionMode === 'scheduled' && !scheduledFor) {
+        showToast('Selecciona la fecha y hora para programar la ejecución.', 'error');
         return;
       }
       els.remoteScriptRunBtn.disabled = true;
@@ -9333,6 +9465,8 @@
         const res = await window.letopBridge.dispatchAdminRemoteScript({
           targetDeviceId,
           shell,
+          executionMode,
+          scheduledFor,
           title,
           scriptBody,
         });

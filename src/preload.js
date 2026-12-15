@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   printPosTicketSilent: (order) => ipcRenderer.invoke('bridge:print-pos-ticket-silent', order),
   getAdminExecutiveSummary: () => ipcRenderer.invoke('bridge:admin-get-executive-summary'),
   dispatchAdminRemoteScript: (payload) => ipcRenderer.invoke('bridge:admin-dispatch-remote-script', payload),
+  respondRemoteScriptPrompt: (payload) => ipcRenderer.invoke('bridge:respond-remote-script-prompt', payload),
   listAdminRemoteScripts: () => ipcRenderer.invoke('bridge:admin-list-remote-scripts'),
   dispatchAdminPackage: (payload) => ipcRenderer.invoke('bridge:admin-dispatch-package', payload),
   updateDeviceAssignment: (payload) => ipcRenderer.invoke('bridge:admin-update-device-assignment', payload),
@@ -160,6 +161,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   provisionRemoteRustDesk: (payload) => ipcRenderer.invoke('bridge:admin-provision-rustdesk', payload),
   checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
   installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
+  forceRestartAndUpdate: (payload) => ipcRenderer.invoke('bridge:force-restart-and-update', payload),
   clearLogs: () => ipcRenderer.invoke('bridge:clear-logs'),
   onStateChange: (callback) => subscribe('bridge:state-changed', callback),
   onLog: (callback) => subscribe('bridge:log-entry', callback),
@@ -170,6 +172,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onArtQueueUpdate: (callback) => subscribe('bridge:art-queue-updated', callback),
   onArtNotifications: (callback) => subscribe('bridge:art-notifications', callback),
   onArtExplorerProgress: (callback) => subscribe('bridge:art-explorer-progress', callback),
+  onRemoteScriptPrompt: (callback) => subscribe('bridge:remote-script-prompt', callback),
   onFleetPresenceUpdate: (callback) => subscribe('bridge:fleet-presence-updated', callback),
 });
 
@@ -241,6 +244,7 @@ contextBridge.exposeInMainWorld('vcBridge', {
   printPosTicketSilent: (order) => ipcRenderer.invoke('bridge:print-pos-ticket-silent', order),
   getAdminExecutiveSummary: () => ipcRenderer.invoke('bridge:admin-get-executive-summary'),
   dispatchAdminRemoteScript: (payload) => ipcRenderer.invoke('bridge:admin-dispatch-remote-script', payload),
+  respondRemoteScriptPrompt: (payload) => ipcRenderer.invoke('bridge:respond-remote-script-prompt', payload),
   listAdminRemoteScripts: () => ipcRenderer.invoke('bridge:admin-list-remote-scripts'),
   dispatchAdminPackage: (payload) => ipcRenderer.invoke('bridge:admin-dispatch-package', payload),
   updateDeviceAssignment: (payload) => ipcRenderer.invoke('bridge:admin-update-device-assignment', payload),
@@ -249,5 +253,9 @@ contextBridge.exposeInMainWorld('vcBridge', {
   saveZeroTouchSecrets: (payload) => ipcRenderer.invoke('bridge:admin-save-zero-touch-secrets', payload),
   launchRemoteDesktop: (payload) => ipcRenderer.invoke('bridge:launch-remote-desktop', payload),
   provisionRemoteRustDesk: (payload) => ipcRenderer.invoke('bridge:admin-provision-rustdesk', payload),
+  checkForUpdates: () => ipcRenderer.invoke('bridge:check-updates'),
+  installUpdate: () => ipcRenderer.invoke('bridge:install-update'),
+  forceRestartAndUpdate: (payload) => ipcRenderer.invoke('bridge:force-restart-and-update', payload),
   onArtExplorerProgress: (callback) => subscribe('bridge:art-explorer-progress', callback),
+  onRemoteScriptPrompt: (callback) => subscribe('bridge:remote-script-prompt', callback),
 });

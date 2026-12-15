@@ -4142,3 +4142,42 @@ code {
 .art-cache-footer {
   flex-wrap: wrap;
 }
+
+.sidebar-restart-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.remote-code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-code-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remote-schedule-wrap {
+  min-width: 195px;
+}
+
+.remote-script-code-preview {
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(5, 8, 16, 0.85);
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 8px 0 12px;
+}

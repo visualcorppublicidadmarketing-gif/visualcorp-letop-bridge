@@ -25,7 +25,13 @@ const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairin
 const { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
 const { VISUAL_CORP_TEAM, isPrinterStationRole, findTeamMemberByName } = require('./team-directory');
 const { MODULE_CATALOG, resolveActiveModules } = require('./module-registry');
-const { executeRemoteScript } = require('./remote-script-runner');
+const {
+  executeRemoteScript,
+  isSuperadminEmail,
+  canSenderDispatchToTarget,
+  validateRemoteScriptDispatch,
+} = require('./remote-script-runner');
+const SUPERADMIN_DEVICE_IDS = new Set(['6125555e-80f3-4975-a6e4-b6e858f7d6d7']);
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const {
@@ -1470,6 +1476,10 @@ function bootstrap() {
     percent: 0,
     message: 'Listo para comprobar actualizaciones.',
   };
+  let installImmediatelyWhenReady = false;
+  let pendingRestartWhenUpToDate = false;
+  let updateRetryTimer = null;
+  const pendingUserPromptScripts = new Map();
 
   const processedCommandIds = new Set();
   const logs = [];
@@ -4685,6 +4695,13 @@ function bootstrap() {
                 googleProfile: mappedProfile,
                 viewMode: mappedProfile.defaultViewMode,
               });
+              if (supabaseClient && isUuid(config.deviceId) && mappedProfile.userEmail) {
+                supabaseClient
+                  .from('printer_controller_devices')
+                  .update({ owner_email: mappedProfile.userEmail })
+                  .eq('id', config.deviceId)
+                  .then(() => {}, () => {});
+              }
               appendLog(
                 'info',
                 `Perfil asignado automáticamente por Google (${mappedProfile.roleSummary}): vista «${mappedProfile.defaultViewMode}»`
@@ -8626,6 +8643,30 @@ function bootstrap() {
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
 
+    let silentUpdateInstallTimer = null;
+
+    function clearUpdateTimers() {
+      if (silentUpdateInstallTimer) {
+        clearTimeout(silentUpdateInstallTimer);
+        silentUpdateInstallTimer = null;
+      }
+      if (updateRetryTimer) {
+        clearTimeout(updateRetryTimer);
+        updateRetryTimer = null;
+      }
+    }
+
+    function performImmediateUpdateInstall() {
+      clearUpdateTimers();
+      installImmediatelyWhenReady = false;
+      pendingRestartWhenUpToDate = false;
+      isQuitting = true;
+      stopWin32Worker();
+      setImmediate(() => {
+        autoUpdater.quitAndInstall(false, true);
+      });
+    }
+
     autoUpdater.on('checking-for-update', () => {
       emitUpdateStatus({
         state: 'checking',
@@ -8640,14 +8681,36 @@ function bootstrap() {
         state: 'available',
         version: nextVersion,
         percent: 0,
-        message: `Nueva versión v${nextVersion} encontrada. Descargando...`,
+        message: installImmediatelyWhenReady
+          ? `Nueva versión v${nextVersion} encontrada. Descargando para reiniciar e instalar...`
+          : `Nueva versión v${nextVersion} encontrada. Descargando...`,
       });
     });
 
     autoUpdater.on('update-not-available', (info) => {
+      const currentVer = info?.version || app.getVersion();
+      if (pendingRestartWhenUpToDate) {
+        installImmediatelyWhenReady = false;
+        pendingRestartWhenUpToDate = false;
+        emitUpdateStatus({
+          state: 'not-available',
+          version: currentVer,
+          percent: 0,
+          message: `Ya tienes la versión más reciente (v${app.getVersion()}). Reiniciando aplicación...`,
+        });
+        setTimeout(() => {
+          if (isQuitting) return;
+          isQuitting = true;
+          stopWin32Worker();
+          app.relaunch();
+          app.exit(0);
+        }, 1200);
+        return;
+      }
+      installImmediatelyWhenReady = false;
       emitUpdateStatus({
         state: 'not-available',
-        version: info?.version || app.getVersion(),
+        version: currentVer,
         percent: 0,
         message: `Tienes la versión más reciente (v${app.getVersion()}).`,
       });
@@ -8658,11 +8721,12 @@ function bootstrap() {
       emitUpdateStatus({
         state: 'progress',
         percent,
-        message: `Descargando actualización: ${percent}%`,
+        message: installImmediatelyWhenReady
+          ? `Descargando actualización para reiniciar: ${percent}%`
+          : `Descargando actualización: ${percent}%`,
       });
     });
 
-    let silentUpdateInstallTimer = null;
     function scheduleSilentAutoInstall(nextVersion) {
       if (silentUpdateInstallTimer) {
         clearTimeout(silentUpdateInstallTimer);
@@ -8706,17 +8770,32 @@ function bootstrap() {
 
     autoUpdater.on('update-downloaded', (info) => {
       const nextVersion = info?.version || 'nueva';
+      if (installImmediatelyWhenReady) {
+        appendLog('success', `Actualización v${nextVersion} descargada. Reiniciando e instalando ahora...`);
+        performImmediateUpdateInstall();
+        return;
+      }
       appendLog('success', `Actualización v${nextVersion} descargada. Preparando instalación silenciosa...`);
       scheduleSilentAutoInstall(nextVersion);
     });
 
     autoUpdater.on('error', (error) => {
       const msg = error?.message || 'No se pudieron comprobar actualizaciones.';
+      installImmediatelyWhenReady = false;
+      pendingRestartWhenUpToDate = false;
       appendLog('warn', `Auto-updater: ${msg}`);
       emitUpdateStatus({
         state: 'error',
         message: `Error de actualización: ${msg}`,
       });
+      if (app.isPackaged && !isQuitting && !updateRetryTimer) {
+        updateRetryTimer = setTimeout(() => {
+          updateRetryTimer = null;
+          if (!isQuitting && app.isPackaged) {
+            void triggerUpdateCheck(false);
+          }
+        }, 300000);
+      }
     });
   }
 
@@ -8735,6 +8814,11 @@ function bootstrap() {
       return { ok: true, message: msg };
     }
 
+    if (manual && updateRetryTimer) {
+      clearTimeout(updateRetryTimer);
+      updateRetryTimer = null;
+    }
+
     try {
       await autoUpdater.checkForUpdates();
       return { ok: true };
@@ -8745,6 +8829,45 @@ function bootstrap() {
         message: msg,
       });
       return { ok: false, message: msg };
+    }
+  }
+
+  async function forceRestartAndUpdate({ allowPlainRestart = true } = {}) {
+    if (!app.isPackaged) {
+      return {
+        ok: false,
+        message: 'Reiniciar y actualizar está disponible únicamente en la aplicación instalada (.exe).',
+      };
+    }
+
+    if (updateStatus.state === 'downloaded') {
+      isQuitting = true;
+      stopWin32Worker();
+      setImmediate(() => {
+        autoUpdater.quitAndInstall(false, true);
+      });
+      return { ok: true, message: 'Reiniciando e instalando actualización descargada...' };
+    }
+
+    installImmediatelyWhenReady = true;
+    pendingRestartWhenUpToDate = Boolean(allowPlainRestart);
+    if (updateRetryTimer) {
+      clearTimeout(updateRetryTimer);
+      updateRetryTimer = null;
+    }
+    try {
+      await autoUpdater.checkForUpdates();
+      return {
+        ok: true,
+        message: 'Buscando actualización en GitHub Releases para reiniciar e instalar...',
+      };
+    } catch (error) {
+      installImmediatelyWhenReady = false;
+      pendingRestartWhenUpToDate = false;
+      return {
+        ok: false,
+        message: error?.message || 'No se pudo buscar actualización.',
+      };
     }
   }
 
@@ -10028,6 +10151,12 @@ function bootstrap() {
         autoUpdater.quitAndInstall(false, true);
       });
       return { ok: true };
+    });
+
+    ipcMain.handle('bridge:force-restart-and-update', async (_event, payload = {}) => {
+      return forceRestartAndUpdate({
+        allowPlainRestart: payload?.allowPlainRestart !== false,
+      });
     });
 
     ipcMain.handle('bridge:clear-logs', () => {
@@ -12454,58 +12583,164 @@ function bootstrap() {
           return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
         }
         const targetDeviceId = String(payload?.targetDeviceId || '').trim();
-        const shellType = String(payload?.shell || 'powershell').trim().toLowerCase() === 'cmd' ? 'cmd' : 'powershell';
         const title = String(payload?.title || 'Comando remoto Admin').trim().slice(0, 120);
-        const scriptBody = String(payload?.scriptBody || '').trim();
-        if (!scriptBody || scriptBody.length > 16000) {
-          return { ok: false, message: 'El script no puede estar vacío ni superar 16,000 caracteres.' };
+        const validation = validateRemoteScriptDispatch({
+          shell: payload?.shell || 'powershell',
+          executionMode: payload?.executionMode || 'immediate',
+          scheduledFor: payload?.scheduledFor || null,
+          scriptBody: payload?.scriptBody || '',
+        });
+        if (!validation.ok) {
+          return { ok: false, message: validation.message };
         }
+
         const { data: userData } = await supabaseClient.auth.getUser();
         const userId = userData?.user?.id || '';
         if (!isUuid(userId)) {
           return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar scripts.' };
         }
-        let targetIds = [];
+        const senderEmail = String(userData?.user?.email || config.googleProfile?.userEmail || '').trim();
+
+        let candidateDevices = [];
         if (targetDeviceId === 'ALL') {
           const { data: devs } = await supabaseClient
             .from('printer_controller_devices')
-            .select('id')
+            .select('id, owner_email')
             .eq('organization_id', config.organizationId)
             .eq('branch_id', config.branchId)
             .eq('device_type', 'windows_bridge')
             .eq('status', 'active')
             .is('revoked_at', null);
-          targetIds = (devs || []).map((d) => d.id).filter(isUuid);
+          candidateDevices = Array.isArray(devs) ? devs : [];
         } else if (isUuid(targetDeviceId)) {
-          targetIds = [targetDeviceId];
+          const { data: dev } = await supabaseClient
+            .from('printer_controller_devices')
+            .select('id, owner_email')
+            .eq('id', targetDeviceId)
+            .maybeSingle();
+          candidateDevices = dev ? [dev] : [{ id: targetDeviceId, owner_email: '' }];
         }
-        if (!targetIds.length) {
+
+        const allowedTargets = [];
+        for (const dev of candidateDevices) {
+          if (!isUuid(dev?.id)) continue;
+          const perm = canSenderDispatchToTarget({
+            senderEmail,
+            targetOwnerEmail: dev.owner_email || '',
+            targetDeviceId: dev.id,
+            superadminDeviceIds: SUPERADMIN_DEVICE_IDS,
+          });
+          if (!perm.allowed) {
+            if (targetDeviceId === 'ALL') continue;
+            return { ok: false, message: perm.message };
+          }
+          allowedTargets.push(dev.id);
+        }
+
+        if (!allowedTargets.length) {
           return { ok: false, message: 'Selecciona al menos una PC destino válida.' };
         }
-        const rows = targetIds.map((devId) => ({
+        const rows = allowedTargets.map((devId) => ({
           organization_id: config.organizationId,
           branch_id: config.branchId,
           target_device_id: devId,
           title,
-          shell: shellType,
-          script_body: scriptBody,
-          run_as_admin: true,
+          shell: validation.shell,
+          script_body: validation.scriptBody,
+          run_as_admin: validation.runAsAdmin,
           timeout_seconds: 120,
+          execution_mode: validation.executionMode,
+          scheduled_for: validation.scheduledFor,
           status: 'pending',
           requested_by: userId,
-          requested_by_name: config.operatorName || userData?.user?.email || 'Admin Control',
+          requested_by_name: config.operatorName || senderEmail || 'Admin Control',
+          requested_by_email: senderEmail || null,
         }));
         const { error } = await supabaseClient.from('fleet_remote_scripts').insert(rows);
         if (error) {
           return {
             ok: false,
-            message: /policy|permission|rls/i.test(error.message || '')
-              ? 'Tu sesión actual no tiene permisos Admin para ejecutar scripts remotos.'
+            message: /policy|permission|rls|superadministrador/i.test(error.message || '')
+              ? (error.message.includes('Equipo protegido')
+                ? error.message
+                : 'Tu sesión actual no tiene permisos Admin para ejecutar scripts remotos.')
               : error.message,
           };
         }
-        appendLog('info', `Consola Admin: "${title}" (${shellType}) enviado a ${targetIds.length} PC(s).`);
-        return { ok: true, count: targetIds.length, message: `Script "${title}" enviado a ${targetIds.length} PC(s).` };
+        const modeLabel = validation.executionMode === 'scheduled'
+          ? 'programado'
+          : (validation.executionMode === 'user_prompt' ? 'a elección del usuario' : 'inmediato');
+        appendLog('info', `Consola Admin: "${title}" (${validation.shell}, ${modeLabel}) enviado a ${allowedTargets.length} PC(s).`);
+        return {
+          ok: true,
+          count: allowedTargets.length,
+          message: `Script "${title}" (${modeLabel}) enviado a ${allowedTargets.length} PC(s).`,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:respond-remote-script-prompt', async (_event, payload = {}) => {
+      const scriptId = String(payload?.scriptId || '').trim();
+      const accept = Boolean(payload?.accept);
+      const script = pendingUserPromptScripts.get(scriptId);
+      if (!script) {
+        return { ok: false, message: 'La solicitud ya expiró o fue respondida.' };
+      }
+      pendingUserPromptScripts.delete(scriptId);
+
+      try {
+        if (!accept) {
+          if (supabaseClient) {
+            await supabaseClient.rpc('complete_fleet_remote_script', {
+              p_script_id: script.id,
+              p_status: 'declined',
+              p_exit_code: 0,
+              p_stdout: '',
+              p_stderr: 'Ejecución rechazada por el usuario en la PC destino.',
+            });
+          }
+          recordAudit({
+            action: 'remote_script_declined',
+            source: `supabase-${script.shell}`,
+            ok: true,
+            message: `Rechazado por usuario: ${script.title}`,
+          });
+          appendLog('info', `Script remoto "${script.title}" rechazado por el usuario.`);
+          emitState();
+          return { ok: true, declined: true, message: 'Script rechazado.' };
+        }
+
+        appendLog('info', `Script remoto (${script.shell}): usuario aceptó ejecutar "${script.title}"...`);
+        const execRes = await executeRemoteScript({
+          shell: script.shell,
+          scriptBody: script.scriptBody,
+          runAsAdmin: Boolean(script.runAsAdmin),
+          timeoutSeconds: Number(script.timeoutSeconds || 120),
+          isAlreadyElevated: Boolean(appStatus.bridgeElevated),
+        });
+        if (supabaseClient) {
+          await supabaseClient.rpc('complete_fleet_remote_script', {
+            p_script_id: script.id,
+            p_status: execRes.status,
+            p_exit_code: execRes.exitCode,
+            p_stdout: execRes.stdout || '',
+            p_stderr: execRes.stderr || '',
+          });
+        }
+        recordAudit({
+          action: 'remote_script',
+          source: `supabase-${script.shell}`,
+          ok: execRes.status === 'completed',
+          message: `${script.title} (aceptado por usuario · exit ${execRes.exitCode})`,
+        });
+        appendLog(
+          execRes.status === 'completed' ? 'success' : 'warn',
+          `Script "${script.title}" finalizado (${execRes.status}, código ${execRes.exitCode}).`
+        );
+        emitState();
+        return { ok: execRes.status === 'completed', ...execRes };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -12518,11 +12753,11 @@ function bootstrap() {
         }
         const { data, error } = await supabaseClient
           .from('fleet_remote_scripts')
-          .select('id,target_device_id,title,shell,status,exit_code,stdout_log,stderr_log,requested_by_name,created_at,finished_at')
+          .select('id,target_device_id,title,shell,execution_mode,scheduled_for,status,exit_code,stdout_log,stderr_log,requested_by_name,requested_by_email,created_at,finished_at')
           .eq('organization_id', config.organizationId)
           .eq('branch_id', config.branchId)
           .order('created_at', { ascending: false })
-          .limit(12);
+          .limit(15);
         if (error) return { ok: false, message: error.message, scripts: [] };
         return { ok: true, scripts: Array.isArray(data) ? data : [] };
       } catch (error) {
@@ -12544,6 +12779,21 @@ function bootstrap() {
         const userId = userData?.user?.id || '';
         if (!isUuid(userId)) {
           return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar instaladores.' };
+        }
+        const senderEmail = String(userData?.user?.email || config.googleProfile?.userEmail || '').trim();
+        const { data: targetDev } = await supabaseClient
+          .from('printer_controller_devices')
+          .select('id, owner_email')
+          .eq('id', targetDeviceId)
+          .maybeSingle();
+        const perm = canSenderDispatchToTarget({
+          senderEmail,
+          targetOwnerEmail: targetDev?.owner_email || '',
+          targetDeviceId,
+          superadminDeviceIds: SUPERADMIN_DEVICE_IDS,
+        });
+        if (!perm.allowed) {
+          return { ok: false, message: perm.message };
         }
         const { error } = await supabaseClient.from('fleet_package_requests').insert({
           organization_id: config.organizationId,
@@ -13550,6 +13800,50 @@ function bootstrap() {
         return;
       }
       const script = claimRes.script;
+      const localIsSuperadmin = isSuperadminEmail(config.googleProfile?.userEmail)
+        || SUPERADMIN_DEVICE_IDS.has(String(config.deviceId || '').trim());
+      if (localIsSuperadmin && !isSuperadminEmail(script.requestedByEmail)) {
+        if (supabaseClient) {
+          await supabaseClient.rpc('complete_fleet_remote_script', {
+            p_script_id: script.id,
+            p_status: 'cancelled',
+            p_exit_code: 403,
+            p_stdout: '',
+            p_stderr: 'Bloqueado por protección Superadmin (estebanico10@gmail.com).',
+          });
+        }
+        appendLog('warn', `Script remoto "${script.title}" bloqueado por protección Superadmin.`);
+        return;
+      }
+
+      if (script.executionMode === 'user_prompt') {
+        pendingUserPromptScripts.set(script.id, script);
+        const promptPayload = {
+          id: script.id,
+          title: script.title,
+          shell: script.shell,
+          scriptBody: script.scriptBody,
+          requestedByName: script.requestedByName || 'Administrador',
+          requestedByEmail: script.requestedByEmail || '',
+          createdAt: script.createdAt,
+        };
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bridge:remote-script-prompt', promptPayload);
+        }
+        if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          try {
+            new Notification({
+              title: 'Visual Corp · Script pendiente de tu aprobación',
+              body: `${promptPayload.requestedByName} envió "${promptPayload.title}"`,
+            }).show();
+          } catch {
+            // Ignore notification errors
+          }
+        }
+        appendLog('info', `Script remoto "${script.title}" esperando confirmación del usuario en esta PC.`);
+        return;
+      }
+
       appendLog(
         'info',
         `Script remoto (${script.shell}${script.runAsAdmin ? ' · Admin' : ''}): ejecutando "${script.title}"...`

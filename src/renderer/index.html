@@ -206,6 +206,14 @@
             <span id="machineSubtitle" class="meta-muted">PC local</span>
           </div>
           <button
+            id="sidebarRestartUpdateBtn"
+            type="button"
+            class="btn btn-ghost btn-sm sidebar-restart-btn"
+            title="Buscar actualización, instalar si hay una nueva o reiniciar Visual Corp Control"
+          >
+            Reiniciar y actualizar
+          </button>
+          <button
             id="sidebarSupportBtn"
             type="button"
             class="btn btn-ghost btn-sm sidebar-support-btn"
@@ -671,6 +679,7 @@
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="mouse">Reparar Mouse / USB</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="optimize">Optimizar Windows</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="smb">Reparar Red / SMB</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="smbDiag">Diagnóstico SMB + RAM</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="smbWin11">SMB Win11 + Montar W:</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="spooler">Reiniciar Spooler</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="procs">Top Procesos CPU/RAM</button>
@@ -684,11 +693,28 @@
                     </select>
                   </label>
                   <label class="field-group">
-                    <span>Consola</span>
+                    <span>Plataforma / Intérprete</span>
                     <select id="remoteScriptShellSelect" class="input select-input input-compact">
                       <option value="powershell">PowerShell (Admin)</option>
+                      <option value="powershell_user">PowerShell (Usuario)</option>
                       <option value="cmd">CMD (Admin)</option>
+                      <option value="cmd_user">CMD (Usuario)</option>
+                      <option value="bat">Autoejecutable .BAT</option>
+                      <option value="python">Python (.py)</option>
+                      <option value="node">Node.js (.js)</option>
                     </select>
+                  </label>
+                  <label class="field-group">
+                    <span>Modo de ejecución</span>
+                    <select id="remoteScriptExecModeSelect" class="input select-input input-compact">
+                      <option value="immediate">Automática (inmediata)</option>
+                      <option value="scheduled">Programada (fecha y hora)</option>
+                      <option value="user_prompt">A elección del usuario/PC</option>
+                    </select>
+                  </label>
+                  <label id="remoteScriptScheduleWrap" class="field-group remote-schedule-wrap hidden">
+                    <span>Fecha y hora</span>
+                    <input id="remoteScriptScheduleInput" type="datetime-local" class="input input-compact" />
                   </label>
                   <label class="field-group">
                     <span>Título breve</span>
@@ -696,10 +722,16 @@
                   </label>
                 </div>
 
-                <label class="field-group">
-                  <span>Script / comando a ejecutar</span>
-                  <textarea id="remoteScriptBodyInput" class="input remote-script-textarea" rows="4" placeholder="Escribe un script PowerShell o CMD..."></textarea>
-                </label>
+                <div class="field-group">
+                  <div class="remote-code-head">
+                    <span>Script / comando o código autoejecutable</span>
+                    <div class="remote-code-tools">
+                      <button id="remoteScriptCopyBtn" type="button" class="btn btn-ghost btn-sm">Copiar código</button>
+                      <button id="remoteScriptPasteBtn" type="button" class="btn btn-ghost btn-sm">Pegar código</button>
+                    </div>
+                  </div>
+                  <textarea id="remoteScriptBodyInput" class="input remote-script-textarea" rows="5" placeholder="Escribe o pega un script PowerShell, CMD, .BAT, Python o Node.js..."></textarea>
+                </div>
 
                 <div class="remote-console-actions">
                   <button id="remoteScriptRunBtn" type="button" class="btn btn-primary btn-sm">Ejecutar en PC destino</button>
@@ -2505,10 +2537,11 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.17.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.30.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
+                <button id="forceRestartUpdateBtn" type="button" class="btn btn-cyan btn-sm">Reiniciar y actualizar</button>
                 <button id="installUpdateBtn" type="button" class="btn btn-success btn-sm hidden">Reiniciar e instalar</button>
               </div>
             </div>
@@ -3072,6 +3105,24 @@
           <div id="fleetEvidenceEmpty" class="empty-box">Esperando respuesta de la PC remota...</div>
           <img id="fleetEvidenceImg" class="art-preview-img hidden" alt="Captura de pantalla remota" />
           <div id="fleetEvidenceDiagBox" class="fleet-diag-grid hidden"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Remote Script User-Choice Approval Modal -->
+    <div id="remoteScriptApprovalModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="remoteScriptApprovalTitle">
+      <div class="modal-card modal-card-wide glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="remoteScriptApprovalTitle">Ejecución de script pendiente</h2>
+            <p id="remoteScriptApprovalMeta" class="card-desc">Un administrador envió un comando a elección del usuario.</p>
+          </div>
+          <button id="closeRemoteScriptApprovalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <pre id="remoteScriptApprovalCode" class="remote-script-code-preview"></pre>
+        <div class="art-modal-footer">
+          <button id="declineRemoteScriptBtn" type="button" class="btn btn-danger btn-sm">Rechazar</button>
+          <button id="acceptRemoteScriptBtn" type="button" class="btn btn-primary btn-sm">Ejecutar ahora</button>
         </div>
       </div>
     </div>
