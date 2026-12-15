@@ -1165,11 +1165,19 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
     `$ErrorActionPreference = 'Stop'`,
     `$sName = ${psSingleQuote(cleanShare)}`,
     `$sPath = ${psSingleQuote(cleanFolder)}`,
+    `$driveRoot = ([System.IO.Path]::GetPathRoot($sPath)).TrimEnd('\\')`,
+    `if ($driveRoot -match '^[A-Za-z]:$') {`,
+    `  $diskInfo = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$driveRoot'" -ErrorAction SilentlyContinue`,
+    `  if ($null -ne $diskInfo -and [int]$diskInfo.DriveType -eq 4) {`,
+    `    throw ("NETWORK_DRIVE_UNSUPPORTED|" + $driveRoot + "|" + [string]$diskInfo.ProviderName)`,
+    `  }`,
+    `}`,
+    `$everyoneAcct = (New-Object System.Security.Principal.SecurityIdentifier('S-1-1-0')).Translate([System.Security.Principal.NTAccount]).Value`,
     `$existing = Get-SmbShare -Name $sName -ErrorAction SilentlyContinue`,
     `if ($null -eq $existing) {`,
-    `  New-SmbShare -Name $sName -Path $sPath -FullAccess 'Everyone' | Out-Null`,
+    `  New-SmbShare -Name $sName -Path $sPath -FullAccess $everyoneAcct | Out-Null`,
     `} else {`,
-    `  Grant-SmbShareAccess -Name $sName -AccountName 'Everyone' -AccessRight Full -Force | Out-Null`,
+    `  Grant-SmbShareAccess -Name $sName -AccountName $everyoneAcct -AccessRight Full -Force | Out-Null`,
     `}`,
     `try { Enable-NetFirewallRule -DisplayGroup 'File and Printer Sharing' -ErrorAction SilentlyContinue | Out-Null } catch {}`,
     `try { Enable-NetFirewallRule -DisplayGroup 'Compartir archivos e impresoras' -ErrorAction SilentlyContinue | Out-Null } catch {}`,
@@ -1187,6 +1195,15 @@ async function shareLocalFolderOverSmb({ folderPath, shareName } = {}) {
     sharedOk = true;
   } catch (err) {
     lastErr = String(err?.stderr || err?.message || '').trim();
+    const netMatch = lastErr.match(/NETWORK_DRIVE_UNSUPPORTED\|([^|\r\n]+)\|([^\r\n]*)/);
+    if (netMatch) {
+      const drv = netMatch[1].trim();
+      const prov = netMatch[2].trim();
+      return {
+        ok: false,
+        message: `La unidad ${drv} es una unidad de red montada${prov ? ` (${prov})` : ''}, no un disco físico de esta PC. Windows solo permite compartir carpetas locales; compártela desde la PC donde está el disco físico.`,
+      };
+    }
     // Retry with elevation prompt when standard user lacks permission to create SMB shares
     if (/access|denied|denegado|privilege|privileg|administr/i.test(lastErr)) {
       const errLogPath = path.join(os.tmpdir(), `vc-smb-share-${Date.now()}.err.txt`);

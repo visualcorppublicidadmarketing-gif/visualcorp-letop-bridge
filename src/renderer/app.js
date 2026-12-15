@@ -67,6 +67,9 @@
     artExplorerUpBtn: document.getElementById('artExplorerUpBtn'),
     artExplorerBreadcrumbs: document.getElementById('artExplorerBreadcrumbs'),
     artExplorerRefreshBtn: document.getElementById('artExplorerRefreshBtn'),
+    artExplorerModeBadge: document.getElementById('artExplorerModeBadge'),
+    artExplorerSourceSelect: document.getElementById('artExplorerSourceSelect'),
+    artExplorerUploadBtn: document.getElementById('artExplorerUploadBtn'),
     artExplorerNewFolderBtn: document.getElementById('artExplorerNewFolderBtn'),
     artExplorerSearchInput: document.getElementById('artExplorerSearchInput'),
     artExplorerSortSelect: document.getElementById('artExplorerSortSelect'),
@@ -78,6 +81,7 @@
     artExplorerClearClipBtn: document.getElementById('artExplorerClearClipBtn'),
     artExplorerMoveBtn: document.getElementById('artExplorerMoveBtn'),
     artExplorerRenameBtn: document.getElementById('artExplorerRenameBtn'),
+    artExplorerDownloadBtn: document.getElementById('artExplorerDownloadBtn'),
     artExplorerOpenBtn: document.getElementById('artExplorerOpenBtn'),
     artExplorerDeleteBtn: document.getElementById('artExplorerDeleteBtn'),
     artExplorerProgressBar: document.getElementById('artExplorerProgressBar'),
@@ -488,6 +492,14 @@
     submitShareLocalFolderBtn: document.getElementById('submitShareLocalFolderBtn'),
     mountAllCloudSharesBtn: document.getElementById('mountAllCloudSharesBtn'),
     cloudSharesList: document.getElementById('cloudSharesList'),
+    gatewayStatusText: document.getElementById('gatewayStatusText'),
+    rcloneStatusPill: document.getElementById('rcloneStatusPill'),
+    toggleGatewayBtn: document.getElementById('toggleGatewayBtn'),
+    mountRcloneDriveBtn: document.getElementById('mountRcloneDriveBtn'),
+    unmountRcloneDriveBtn: document.getElementById('unmountRcloneDriveBtn'),
+    openRemoteConsoleBtn: document.getElementById('openRemoteConsoleBtn'),
+    gatewayOpenConsoleBtn: document.getElementById('gatewayOpenConsoleBtn'),
+    remoteConsoleCard: document.getElementById('remoteConsoleCard'),
     pcIdentityModalOverlay: document.getElementById('pcIdentityModalOverlay'),
     closePcIdentityModalBtn: document.getElementById('closePcIdentityModalBtn'),
     cancelPcIdentityBtn: document.getElementById('cancelPcIdentityBtn'),
@@ -5500,12 +5512,64 @@
     }
   }
 
+  async function refreshAntiSmbGatewayCard() {
+    if (!window.letopBridge?.getGatewayStatus || !els.gatewayStatusText) return;
+    try {
+      const res = await window.letopBridge.getGatewayStatus();
+      if (!res?.ok) return;
+      const localGw = res.localGateway || {};
+      const remote = res.remoteTarget || null;
+      const rc = res.rclone || {};
+      const mountedCount = Array.isArray(rc.mounts) ? rc.mounts.length : 0;
+
+      if (els.toggleGatewayBtn) {
+        els.toggleGatewayBtn.textContent = localGw.enabled
+          ? 'Desactivar Gateway en esta PC'
+          : 'Activar Gateway en esta PC';
+        els.toggleGatewayBtn.classList.toggle('btn-danger', Boolean(localGw.enabled));
+        els.toggleGatewayBtn.classList.toggle('btn-blue', !localGw.enabled);
+      }
+
+      if (els.rcloneStatusPill) {
+        if (mountedCount > 0) {
+          els.rcloneStatusPill.className = 'pill pill-success';
+          els.rcloneStatusPill.textContent = `Virtual ${rc.mounts.map((m) => m.driveLetter).join(', ')} activo`;
+        } else if (remote) {
+          els.rcloneStatusPill.className = 'pill pill-cyan';
+          els.rcloneStatusPill.textContent = `Gateway listo (${remote.host}:${remote.port})`;
+        } else {
+          els.rcloneStatusPill.className = 'pill pill-neutral';
+          els.rcloneStatusPill.textContent = 'Sin Gateway remoto';
+        }
+      }
+
+      const parts = [];
+      parts.push(
+        localGw.running
+          ? `Esta PC sirve archivos por puerto ${localGw.port}`
+          : (localGw.hasBaseDir ? 'Esta PC puede activar el Gateway para compartir sin SMB' : 'Gateway remoto del taller')
+      );
+      parts.push(
+        remote
+          ? `Servidor activo: ${remote.host}:${remote.port} (${remote.shareName})`
+          : 'Aún no hay un servidor Gateway publicado en Supabase'
+      );
+      parts.push(
+        `Rclone: ${rc.rcloneInstalled ? 'OK' : 'se instala al montar'} · WinFsp: ${rc.winfspInstalled ? 'OK' : 'se instala al montar'}`
+      );
+      els.gatewayStatusText.textContent = parts.join(' · ');
+    } catch {
+      // Ignore silent status fetch error
+    }
+  }
+
   async function refreshNetworkOverview() {
     if (networkOverviewBusy || !window.letopBridge?.getNetworkOverview) return;
     networkOverviewBusy = true;
     try {
       const overview = await window.letopBridge.getNetworkOverview();
       renderNetworkOverview(overview);
+      void refreshAntiSmbGatewayCard();
     } catch {
       // Ignore silent background refresh errors
     } finally {
@@ -6618,6 +6682,9 @@
     thumbObserver: null,
     previewRelPath: '',
     moveBrowseRelPath: '',
+    sourceMode: 'auto',
+    activeMode: 'local',
+    gatewayHost: '',
   };
 
   function getExplorerEntryIcon(entry) {
@@ -6703,6 +6770,9 @@
     if (els.artExplorerCutBtn) els.artExplorerCutBtn.disabled = selCount === 0;
     if (els.artExplorerMoveBtn) els.artExplorerMoveBtn.disabled = selCount === 0;
     if (els.artExplorerRenameBtn) els.artExplorerRenameBtn.disabled = selCount !== 1;
+    if (els.artExplorerDownloadBtn) {
+      els.artExplorerDownloadBtn.disabled = selCount !== 1 || Boolean(selectedEntries[0]?.isDir);
+    }
     if (els.artExplorerOpenBtn) els.artExplorerOpenBtn.disabled = selCount !== 1;
     if (els.artExplorerDeleteBtn) els.artExplorerDeleteBtn.disabled = selCount === 0;
 
@@ -6776,7 +6846,11 @@
     els.artExplorerPreviewBox.innerHTML = '<span class="meta-muted">Cargando vista previa…</span>';
     if (!window.letopBridge?.getArtExplorerThumb) return;
     const reqToken = artExplorerState.thumbGenToken;
-    const res = await window.letopBridge.getArtExplorerThumb({ relPath: entry.relPath, maxWidth: 420 }).catch(() => null);
+    const res = await window.letopBridge.getArtExplorerThumb({
+      relPath: entry.relPath,
+      maxWidth: 420,
+      sourceMode: artExplorerState.sourceMode,
+    }).catch(() => null);
     if (reqToken !== artExplorerState.thumbGenToken || artExplorerState.previewRelPath !== entry.relPath) return;
     if (res?.ok && res.dataUrl) {
       cacheExplorerThumb(thumbKey, res.dataUrl);
@@ -6832,7 +6906,11 @@
       return;
     }
     if (window.letopBridge?.openArtExplorerEntry) {
-      const res = await window.letopBridge.openArtExplorerEntry({ relPath: entry.relPath, mode: 'folder' });
+      const res = await window.letopBridge.openArtExplorerEntry({
+        relPath: entry.relPath,
+        mode: artExplorerState.activeMode === 'remote' ? 'open' : 'folder',
+        sourceMode: artExplorerState.sourceMode,
+      });
       if (!res?.ok) showToast(res?.message || 'No se pudo abrir en Windows.', 'error');
     }
   }
@@ -6955,7 +7033,11 @@
             if (!info || token !== artExplorerState.thumbGenToken) continue;
             const relPath = img.dataset.relPath;
             const thumbKey = img.dataset.thumbKey;
-            window.letopBridge.getArtExplorerThumb({ relPath, maxWidth: 260 }).then((res) => {
+            window.letopBridge.getArtExplorerThumb({
+              relPath,
+              maxWidth: 260,
+              sourceMode: artExplorerState.sourceMode,
+            }).then((res) => {
               if (token !== artExplorerState.thumbGenToken || !res?.ok || !res.dataUrl) return;
               cacheExplorerThumb(thumbKey, res.dataUrl);
               img.src = res.dataUrl;
@@ -7089,12 +7171,24 @@
         search: artExplorerState.search,
         sortBy: artExplorerState.sortBy,
         sortDir: artExplorerState.sortDir,
+        sourceMode: artExplorerState.sourceMode,
       });
       if (!res?.ok) {
         if (els.artExplorerBody) {
           els.artExplorerBody.innerHTML = `<div class="empty-box">${res?.message || 'No se pudo abrir la carpeta.'}</div>`;
         }
         return;
+      }
+      artExplorerState.activeMode = res.mode === 'remote' ? 'remote' : 'local';
+      artExplorerState.gatewayHost = res.gatewayHost || '';
+      if (els.artExplorerModeBadge) {
+        if (artExplorerState.activeMode === 'remote') {
+          els.artExplorerModeBadge.className = 'pill pill-cyan';
+          els.artExplorerModeBadge.textContent = `Remoto · ${res.gatewayHost || 'Tailscale HTTP'}`;
+        } else {
+          els.artExplorerModeBadge.className = 'pill pill-success';
+          els.artExplorerModeBadge.textContent = 'Local';
+        }
       }
       artExplorerState.relPath = res.relPath || '';
       artExplorerState.parentRelPath = res.parentRelPath || '';
@@ -7150,6 +7244,7 @@
         sourceRelPaths: clip.relPaths,
         destDirRelPath: artExplorerState.relPath,
         conflictPolicy: 'rename',
+        sourceMode: artExplorerState.sourceMode,
       });
       if (res?.moved?.length) {
         artExplorerState.clipboard = null;
@@ -7175,6 +7270,7 @@
         sourceRelPaths: clip.relPaths,
         destDirRelPath: artExplorerState.relPath,
         conflictPolicy: 'rename',
+        sourceMode: artExplorerState.sourceMode,
       });
       if (res?.cancelled) {
         showToast('Copia cancelada.', 'warn');
@@ -7223,7 +7319,12 @@
       els.artExplorerMoveUpBtn.disabled = !browseRel;
     }
     els.artExplorerMoveFolderList.innerHTML = '<div class="empty-box">Cargando carpetas…</div>';
-    const res = await window.letopBridge.listArtExplorer({ relPath: browseRel, sortBy: 'name', sortDir: 'asc' });
+    const res = await window.letopBridge.listArtExplorer({
+      relPath: browseRel,
+      sortBy: 'name',
+      sortDir: 'asc',
+      sourceMode: artExplorerState.sourceMode,
+    });
     if (!res?.ok) {
       els.artExplorerMoveFolderList.innerHTML = `<div class="empty-box">${res?.message || 'Error leyendo carpetas.'}</div>`;
       return;
@@ -8807,6 +8908,27 @@
     els.artExplorerRefreshBtn?.addEventListener('click', () => {
       void loadArtExplorerDir(artExplorerState.relPath, { keepSelection: true });
     });
+    els.artExplorerSourceSelect?.addEventListener('change', () => {
+      artExplorerState.sourceMode = els.artExplorerSourceSelect?.value || 'auto';
+      artExplorerState.relPath = '';
+      artExplorerState.thumbCache.clear();
+      void loadArtExplorerDir('');
+    });
+    els.artExplorerUploadBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.uploadArtExplorerFiles) return;
+      els.artExplorerUploadBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.uploadArtExplorerFiles({
+          destDirRelPath: artExplorerState.relPath,
+          sourceMode: artExplorerState.sourceMode,
+        });
+        if (res?.cancelled) return;
+        showToast(res?.message || (res?.ok ? 'Archivo(s) subidos.' : 'Error subiendo archivos.'), res?.ok ? 'success' : 'error');
+        if (res?.ok) await loadArtExplorerDir(artExplorerState.relPath);
+      } finally {
+        els.artExplorerUploadBtn.disabled = false;
+      }
+    });
     els.artExplorerNewFolderBtn?.addEventListener('click', openArtExplorerNewFolderModal);
     els.artExplorerSearchInput?.addEventListener('input', () => {
       artExplorerState.search = String(els.artExplorerSearchInput?.value || '').trim();
@@ -8833,10 +8955,28 @@
     });
     els.artExplorerMoveBtn?.addEventListener('click', openArtExplorerMoveModal);
     els.artExplorerRenameBtn?.addEventListener('click', openExplorerRenameAction);
+    els.artExplorerDownloadBtn?.addEventListener('click', async () => {
+      const selected = getSelectedExplorerEntries();
+      if (selected.length !== 1 || selected[0].isDir || !window.letopBridge?.downloadArtExplorerFile) return;
+      els.artExplorerDownloadBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.downloadArtExplorerFile({
+          relPath: selected[0].relPath,
+          sourceMode: artExplorerState.sourceMode,
+        });
+        showToast(res?.message || (res?.ok ? 'Descargado en Descargas.' : 'No se pudo descargar.'), res?.ok ? 'success' : 'error');
+      } finally {
+        updateArtExplorerActionBar();
+      }
+    });
     els.artExplorerOpenBtn?.addEventListener('click', async () => {
       const selected = getSelectedExplorerEntries();
       if (selected.length !== 1 || !window.letopBridge?.openArtExplorerEntry) return;
-      const res = await window.letopBridge.openArtExplorerEntry({ relPath: selected[0].relPath, mode: 'folder' });
+      const res = await window.letopBridge.openArtExplorerEntry({
+        relPath: selected[0].relPath,
+        mode: artExplorerState.activeMode === 'remote' ? 'open' : 'folder',
+        sourceMode: artExplorerState.sourceMode,
+      });
       if (!res?.ok) showToast(res?.message || 'No se pudo abrir en Windows.', 'error');
     });
     els.artExplorerDeleteBtn?.addEventListener('click', openExplorerDeleteAction);
@@ -8871,6 +9011,7 @@
         const res = await window.letopBridge.createArtExplorerFolder({
           parentRelPath: artExplorerState.relPath,
           folderName,
+          sourceMode: artExplorerState.sourceMode,
         });
         if (!res?.ok) {
           if (els.artExplorerNewFolderError) {
@@ -8907,6 +9048,7 @@
           sourceRelPaths: selected.map((e) => e.relPath),
           destDirRelPath: artExplorerState.moveBrowseRelPath,
           conflictPolicy: 'rename',
+          sourceMode: artExplorerState.sourceMode,
         });
         if (!res?.moved?.length) {
           if (els.artExplorerMoveError) {
@@ -9168,6 +9310,7 @@
           const res = await window.letopBridge.renameArtExplorerEntry({
             relPath: targetItem.relPath,
             newName: requestedName,
+            sourceMode: artExplorerState.sourceMode,
           });
           if (!res?.ok) {
             const errMsg = res?.message || 'No se pudo renombrar.';
@@ -9252,6 +9395,7 @@
           }
           const res = await window.letopBridge.deleteArtExplorerEntries({
             relPaths: targetItem.relPaths || [],
+            sourceMode: artExplorerState.sourceMode,
           });
           if (!res?.deleted?.length) {
             showToast(res?.message || 'No se pudo eliminar.', 'error');
@@ -9305,6 +9449,56 @@
     });
     els.fleetTowerRefreshBtn?.addEventListener('click', () => {
       void refreshFleetTower();
+    });
+    els.toggleGatewayBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.toggleRemoteGateway) return;
+      els.toggleGatewayBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.toggleRemoteGateway({});
+        showToast(res?.message || (res?.ok ? 'Gateway actualizado.' : 'Error en Gateway.'), res?.ok ? 'success' : 'error');
+        await refreshAntiSmbGatewayCard();
+      } finally {
+        els.toggleGatewayBtn.disabled = false;
+      }
+    });
+    els.mountRcloneDriveBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.mountRcloneDrive) return;
+      els.mountRcloneDriveBtn.disabled = true;
+      els.mountRcloneDriveBtn.textContent = 'Montando W: (Anti-SMB)…';
+      try {
+        const res = await window.letopBridge.mountRcloneDrive({ driveLetter: 'W:' });
+        showToast(res?.message || (res?.ok ? 'W: montado.' : 'Error montando W:.'), res?.ok ? 'success' : 'error');
+        await refreshAntiSmbGatewayCard();
+        await refreshNetworkOverview();
+      } finally {
+        els.mountRcloneDriveBtn.disabled = false;
+        els.mountRcloneDriveBtn.textContent = 'Montar W: (Modo Anti-SMB / Rclone)';
+      }
+    });
+    const navigateToRemoteConsole = () => {
+      const modeCfg = VIEW_MODES[activeViewMode] || VIEW_MODES.admin;
+      if (!modeCfg.views.includes('fleet-tower')) {
+        showToast('Cambia a vista Admin arriba en la barra lateral para abrir la Consola Remota.', 'warn');
+        return;
+      }
+      setActiveView('fleet-tower');
+      setTimeout(() => {
+        els.remoteConsoleCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        els.remoteScriptTargetSelect?.focus();
+      }, 120);
+    };
+    els.openRemoteConsoleBtn?.addEventListener('click', navigateToRemoteConsole);
+    els.gatewayOpenConsoleBtn?.addEventListener('click', navigateToRemoteConsole);
+    els.unmountRcloneDriveBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.unmountRcloneDrive) return;
+      els.unmountRcloneDriveBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.unmountRcloneDrive('W:');
+        showToast(res?.message || 'Unidad virtual desmontada.', res?.ok ? 'info' : 'error');
+        await refreshAntiSmbGatewayCard();
+      } finally {
+        els.unmountRcloneDriveBtn.disabled = false;
+      }
     });
     els.zeroTouchVaultForm?.addEventListener('submit', async (ev) => {
       ev.preventDefault();

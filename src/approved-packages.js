@@ -51,6 +51,13 @@ const APPROVED_PACKAGES = Object.freeze([
     description: 'Lanzador rápido y utilidades de escritorio para diseño y oficina.',
   },
   {
+    id: 'winfsp',
+    name: 'WinFsp (Driver disco virtual)',
+    wingetId: 'WinFsp.WinFsp',
+    category: 'Red',
+    description: 'Controlador de sistema de archivos para montar W: con Rclone sin usar SMB.',
+  },
+  {
     id: 'rclone',
     name: 'Rclone',
     wingetId: 'Rclone.Rclone',

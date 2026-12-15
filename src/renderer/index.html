@@ -402,6 +402,13 @@
                   <nav id="artExplorerBreadcrumbs" class="art-explorer-breadcrumbs" aria-label="Ruta actual"></nav>
                 </div>
                 <div class="art-explorer-nav-right">
+                  <span id="artExplorerModeBadge" class="pill pill-neutral">Auto</span>
+                  <select id="artExplorerSourceSelect" class="input select-input input-compact" aria-label="Origen del Explorador">
+                    <option value="auto">Origen: Automático</option>
+                    <option value="local">Local / Disco W:</option>
+                    <option value="remote">Remoto (Tailscale HTTP)</option>
+                  </select>
+                  <button id="artExplorerUploadBtn" type="button" class="btn btn-ghost btn-sm">↑ Subir</button>
                   <button id="artExplorerRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
                   <button id="artExplorerNewFolderBtn" type="button" class="btn btn-cyan btn-sm">+ Nueva carpeta</button>
                 </div>
@@ -433,6 +440,7 @@
                   <button id="artExplorerClearClipBtn" type="button" class="btn btn-ghost btn-sm hidden" title="Vaciar portapapeles">✕</button>
                   <button id="artExplorerMoveBtn" type="button" class="btn btn-ghost btn-sm" disabled>Mover a…</button>
                   <button id="artExplorerRenameBtn" type="button" class="btn btn-ghost btn-sm" disabled>Renombrar</button>
+                  <button id="artExplorerDownloadBtn" type="button" class="btn btn-ghost btn-sm" disabled>↓ Descargar</button>
                   <button id="artExplorerOpenBtn" type="button" class="btn btn-ghost btn-sm" disabled>Abrir en Windows</button>
                   <button id="artExplorerDeleteBtn" type="button" class="btn btn-danger btn-sm" disabled>Eliminar</button>
                 </div>
@@ -664,11 +672,11 @@
           </div>
 
           <!-- Consola Remota PowerShell / CMD + Paquetes WinGet -->
-          <div class="glass-card">
+          <div id="remoteConsoleCard" class="glass-card">
             <div class="card-head">
               <div>
-                <h2>Consola Remota PowerShell / CMD y Paquetes</h2>
-                <p class="card-desc">Envía comandos de mantenimiento como Administrador o instala software aprobado en cualquier PC.</p>
+                <h2>Consola Remota: Elegir PC y Enviar Autoejecutable / Paquete</h2>
+                <p class="card-desc">Elige una computadora destino y envíale comandos CMD, PowerShell, .BAT, Python, Node.js o paquetes WinGet (inmediato, programado o a elección del usuario).</p>
               </div>
               <button id="remoteScriptRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar historial</button>
             </div>
@@ -1944,6 +1952,7 @@
               <p class="view-subtitle">Tailscale, métricas en vivo, discos SMB persistentes e instaladores aprobados vía WinGet</p>
             </div>
             <div class="header-actions">
+              <button id="openRemoteConsoleBtn" type="button" class="btn btn-primary">Enviar script / paquete a una PC</button>
               <button id="refreshNetworkBtn" type="button" class="btn btn-cyan">Actualizar estado</button>
             </div>
           </header>
@@ -2101,6 +2110,25 @@
 
             <div id="cloudSharesList" class="item-list">
               <div class="empty-box">Conecta esta PC a Visual Corp Suite para sincronizar los recursos compartidos de la sucursal.</div>
+            </div>
+          </div>
+
+          <!-- Anti-SMB Gateway & Rclone Virtual Drive -->
+          <div id="antiSmbGatewayCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Gateway Anti-SMB y Montaje Virtual (Rclone / Tailscale)</h2>
+                <p id="gatewayStatusText" class="card-desc">Alternativa sin puerto 445 para PCs en otra subred o con bloqueos de Windows SMB: monta W: por HTTP/WebDAV o usa el Explorador remoto.</p>
+              </div>
+              <div class="pkg-head-pills">
+                <span id="rcloneStatusPill" class="pill pill-neutral">Verificando…</span>
+              </div>
+            </div>
+            <div class="gateway-actions-row">
+              <button id="toggleGatewayBtn" type="button" class="btn btn-small btn-blue">Activar Gateway en esta PC</button>
+              <button id="mountRcloneDriveBtn" type="button" class="btn btn-small btn-cyan">Montar W: (Modo Anti-SMB / Rclone)</button>
+              <button id="unmountRcloneDriveBtn" type="button" class="btn btn-small btn-ghost">Desmontar W: virtual</button>
+              <button id="gatewayOpenConsoleBtn" type="button" class="btn btn-small btn-ghost">Abrir Consola Remota (CMD/PS) →</button>
             </div>
           </div>
 

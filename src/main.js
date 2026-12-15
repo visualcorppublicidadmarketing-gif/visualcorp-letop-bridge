@@ -117,6 +117,7 @@ const {
 } = require('./art-queue-worker');
 const {
   resolveExplorerPath,
+  sanitizeEntryName,
   listDirectory: listExplorerDirectory,
   getExplorerThumbnail,
   createFolder: createExplorerFolder,
@@ -127,6 +128,16 @@ const {
   inspectThumbCache,
   cleanThumbCache,
 } = require('./art-explorer');
+const {
+  DEFAULT_GATEWAY_PORT,
+  createRemoteFileGateway,
+  createRemoteExplorerClient,
+} = require('./remote-file-gateway');
+const {
+  findRcloneExe,
+  isWinFspInstalled,
+  createRcloneMountManager,
+} = require('./rclone-mount');
 const {
   PC_USAGE_ROLES,
   sanitizeUsageRole,
@@ -799,6 +810,11 @@ const DEFAULT_CONFIG = {
   artQueueDesignerName: '',
   artQueueDefaultAdvisor: '',
   artQueuePcMappings: [],
+  remoteGatewayEnabled: false,
+  remoteGatewayPort: DEFAULT_GATEWAY_PORT,
+  remoteGatewayToken: '',
+  gatewayExtraShares: [],
+  artExplorerMode: 'auto',
   viewMode: 'admin',
   corporateEmail: '',
   googleProfile: null,
@@ -1316,6 +1332,27 @@ function bootstrap() {
   let lastHardwareAudit = null;
   let hardwareAuditHistory = [];
   let artQueueService = null;
+  let remoteFileGateway = null;
+  let rcloneMountManager = null;
+  let cachedGatewayShare = { at: 0, target: null };
+
+  function ensureRemoteGatewayTokenValue() {
+    if (config.remoteGatewayToken && /^[0-9a-f]{32,64}$/i.test(config.remoteGatewayToken)) {
+      return config.remoteGatewayToken;
+    }
+    const nextToken = crypto.randomBytes(24).toString('hex');
+    persistConfig({ ...config, remoteGatewayToken: nextToken });
+    return nextToken;
+  }
+
+  function buildShareWebDavUrl(share) {
+    const port = Number(share?.gateway_port) || DEFAULT_GATEWAY_PORT;
+    const host = String(share?.gateway_host || '').trim();
+    const notes = String(share?.notes || '');
+    const match = notes.match(/\/webdav-share\/([a-z0-9_]+)/i);
+    const davPath = match ? `/webdav-share/${match[1].toLowerCase()}` : '/webdav';
+    return `http://${host}:${port}${davPath}`;
+  }
 
   function getHardwareAuditHistoryPath() {
     return path.join(app.getPath('userData'), 'hardware-audit-history.json');
@@ -2048,6 +2085,29 @@ function bootstrap() {
       artQueueDesignerName: String(src.artQueueDesignerName || '').trim().slice(0, 60),
       artQueueDefaultAdvisor: String(src.artQueueDefaultAdvisor || '').trim().slice(0, 60),
       artQueuePcMappings: sanitizeArtPcMappings(src.artQueuePcMappings),
+      remoteGatewayEnabled: Boolean(src.remoteGatewayEnabled),
+      remoteGatewayPort:
+        Number.isInteger(Number(src.remoteGatewayPort)) && Number(src.remoteGatewayPort) >= 1024 && Number(src.remoteGatewayPort) <= 65535
+          ? Number(src.remoteGatewayPort)
+          : DEFAULT_GATEWAY_PORT,
+      remoteGatewayToken: /^[0-9a-f]{32,64}$/i.test(String(src.remoteGatewayToken || '').trim())
+        ? String(src.remoteGatewayToken).trim().toLowerCase()
+        : '',
+      gatewayExtraShares: Array.isArray(src.gatewayExtraShares)
+        ? src.gatewayExtraShares
+            .filter((s) => s && typeof s === 'object' && s.slug && s.folderPath)
+            .slice(0, 20)
+            .map((s) => ({
+              slug: String(s.slug).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 48),
+              shareName: String(s.shareName || s.slug).trim().slice(0, 64),
+              folderPath: normalizeSafeFolderPath(s.folderPath),
+              letter: validateDriveLetter(s.letter) || 'W:',
+            }))
+            .filter((s) => s.slug && s.folderPath)
+        : [],
+      artExplorerMode: ['auto', 'local', 'remote'].includes(String(src.artExplorerMode || '').toLowerCase())
+        ? String(src.artExplorerMode).toLowerCase()
+        : 'auto',
       viewMode: normalizeViewMode(src.viewMode),
       corporateEmail: sanitizeCorporateEmail(src.corporateEmail),
       googleProfile: sanitizeGoogleProfile(src.googleProfile),
@@ -10594,7 +10654,89 @@ function bootstrap() {
         const defaultLetter = validateDriveLetter(src.defaultLetter || src.letter) || 'W:';
 
         const shareRes = await shareLocalFolderOverSmb({ folderPath, shareName });
-        if (!shareRes.ok) return shareRes;
+        if (!shareRes.ok) {
+          const cleanFolderPath = normalizeSafeFolderPath(folderPath) || (/^[A-Za-z]:\\?$/.test(folderPath) ? `${folderPath[0].toUpperCase()}:\\` : '');
+          const folderAccessible = Boolean(cleanFolderPath && fs.existsSync(cleanFolderPath));
+          if (!folderAccessible) {
+            return shareRes;
+          }
+
+          // Fallback: Re-compartir vía Gateway Anti-SMB (HTTP/WebDAV) cuando SMB rechaza unidades de red o falla
+          const rawLabel = shareName || `Disco_${cleanFolderPath[0].toUpperCase()}`;
+          const slug = rawLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'share';
+          const token = ensureRemoteGatewayTokenValue();
+          const port = Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT;
+          const nextExtras = [
+            ...(Array.isArray(config.gatewayExtraShares) ? config.gatewayExtraShares.filter((s) => s.slug !== slug) : []),
+            { slug, shareName: rawLabel, folderPath: cleanFolderPath, letter: defaultLetter },
+          ];
+          persistConfig({
+            ...config,
+            remoteGatewayEnabled: true,
+            remoteGatewayPort: port,
+            remoteGatewayToken: token,
+            gatewayExtraShares: nextExtras,
+          });
+          if (remoteFileGateway) {
+            const startRes = await remoteFileGateway.start(port);
+            if (!startRes.ok) {
+              return { ok: false, message: `${shareRes.message} Tampoco pudo iniciar el Gateway alternativo: ${startRes.message}` };
+            }
+          }
+          if (process.platform === 'win32') {
+            execFile('netsh.exe', ['advfirewall', 'firewall', 'delete', 'rule', 'name=VisualCorp-FileGateway'], { windowsHide: true }, () => {
+              execFile('netsh.exe', ['advfirewall', 'firewall', 'add', 'rule', 'name=VisualCorp-FileGateway', 'dir=in', 'action=allow', 'protocol=TCP', `localport=${port}`], { windowsHide: true }, () => {});
+            });
+          }
+
+          const ts = await getTailscaleStatus({ forceRefresh: false }).catch(() => null);
+          const netSummary = detectLocalNetworkSummary();
+          const lanHost = Array.isArray(netSummary?.lanIps) && netSummary.lanIps.length ? netSummary.lanIps[0].address : os.hostname();
+          const tailHost = ts?.ip || ts?.tailscaleIp || netSummary?.tailscaleIp || null;
+          const gwHost = String(tailHost || lanHost || '').trim();
+          const webdavPath = `/webdav-share/${slug}`;
+
+          let cloudRegistered = false;
+          if (supabaseClient && isUuid(config.deviceId)) {
+            try {
+              const { data: rpcRes, error: rpcErr } = await supabaseClient.rpc('register_self_network_share', {
+                p_name: String(src.displayLabel || rawLabel).trim(),
+                p_share_name: rawLabel,
+                p_default_letter: defaultLetter,
+                p_lan_host: lanHost,
+                p_tailscale_host: tailHost,
+                p_notes: `Re-compartido vía Gateway Anti-SMB desde ${config.deviceName || os.hostname()} (${cleanFolderPath}) [Gateway Anti-SMB: ${webdavPath}]`,
+              });
+              if (!rpcErr && rpcRes?.ok && rpcRes?.share_id) {
+                cloudRegistered = true;
+                await supabaseClient
+                  .from('fleet_network_shares')
+                  .update({
+                    gateway_enabled: true,
+                    gateway_host: gwHost,
+                    gateway_port: port,
+                    gateway_token: token,
+                    gateway_updated_at: new Date().toISOString(),
+                  })
+                  .eq('id', rpcRes.share_id);
+              }
+            } catch {
+              // Ignore cloud registration errors
+            }
+          }
+          cachedGatewayShare = { at: 0, target: null };
+          emitState();
+          appendLog('info', `Re-compartición Anti-SMB activa para "${rawLabel}" en ${gwHost}:${port}${webdavPath}`);
+          return {
+            ok: true,
+            mode: 'gateway_reshare',
+            shareName: rawLabel,
+            slug,
+            webdavPath,
+            cloudRegistered,
+            message: `SMB no permitió re-compartir "${cleanFolderPath}", pero se publicó automáticamente por Gateway Anti-SMB (${gwHost}:${port}${webdavPath}). Las demás PCs pueden montarlo con «Montar W: (Anti-SMB / Rclone)» o «Remontar».`,
+          };
+        }
 
         let cloudRegistered = false;
         let cloudMsg = '';
@@ -11794,6 +11936,82 @@ function bootstrap() {
       }
     };
 
+    const ensureRemoteGatewayToken = () => {
+      if (config.remoteGatewayToken && /^[0-9a-f]{32,64}$/i.test(config.remoteGatewayToken)) {
+        return config.remoteGatewayToken;
+      }
+      const nextToken = crypto.randomBytes(24).toString('hex');
+      persistConfig({ ...config, remoteGatewayToken: nextToken });
+      return nextToken;
+    };
+
+    const resolveRemoteGatewayTarget = async ({ forceRefresh = false } = {}) => {
+      if (!forceRefresh && cachedGatewayShare.target && Date.now() - cachedGatewayShare.at < 30_000) {
+        return cachedGatewayShare.target;
+      }
+      let target = null;
+      if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+        const shares = await fetchCloudNetworkShares();
+        const gwShares = shares.filter((s) => s && s.gateway_enabled && s.gateway_host && s.gateway_token);
+        const hit = gwShares.find((s) => !/\/webdav-share\//i.test(String(s.notes || ''))) || gwShares[0];
+        if (hit) {
+          const port = Number(hit.gateway_port) || DEFAULT_GATEWAY_PORT;
+          const hostStr = String(hit.gateway_host).trim();
+          const baseUrl = `http://${hostStr}:${port}`;
+          target = {
+            shareId: hit.id,
+            shareName: hit.name || hit.share_name || 'NEW ARTES FINALES',
+            defaultLetter: hit.default_letter || 'W:',
+            host: hostStr,
+            port,
+            token: String(hit.gateway_token).trim(),
+            baseUrl,
+            webdavUrl: buildShareWebDavUrl(hit),
+          };
+        }
+      }
+      if (!target && config.remoteGatewayEnabled && config.remoteGatewayToken && getArtExplorerBaseDir()) {
+        const port = Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT;
+        const baseUrl = `http://127.0.0.1:${port}`;
+        target = {
+          shareId: null,
+          shareName: 'NEW ARTES FINALES (Local)',
+          defaultLetter: 'W:',
+          host: '127.0.0.1',
+          port,
+          token: config.remoteGatewayToken,
+          baseUrl,
+          webdavUrl: `${baseUrl}/webdav`,
+        };
+      }
+      cachedGatewayShare = { at: Date.now(), target };
+      return target;
+    };
+
+    const resolveExplorerBackend = async (preferredMode = '') => {
+      const modePref = ['auto', 'local', 'remote'].includes(String(preferredMode || '').toLowerCase())
+        ? String(preferredMode).toLowerCase()
+        : (config.artExplorerMode || 'auto');
+      const baseDir = getArtExplorerBaseDir();
+      const localAvailable = Boolean(baseDir && fs.existsSync(baseDir));
+
+      if (modePref === 'local') {
+        return { mode: 'local', baseDir, localAvailable };
+      }
+      if (modePref === 'remote' || !localAvailable) {
+        const target = await resolveRemoteGatewayTarget();
+        if (target) {
+          return {
+            mode: 'remote',
+            target,
+            client: createRemoteExplorerClient({ baseUrl: target.baseUrl, token: target.token }),
+            localAvailable,
+          };
+        }
+      }
+      return { mode: 'local', baseDir, localAvailable };
+    };
+
     ipcMain.handle('bridge:delete-art-file', async (_event, payload = {}) => {
       const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
       try {
@@ -11831,17 +12049,31 @@ function bootstrap() {
 
     ipcMain.handle('bridge:art-explorer-list', async (_event, payload = {}) => {
       try {
-        const baseDir = getArtExplorerBaseDir();
-        if (!baseDir) {
-          return { ok: false, message: 'Configura primero la carpeta New Artes Finales.' };
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        if (backend.mode === 'remote') {
+          const res = await backend.client.listDirectory({
+            relPath: payload?.relPath || '',
+            search: payload?.search || '',
+            sortBy: payload?.sortBy || 'name',
+            sortDir: payload?.sortDir || 'asc',
+          });
+          return { ...res, mode: 'remote', gatewayHost: backend.target.host };
         }
-        return await listExplorerDirectory({
-          baseDir,
+        if (!backend.baseDir || !backend.localAvailable) {
+          return {
+            ok: false,
+            mode: 'local',
+            message: 'No se encontró la carpeta local New Artes Finales ni un Gateway Anti-SMB activo. Activa el Gateway en la PC principal o monta el disco.',
+          };
+        }
+        const res = await listExplorerDirectory({
+          baseDir: backend.baseDir,
           relPath: payload?.relPath || '',
           search: payload?.search || '',
           sortBy: payload?.sortBy || 'name',
           sortDir: payload?.sortDir || 'asc',
         });
+        return { ...res, mode: 'local' };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -11849,12 +12081,18 @@ function bootstrap() {
 
     ipcMain.handle('bridge:art-explorer-thumb', async (_event, payload = {}) => {
       try {
-        const baseDir = getArtExplorerBaseDir();
-        if (!baseDir) {
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        if (backend.mode === 'remote') {
+          return await backend.client.getThumbnail({
+            relPath: payload?.relPath || '',
+            maxWidth: Number(payload?.maxWidth) || 360,
+          });
+        }
+        if (!backend.baseDir) {
           return { ok: false, message: 'Configura primero la carpeta New Artes Finales.' };
         }
         return await getExplorerThumbnail({
-          baseDir,
+          baseDir: backend.baseDir,
           relPath: payload?.relPath || '',
           cacheRootDir: getArtCacheRootDir(),
           maxWidth: Number(payload?.maxWidth) || 360,
@@ -11867,22 +12105,27 @@ function bootstrap() {
     ipcMain.handle('bridge:art-explorer-mkdir', async (_event, payload = {}) => {
       const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
       try {
-        const baseDir = getArtExplorerBaseDir();
-        const res = await createExplorerFolder({
-          baseDir,
-          parentRelPath: payload?.parentRelPath || '',
-          folderName: payload?.folderName || '',
-        });
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const res = backend.mode === 'remote'
+          ? await backend.client.createFolder({
+              parentRelPath: payload?.parentRelPath || '',
+              folderName: payload?.folderName || '',
+            })
+          : await createExplorerFolder({
+              baseDir: backend.baseDir,
+              parentRelPath: payload?.parentRelPath || '',
+              folderName: payload?.folderName || '',
+            });
         recordAudit({
           operatorName,
-          source: 'art_explorer',
+          source: `art_explorer_${backend.mode}`,
           action: 'explorer_mkdir',
           label: String(res?.relPath || payload?.folderName || ''),
           ok: Boolean(res?.ok),
           message: res?.ok ? `Carpeta creada: ${res.name}` : String(res?.message || 'Error al crear carpeta.'),
         });
         emitState();
-        return res;
+        return { ...res, mode: backend.mode };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -11891,23 +12134,28 @@ function bootstrap() {
     ipcMain.handle('bridge:art-explorer-rename', async (_event, payload = {}) => {
       const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
       try {
-        const baseDir = getArtExplorerBaseDir();
-        const res = await renameExplorerEntry({
-          baseDir,
-          relPath: payload?.relPath || '',
-          newName: payload?.newName || '',
-        });
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const res = backend.mode === 'remote'
+          ? await backend.client.renameEntry({
+              relPath: payload?.relPath || '',
+              newName: payload?.newName || '',
+            })
+          : await renameExplorerEntry({
+              baseDir: backend.baseDir,
+              relPath: payload?.relPath || '',
+              newName: payload?.newName || '',
+            });
         recordAudit({
           operatorName,
-          source: 'art_explorer',
+          source: `art_explorer_${backend.mode}`,
           action: 'explorer_rename',
           label: `${String(payload?.relPath || '')} -> ${String(res?.newName || payload?.newName || '')}`,
           ok: Boolean(res?.ok),
           message: res?.ok ? `Renombrado a ${res.newName}` : String(res?.message || 'Error al renombrar.'),
         });
-        refreshArtQueueIfRootTouched(res);
+        if (backend.mode === 'local') refreshArtQueueIfRootTouched(res);
         emitState();
-        return res;
+        return { ...res, mode: backend.mode };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -11916,16 +12164,22 @@ function bootstrap() {
     ipcMain.handle('bridge:art-explorer-move', async (_event, payload = {}) => {
       const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
       try {
-        const baseDir = getArtExplorerBaseDir();
-        const res = await moveExplorerEntries({
-          baseDir,
-          sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
-          destDirRelPath: payload?.destDirRelPath || '',
-          conflictPolicy: payload?.conflictPolicy || 'rename',
-        });
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const res = backend.mode === 'remote'
+          ? await backend.client.moveEntries({
+              sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
+              destDirRelPath: payload?.destDirRelPath || '',
+              conflictPolicy: payload?.conflictPolicy || 'rename',
+            })
+          : await moveExplorerEntries({
+              baseDir: backend.baseDir,
+              sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
+              destDirRelPath: payload?.destDirRelPath || '',
+              conflictPolicy: payload?.conflictPolicy || 'rename',
+            });
         recordAudit({
           operatorName,
-          source: 'art_explorer',
+          source: `art_explorer_${backend.mode}`,
           action: 'explorer_move',
           label: `${(res?.moved || []).length} movidos -> ${String(payload?.destDirRelPath || 'raíz')}`,
           ok: Boolean(res?.ok),
@@ -11933,9 +12187,9 @@ function bootstrap() {
             ? `Movidos ${(res.moved || []).length} elementos${(res.failed || []).length ? ` (${res.failed.length} con error)` : ''}`
             : String(res?.message || 'Error al mover.'),
         });
-        refreshArtQueueIfRootTouched(res);
+        if (backend.mode === 'local') refreshArtQueueIfRootTouched(res);
         emitState();
-        return res;
+        return { ...res, mode: backend.mode };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -11947,22 +12201,28 @@ function bootstrap() {
       const controller = new AbortController();
       activeExplorerOps.set(opId, controller);
       try {
-        const baseDir = getArtExplorerBaseDir();
-        const res = await copyExplorerEntries({
-          baseDir,
-          sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
-          destDirRelPath: payload?.destDirRelPath || '',
-          conflictPolicy: payload?.conflictPolicy || 'rename',
-          signal: controller.signal,
-          onProgress: (progress) => {
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send('bridge:art-explorer-progress', { opId, ...progress });
-            }
-          },
-        });
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const res = backend.mode === 'remote'
+          ? await backend.client.copyEntries({
+              sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
+              destDirRelPath: payload?.destDirRelPath || '',
+              conflictPolicy: payload?.conflictPolicy || 'rename',
+            })
+          : await copyExplorerEntries({
+              baseDir: backend.baseDir,
+              sourceRelPaths: Array.isArray(payload?.sourceRelPaths) ? payload.sourceRelPaths : [],
+              destDirRelPath: payload?.destDirRelPath || '',
+              conflictPolicy: payload?.conflictPolicy || 'rename',
+              signal: controller.signal,
+              onProgress: (progress) => {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                  mainWindow.webContents.send('bridge:art-explorer-progress', { opId, ...progress });
+                }
+              },
+            });
         recordAudit({
           operatorName,
-          source: 'art_explorer',
+          source: `art_explorer_${backend.mode}`,
           action: 'explorer_copy',
           label: `${(res?.copied || []).length} copiados -> ${String(payload?.destDirRelPath || 'raíz')}`,
           ok: Boolean(res?.ok),
@@ -11972,9 +12232,9 @@ function bootstrap() {
               ? `Copiados ${(res.copied || []).length} elementos`
               : String(res?.message || 'Error al copiar.')),
         });
-        refreshArtQueueIfRootTouched(res);
+        if (backend.mode === 'local') refreshArtQueueIfRootTouched(res);
         emitState();
-        return { ...res, opId };
+        return { ...res, opId, mode: backend.mode };
       } catch (error) {
         return { ok: false, opId, message: error.message };
       } finally {
@@ -11995,16 +12255,20 @@ function bootstrap() {
     ipcMain.handle('bridge:art-explorer-delete', async (_event, payload = {}) => {
       const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
       try {
-        const baseDir = getArtExplorerBaseDir();
-        const res = await deleteExplorerEntries({
-          baseDir,
-          relPaths: Array.isArray(payload?.relPaths) ? payload.relPaths : [],
-          trashFn: (targetPath) => shell.trashItem(targetPath),
-          cacheRootDir: getArtCacheRootDir(),
-        });
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const res = backend.mode === 'remote'
+          ? await backend.client.deleteEntries({
+              relPaths: Array.isArray(payload?.relPaths) ? payload.relPaths : [],
+            })
+          : await deleteExplorerEntries({
+              baseDir: backend.baseDir,
+              relPaths: Array.isArray(payload?.relPaths) ? payload.relPaths : [],
+              trashFn: (targetPath) => shell.trashItem(targetPath),
+              cacheRootDir: getArtCacheRootDir(),
+            });
         recordAudit({
           operatorName,
-          source: 'art_explorer',
+          source: `art_explorer_${backend.mode}`,
           action: 'explorer_delete',
           label: `${(res?.deleted || []).length} eliminados`,
           ok: Boolean(res?.ok),
@@ -12012,9 +12276,9 @@ function bootstrap() {
             ? `Eliminados ${(res.deleted || []).length} elementos`
             : String(res?.message || 'Error al eliminar.'),
         });
-        refreshArtQueueIfRootTouched(res);
+        if (backend.mode === 'local') refreshArtQueueIfRootTouched(res);
         emitState();
-        return res;
+        return { ...res, mode: backend.mode };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -12022,8 +12286,21 @@ function bootstrap() {
 
     ipcMain.handle('bridge:art-explorer-open', async (_event, payload = {}) => {
       try {
-        const baseDir = getArtExplorerBaseDir();
-        const resolved = resolveExplorerPath(baseDir, payload?.relPath || '');
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        if (backend.mode === 'remote') {
+          const relPath = String(payload?.relPath || '').trim();
+          const fileName = path.basename(relPath || 'archivo');
+          const destPath = path.join(app.getPath('downloads'), 'VisualCorp_Artes', fileName);
+          const dl = await backend.client.downloadToFile(relPath, destPath);
+          if (!dl.ok) return dl;
+          if (payload?.mode === 'open') {
+            const errStr = await shell.openPath(destPath);
+            return errStr ? { ok: false, message: errStr } : { ok: true, path: destPath };
+          }
+          shell.showItemInFolder(destPath);
+          return { ok: true, path: destPath, message: `Descargado en ${destPath}` };
+        }
+        const resolved = resolveExplorerPath(backend.baseDir, payload?.relPath || '');
         if (!resolved.ok) return resolved;
         if (!fs.existsSync(resolved.targetPath)) {
           return { ok: false, message: 'El archivo o carpeta ya no existe.' };
@@ -12034,6 +12311,242 @@ function bootstrap() {
         }
         shell.showItemInFolder(resolved.targetPath);
         return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-download', async (_event, payload = {}) => {
+      try {
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const relPath = String(payload?.relPath || '').trim();
+        const fileName = path.basename(relPath || 'archivo');
+        const destPath = path.join(app.getPath('downloads'), 'VisualCorp_Artes', fileName);
+        if (backend.mode === 'remote') {
+          const dl = await backend.client.downloadToFile(relPath, destPath);
+          if (!dl.ok) return dl;
+          shell.showItemInFolder(destPath);
+          return { ok: true, path: destPath, message: `Descargado en ${destPath}` };
+        }
+        const resolved = resolveExplorerPath(backend.baseDir, relPath);
+        if (!resolved.ok) return resolved;
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        await fs.promises.copyFile(resolved.targetPath, destPath);
+        shell.showItemInFolder(destPath);
+        return { ok: true, path: destPath, message: `Copiado a ${destPath}` };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:art-explorer-upload', async (_event, payload = {}) => {
+      const operatorName = String(config.assignedPerson || config.deviceName || os.hostname() || 'PC Local');
+      try {
+        const pick = await dialog.showOpenDialog(mainWindow || undefined, {
+          title: 'Subir archivos a New Artes Finales',
+          properties: ['openFile', 'multiSelections'],
+        });
+        if (pick.canceled || !Array.isArray(pick.filePaths) || !pick.filePaths.length) {
+          return { ok: false, cancelled: true, message: 'Selección cancelada.' };
+        }
+        const destDirRelPath = String(payload?.destDirRelPath || '').trim();
+        const backend = await resolveExplorerBackend(payload?.sourceMode || '');
+        const uploaded = [];
+        const failed = [];
+
+        for (const srcPath of pick.filePaths) {
+          const fileName = path.basename(srcPath);
+          const cleanName = sanitizeEntryName(fileName, { isDir: false });
+          if (!cleanName.ok) {
+            failed.push({ fileName, message: cleanName.message });
+            continue;
+          }
+          if (backend.mode === 'remote') {
+            const up = await backend.client.uploadFromFile(srcPath, destDirRelPath, cleanName.name);
+            if (up?.ok) uploaded.push(cleanName.name);
+            else failed.push({ fileName, message: up?.message || 'Error subiendo.' });
+          } else {
+            const relOut = destDirRelPath ? `${destDirRelPath}/${cleanName.name}` : cleanName.name;
+            const targetRes = resolveExplorerPath(backend.baseDir, relOut);
+            if (!targetRes.ok) {
+              failed.push({ fileName, message: targetRes.message });
+              continue;
+            }
+            try {
+              await fs.promises.copyFile(srcPath, targetRes.targetPath);
+              uploaded.push(cleanName.name);
+            } catch (err) {
+              failed.push({ fileName, message: err.message });
+            }
+          }
+        }
+        recordAudit({
+          operatorName,
+          source: `art_explorer_${backend.mode}`,
+          action: 'explorer_upload',
+          label: `${uploaded.length} subidos -> ${destDirRelPath || 'raíz'}`,
+          ok: uploaded.length > 0,
+          message: `Subidos ${uploaded.length} archivo(s)${failed.length ? ` (${failed.length} error)` : ''}`,
+        });
+        if (backend.mode === 'local' && !destDirRelPath && uploaded.length) {
+          refreshArtQueueIfRootTouched({ touchedRoot: true });
+        }
+        emitState();
+        return {
+          ok: uploaded.length > 0,
+          uploaded,
+          failed,
+          mode: backend.mode,
+          message: uploaded.length
+            ? `Subidos ${uploaded.length} archivo(s).`
+            : (failed[0]?.message || 'No se pudo subir ningún archivo.'),
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:gateway-status', async () => {
+      try {
+        const localStatus = remoteFileGateway ? remoteFileGateway.getStatus() : { running: false, port: DEFAULT_GATEWAY_PORT };
+        const remoteTarget = await resolveRemoteGatewayTarget({ forceRefresh: true });
+        const rcloneStatus = rcloneMountManager
+          ? rcloneMountManager.getStatus()
+          : { rcloneInstalled: Boolean(findRcloneExe()), winfspInstalled: isWinFspInstalled(), mounts: [] };
+        return {
+          ok: true,
+          localGateway: {
+            ...localStatus,
+            enabled: Boolean(config.remoteGatewayEnabled),
+            hasBaseDir: Boolean(getArtExplorerBaseDir() && fs.existsSync(getArtExplorerBaseDir())),
+            baseDir: getArtExplorerBaseDir(),
+          },
+          remoteTarget: remoteTarget
+            ? { host: remoteTarget.host, port: remoteTarget.port, shareName: remoteTarget.shareName, defaultLetter: remoteTarget.defaultLetter }
+            : null,
+          rclone: rcloneStatus,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:gateway-toggle', async (_event, payload = {}) => {
+      try {
+        const enable = payload?.enable !== undefined ? Boolean(payload.enable) : !config.remoteGatewayEnabled;
+        const baseDir = getArtExplorerBaseDir();
+        if (enable && (!baseDir || !fs.existsSync(baseDir))) {
+          return { ok: false, message: 'Configura primero la carpeta local New Artes Finales en esta PC antes de activar el Gateway.' };
+        }
+        const token = ensureRemoteGatewayToken();
+        const port = Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT;
+
+        if (enable) {
+          if (remoteFileGateway) {
+            const startRes = await remoteFileGateway.start(port);
+            if (!startRes.ok) {
+              return { ok: false, message: startRes.message || 'No se pudo iniciar el Gateway.' };
+            }
+          }
+          if (process.platform === 'win32') {
+            execFile('netsh.exe', ['advfirewall', 'firewall', 'delete', 'rule', 'name=VisualCorp-FileGateway'], { windowsHide: true }, () => {
+              execFile('netsh.exe', ['advfirewall', 'firewall', 'add', 'rule', 'name=VisualCorp-FileGateway', 'dir=in', 'action=allow', 'protocol=TCP', `localport=${port}`], { windowsHide: true }, () => {});
+            });
+          }
+        } else if (remoteFileGateway) {
+          await remoteFileGateway.stop();
+        }
+
+        persistConfig({ ...config, remoteGatewayEnabled: enable, remoteGatewayPort: port, remoteGatewayToken: token });
+
+        let advertisedHost = '';
+        if (enable) {
+          const ts = await getTailscaleStatus({ forceRefresh: false }).catch(() => null);
+          const lan = detectLocalNetworkSummary();
+          advertisedHost = String(ts?.ip || ts?.tailscaleIp || lan?.ipv4?.[0] || '').trim();
+        }
+
+        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+          const shares = await fetchCloudNetworkShares();
+          const existing = shares.find((s) => /artes/i.test(String(s.name || s.share_name || ''))) || shares[0];
+          if (existing?.id) {
+            await supabaseClient
+              .from('fleet_network_shares')
+              .update({
+                gateway_enabled: enable,
+                gateway_host: enable ? (advertisedHost || existing.gateway_host || existing.tailscale_host || existing.lan_host) : existing.gateway_host,
+                gateway_port: port,
+                gateway_token: token,
+                gateway_updated_at: new Date().toISOString(),
+              })
+              .eq('id', existing.id);
+          }
+        }
+        cachedGatewayShare = { at: 0, target: null };
+        emitState();
+        return {
+          ok: true,
+          enabled: enable,
+          host: advertisedHost,
+          port,
+          message: enable
+            ? `Gateway Anti-SMB activado en ${advertisedHost || 'esta PC'}:${port} y publicado para el taller.`
+            : 'Gateway Anti-SMB desactivado.',
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:mount-rclone-drive', async (_event, payload = {}) => {
+      try {
+        if (!rcloneMountManager) {
+          return { ok: false, message: 'Gestor Rclone no inicializado.' };
+        }
+        const target = await resolveRemoteGatewayTarget({ forceRefresh: true });
+        if (!target) {
+          return { ok: false, message: 'No hay ningún Gateway Anti-SMB activo en la sucursal. Actívalo primero en la PC principal.' };
+        }
+        if (!findRcloneExe()) {
+          appendLog('info', 'Instalando Rclone automáticamente vía WinGet...');
+          const instRclone = await installApprovedPackage('rclone');
+          if (!instRclone?.ok && !findRcloneExe()) {
+            return { ok: false, message: instRclone?.message || 'No se pudo instalar Rclone automáticamente.' };
+          }
+        }
+        if (!isWinFspInstalled()) {
+          appendLog('info', 'Instalando WinFsp automáticamente vía WinGet...');
+          const instWinFsp = await installApprovedPackage('winfsp');
+          if (!instWinFsp?.ok && !isWinFspInstalled()) {
+            return { ok: false, message: instWinFsp?.message || 'No se pudo instalar WinFsp automáticamente.' };
+          }
+        }
+        const letter = String(payload?.driveLetter || target.defaultLetter || 'W:').trim();
+        const res = await rcloneMountManager.mountDrive({
+          webdavUrl: target.webdavUrl,
+          token: target.token,
+          driveLetter: letter,
+          volumeName: `${target.shareName} (Anti-SMB)`,
+        });
+        if (res.ok && !getArtExplorerBaseDir()) {
+          const mountedRoot = `${res.letter}\\`;
+          if (fs.existsSync(mountedRoot)) {
+            persistConfig({ ...config, artQueueDirPath: mountedRoot });
+          }
+        }
+        emitState();
+        return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:unmount-rclone-drive', async (_event, letter = 'W:') => {
+      try {
+        if (!rcloneMountManager) return { ok: false, message: 'Gestor Rclone no inicializado.' };
+        const res = await rcloneMountManager.unmountDrive(letter);
+        emitState();
+        return res;
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -13103,6 +13616,20 @@ function bootstrap() {
       });
     }
 
+    if (!res.ok && share?.gateway_enabled && share?.gateway_host && share?.gateway_token && rcloneMountManager && findRcloneExe() && isWinFspInstalled()) {
+      appendLog('info', `SMB falló para ${resolved.letter}; activando respaldo Anti-SMB (Rclone/WebDAV)...`);
+      const webdavUrl = buildShareWebDavUrl(share);
+      const rcloneRes = await rcloneMountManager.mountDrive({
+        webdavUrl,
+        token: String(share.gateway_token).trim(),
+        driveLetter: resolved.letter,
+        volumeName: `${resolved.label} (Anti-SMB)`,
+      });
+      if (rcloneRes.ok) {
+        res = rcloneRes;
+      }
+    }
+
     appendLog(res.ok ? 'info' : 'warn', `Disco nube ${res.letter || resolved.letter} (${resolved.label}): ${res.message}`);
     return res;
   }
@@ -14048,6 +14575,8 @@ function bootstrap() {
     }
     stopWin32Worker({ immediate: true });
     hotFolderWatcher.stop();
+    if (remoteFileGateway) await remoteFileGateway.stop().catch(() => {});
+    if (rcloneMountManager) await rcloneMountManager.unmountAll().catch(() => {});
     await stopLanServer();
     await teardownSupabase();
   });
@@ -14129,6 +14658,25 @@ function bootstrap() {
       },
     });
     setupTray();
+    remoteFileGateway = createRemoteFileGateway({
+      getBaseDir: () => normalizeSafeFolderPath(config.artQueueDirPath),
+      getExtraShares: () => (Array.isArray(config.gatewayExtraShares) ? config.gatewayExtraShares : []),
+      getCacheRootDir: () => path.join(app.getPath('userData'), 'art-cache'),
+      getToken: () => config.remoteGatewayToken,
+      port: Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT,
+      appendLog,
+    });
+    rcloneMountManager = createRcloneMountManager({
+      cacheRootDir: path.join(app.getPath('userData'), 'art-cache'),
+      appendLog,
+    });
+    if (
+      config.remoteGatewayEnabled
+      && config.remoteGatewayToken
+      && (normalizeSafeFolderPath(config.artQueueDirPath) || (config.gatewayExtraShares || []).length > 0)
+    ) {
+      void remoteFileGateway.start(Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT);
+    }
     registerIpcHandlers();
     createWindow();
     setupAutoUpdater();
