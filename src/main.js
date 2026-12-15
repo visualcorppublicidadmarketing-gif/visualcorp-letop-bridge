@@ -136,6 +136,7 @@ const {
 const {
   findRcloneExe,
   isWinFspInstalled,
+  normalizeDriveLetter,
   createRcloneMountManager,
 } = require('./rclone-mount');
 const {
@@ -1354,6 +1355,24 @@ function bootstrap() {
     return `http://${host}:${port}${davPath}`;
   }
 
+  async function ensureRcloneAndWinFspInstalled() {
+    if (!findRcloneExe()) {
+      appendLog('info', 'Instalando Rclone automáticamente vía WinGet...');
+      const instRclone = await installApprovedPackage('rclone');
+      if (!instRclone?.ok && !findRcloneExe()) {
+        return { ok: false, message: instRclone?.message || 'No se pudo instalar Rclone automáticamente.' };
+      }
+    }
+    if (!isWinFspInstalled()) {
+      appendLog('info', 'Instalando WinFsp automáticamente vía WinGet...');
+      const instWinFsp = await installApprovedPackage('winfsp');
+      if (!instWinFsp?.ok && !isWinFspInstalled()) {
+        return { ok: false, message: instWinFsp?.message || 'No se pudo instalar WinFsp automáticamente.' };
+      }
+    }
+    return { ok: true };
+  }
+
   function getHardwareAuditHistoryPath() {
     return path.join(app.getPath('userData'), 'hardware-audit-history.json');
   }
@@ -2515,6 +2534,7 @@ function bootstrap() {
       updateStatus: structuredCloneSafe(updateStatus),
       ripPresets: RIP_PRESETS,
       pcUsageRoles: PC_USAGE_ROLES,
+      approvedPackages: listApprovedPackages(),
       activeModules: resolveActiveModules(config),
       moduleCatalog: MODULE_CATALOG,
       wasteReasons: WASTE_REASONS,
@@ -10707,18 +10727,17 @@ function bootstrap() {
                 p_tailscale_host: tailHost,
                 p_notes: `Re-compartido vía Gateway Anti-SMB desde ${config.deviceName || os.hostname()} (${cleanFolderPath}) [Gateway Anti-SMB: ${webdavPath}]`,
               });
-              if (!rpcErr && rpcRes?.ok && rpcRes?.share_id) {
+              const registeredShareId = rpcRes?.shareId || rpcRes?.share_id || null;
+              if (!rpcErr && rpcRes?.ok && registeredShareId) {
                 cloudRegistered = true;
-                await supabaseClient
-                  .from('fleet_network_shares')
-                  .update({
-                    gateway_enabled: true,
-                    gateway_host: gwHost,
-                    gateway_port: port,
-                    gateway_token: token,
-                    gateway_updated_at: new Date().toISOString(),
-                  })
-                  .eq('id', rpcRes.share_id);
+                await supabaseClient.rpc('publish_self_gateway_state', {
+                  p_share_id: registeredShareId,
+                  p_share_name: rawLabel,
+                  p_gateway_enabled: true,
+                  p_gateway_host: gwHost,
+                  p_gateway_port: port,
+                  p_gateway_token: token,
+                });
               }
             } catch {
               // Ignore cloud registration errors
@@ -11455,6 +11474,45 @@ function bootstrap() {
       try {
         const res = await autoMountCloudShares({ includeManual: true });
         return res;
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:update-cloud-share', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient) {
+          return { ok: false, message: 'Sin conexión a Supabase.' };
+        }
+        const src = payload && typeof payload === 'object' ? payload : {};
+        const shareId = String(src.shareId || src.id || '').trim();
+        if (!isUuid(shareId)) {
+          return { ok: false, message: 'ID de recurso compartido inválido.' };
+        }
+        const rawName = String(src.name || '').trim().slice(0, 64);
+        const rawLetter = String(src.defaultLetter || src.letter || '').trim().toUpperCase();
+        const rawNotes = src.notes != null ? String(src.notes).trim().slice(0, 280) : null;
+
+        const { data, error } = await supabaseClient.rpc('update_self_network_share', {
+          p_share_id: shareId,
+          p_name: rawName || null,
+          p_default_letter: rawLetter || null,
+          p_notes: rawNotes,
+        });
+        if (error) {
+          return { ok: false, message: error.message };
+        }
+        if (data && data.ok === false) {
+          return { ok: false, message: data.error || 'No se pudo actualizar el disco compartido.' };
+        }
+        cachedGatewayShare = { at: 0, target: null };
+        appendLog('info', `Disco compartido actualizado: ${data?.name || rawName || shareId} (${data?.defaultLetter || rawLetter || '-'})`);
+        emitState();
+        return {
+          ok: true,
+          ...(data || {}),
+          message: `Disco actualizado: ${data?.name || rawName} (${data?.defaultLetter || rawLetter}).`,
+        };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -12469,18 +12527,14 @@ function bootstrap() {
         if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
           const shares = await fetchCloudNetworkShares();
           const existing = shares.find((s) => /artes/i.test(String(s.name || s.share_name || ''))) || shares[0];
-          if (existing?.id) {
-            await supabaseClient
-              .from('fleet_network_shares')
-              .update({
-                gateway_enabled: enable,
-                gateway_host: enable ? (advertisedHost || existing.gateway_host || existing.tailscale_host || existing.lan_host) : existing.gateway_host,
-                gateway_port: port,
-                gateway_token: token,
-                gateway_updated_at: new Date().toISOString(),
-              })
-              .eq('id', existing.id);
-          }
+          await supabaseClient.rpc('publish_self_gateway_state', {
+            p_share_id: existing?.id || null,
+            p_share_name: existing?.share_name || 'NEW ARTES FINALES',
+            p_gateway_enabled: enable,
+            p_gateway_host: enable ? (advertisedHost || existing?.gateway_host || existing?.tailscale_host || existing?.lan_host) : null,
+            p_gateway_port: port,
+            p_gateway_token: token,
+          });
         }
         cachedGatewayShare = { at: 0, target: null };
         emitState();
@@ -12507,19 +12561,9 @@ function bootstrap() {
         if (!target) {
           return { ok: false, message: 'No hay ningún Gateway Anti-SMB activo en la sucursal. Actívalo primero en la PC principal.' };
         }
-        if (!findRcloneExe()) {
-          appendLog('info', 'Instalando Rclone automáticamente vía WinGet...');
-          const instRclone = await installApprovedPackage('rclone');
-          if (!instRclone?.ok && !findRcloneExe()) {
-            return { ok: false, message: instRclone?.message || 'No se pudo instalar Rclone automáticamente.' };
-          }
-        }
-        if (!isWinFspInstalled()) {
-          appendLog('info', 'Instalando WinFsp automáticamente vía WinGet...');
-          const instWinFsp = await installApprovedPackage('winfsp');
-          if (!instWinFsp?.ok && !isWinFspInstalled()) {
-            return { ok: false, message: instWinFsp?.message || 'No se pudo instalar WinFsp automáticamente.' };
-          }
+        const depsCheck = await ensureRcloneAndWinFspInstalled();
+        if (!depsCheck.ok) {
+          return depsCheck;
         }
         const letter = String(payload?.driveLetter || target.defaultLetter || 'W:').trim();
         const res = await rcloneMountManager.mountDrive({
@@ -12527,6 +12571,7 @@ function bootstrap() {
           token: target.token,
           driveLetter: letter,
           volumeName: `${target.shareName} (Anti-SMB)`,
+          allowAutoLetter: true,
         });
         if (res.ok && !getArtExplorerBaseDir()) {
           const mountedRoot = `${res.letter}\\`;
@@ -12544,7 +12589,21 @@ function bootstrap() {
     ipcMain.handle('bridge:unmount-rclone-drive', async (_event, letter = 'W:') => {
       try {
         if (!rcloneMountManager) return { ok: false, message: 'Gestor Rclone no inicializado.' };
-        const res = await rcloneMountManager.unmountDrive(letter);
+        const reqLetter = normalizeDriveLetter(letter || 'W:');
+        const statusBefore = rcloneMountManager.getStatus?.() || { mounts: [] };
+        const activeList = Array.isArray(statusBefore.mounts) ? statusBefore.mounts : [];
+        const hasRequested = activeList.some((m) => m.driveLetter === reqLetter);
+        let res;
+        if (!hasRequested && activeList.length > 0) {
+          await rcloneMountManager.unmountAll();
+          res = {
+            ok: true,
+            letter: reqLetter,
+            message: `Desmontada(s) unidad(es) virtual(es): ${activeList.map((m) => m.driveLetter).join(', ')}.`,
+          };
+        } else {
+          res = await rcloneMountManager.unmountDrive(reqLetter);
+        }
         emitState();
         return res;
       } catch (error) {
@@ -13112,7 +13171,13 @@ function bootstrap() {
         if (!isUuid(userId)) {
           return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar scripts.' };
         }
-        const senderEmail = String(userData?.user?.email || config.googleProfile?.userEmail || '').trim();
+        const isLocalSuperadminDevice = SUPERADMIN_DEVICE_IDS.has(String(config.deviceId || '').trim());
+        const senderEmail = String(
+          config.googleProfile?.userEmail
+          || (isLocalSuperadminDevice ? 'estebanico10@gmail.com' : '')
+          || userData?.user?.email
+          || ''
+        ).trim();
 
         let candidateDevices = [];
         if (targetDeviceId === 'ALL') {
@@ -13293,7 +13358,13 @@ function bootstrap() {
         if (!isUuid(userId)) {
           return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para enviar instaladores.' };
         }
-        const senderEmail = String(userData?.user?.email || config.googleProfile?.userEmail || '').trim();
+        const isLocalSuperadminDevice = SUPERADMIN_DEVICE_IDS.has(String(config.deviceId || '').trim());
+        const senderEmail = String(
+          config.googleProfile?.userEmail
+          || (isLocalSuperadminDevice ? 'estebanico10@gmail.com' : '')
+          || userData?.user?.email
+          || ''
+        ).trim();
         const { data: targetDev } = await supabaseClient
           .from('printer_controller_devices')
           .select('id, owner_email')
@@ -13578,6 +13649,24 @@ function bootstrap() {
     }
 
     const resolved = resolveShareUncPath(share, preferTailscaleNow, options) || initialResolved;
+    const isGatewayOnlyShare = /\[Gateway Anti-SMB:\s*\/webdav-share\//i.test(String(share?.notes || ''));
+    if (isGatewayOnlyShare && share?.gateway_enabled && share?.gateway_host && share?.gateway_token && rcloneMountManager) {
+      const depsCheck = await ensureRcloneAndWinFspInstalled();
+      if (!depsCheck.ok) {
+        return depsCheck;
+      }
+      const webdavUrl = buildShareWebDavUrl(share);
+      const rcloneRes = await rcloneMountManager.mountDrive({
+        webdavUrl,
+        token: String(share.gateway_token).trim(),
+        driveLetter: resolved.letter,
+        volumeName: `${resolved.label} (Anti-SMB)`,
+        allowAutoLetter: true,
+      });
+      appendLog(rcloneRes.ok ? 'info' : 'warn', `Disco Anti-SMB ${rcloneRes.letter || resolved.letter} (${resolved.label}): ${rcloneRes.message}`);
+      return rcloneRes;
+    }
+
     const username = String(options.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
     const password = typeof options.password === 'string' ? options.password : '';
     const persistent = options.persistent === undefined ? resolved.autoMount : Boolean(options.persistent);
@@ -13616,17 +13705,21 @@ function bootstrap() {
       });
     }
 
-    if (!res.ok && share?.gateway_enabled && share?.gateway_host && share?.gateway_token && rcloneMountManager && findRcloneExe() && isWinFspInstalled()) {
+    if (!res.ok && share?.gateway_enabled && share?.gateway_host && share?.gateway_token && rcloneMountManager) {
       appendLog('info', `SMB falló para ${resolved.letter}; activando respaldo Anti-SMB (Rclone/WebDAV)...`);
-      const webdavUrl = buildShareWebDavUrl(share);
-      const rcloneRes = await rcloneMountManager.mountDrive({
-        webdavUrl,
-        token: String(share.gateway_token).trim(),
-        driveLetter: resolved.letter,
-        volumeName: `${resolved.label} (Anti-SMB)`,
-      });
-      if (rcloneRes.ok) {
-        res = rcloneRes;
+      const depsCheck = await ensureRcloneAndWinFspInstalled();
+      if (depsCheck.ok) {
+        const webdavUrl = buildShareWebDavUrl(share);
+        const rcloneRes = await rcloneMountManager.mountDrive({
+          webdavUrl,
+          token: String(share.gateway_token).trim(),
+          driveLetter: resolved.letter,
+          volumeName: `${resolved.label} (Anti-SMB)`,
+          allowAutoLetter: true,
+        });
+        if (rcloneRes.ok) {
+          res = rcloneRes;
+        }
       }
     }
 

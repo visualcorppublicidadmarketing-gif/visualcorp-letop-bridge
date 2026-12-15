@@ -76,6 +76,38 @@ function normalizeDriveLetter(letter) {
   return `${raw[0]}:`;
 }
 
+const ANTI_SMB_CANDIDATE_LETTERS = [
+  'V:', 'U:', 'T:', 'S:', 'Q:', 'P:', 'O:', 'N:', 'M:', 'L:',
+  'K:', 'J:', 'I:', 'H:', 'G:', 'F:', 'E:', 'Z:', 'Y:', 'X:', 'W:',
+];
+
+function findAvailableDriveLetter(preferredLetter = 'W:', existsFn = fs.existsSync) {
+  const preferred = normalizeDriveLetter(preferredLetter);
+  if (!existsFn(`${preferred}\\`)) {
+    return { letter: preferred, reassigned: false };
+  }
+  for (const cand of ANTI_SMB_CANDIDATE_LETTERS) {
+    if (cand === preferred) continue;
+    if (!existsFn(`${cand}\\`)) {
+      return { letter: cand, reassigned: true, requestedLetter: preferred };
+    }
+  }
+  return { letter: null, reassigned: false, requestedLetter: preferred };
+}
+
+function formatRcloneError(rawErr, driveLetter = 'W:') {
+  const raw = String(rawErr || '').trim();
+  if (!raw) return '';
+  if (/mountpoint path already exists/i.test(raw)) {
+    return `La letra ${driveLetter} ya está ocupada en Windows (probablemente montada por SMB). Desmóntala primero o usa una letra libre.`;
+  }
+  const meaningfulLines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/NOTICE:\s*Config file\b.*not found/i.test(l));
+  return meaningfulLines.join(' ').trim() || raw;
+}
+
 function buildRcloneMountArgs({
   webdavUrl,
   driveLetter = 'W:',
@@ -133,6 +165,7 @@ function createRcloneMountManager({
     token,
     driveLetter = 'W:',
     volumeName = 'New Artes Finales (Anti-SMB)',
+    allowAutoLetter = true,
   } = {}) {
     if (process.platform !== 'win32') {
       return { ok: false, message: 'Montaje virtual disponible únicamente en Windows.' };
@@ -152,6 +185,26 @@ function createRcloneMountManager({
     const cleanLetter = normalizeDriveLetter(driveLetter);
     await unmountDrive(cleanLetter);
 
+    let targetLetter = cleanLetter;
+    let reassigned = false;
+    if (fs.existsSync(`${cleanLetter}\\`)) {
+      if (!allowAutoLetter) {
+        return {
+          ok: false,
+          message: `La letra ${cleanLetter} ya está ocupada en Windows (probablemente montada por SMB). Desmóntala primero o usa una letra libre.`,
+        };
+      }
+      const pick = findAvailableDriveLetter(cleanLetter);
+      if (!pick.letter) {
+        return {
+          ok: false,
+          message: 'No hay letras de unidad libres en Windows para montar el disco virtual.',
+        };
+      }
+      targetLetter = pick.letter;
+      reassigned = Boolean(pick.reassigned);
+    }
+
     const obscuredPass = await obscureRclonePassword(rcloneExe, token);
     const vfsCacheDir = cacheRootDir ? path.join(cacheRootDir, 'rclone-vfs') : '';
     if (vfsCacheDir) {
@@ -159,7 +212,7 @@ function createRcloneMountManager({
     }
     const args = buildRcloneMountArgs({
       webdavUrl: cleanUrl,
-      driveLetter: cleanLetter,
+      driveLetter: targetLetter,
       user: 'vc',
       obscuredPass,
       cacheDir: vfsCacheDir,
@@ -179,7 +232,7 @@ function createRcloneMountManager({
       });
 
       child.on('error', (err) => {
-        activeMounts.delete(cleanLetter);
+        activeMounts.delete(targetLetter);
         if (!settled) {
           settled = true;
           resolve({ ok: false, message: `Error iniciando rclone: ${err.message}` });
@@ -187,12 +240,12 @@ function createRcloneMountManager({
       });
 
       child.on('exit', (code) => {
-        activeMounts.delete(cleanLetter);
+        activeMounts.delete(targetLetter);
         if (!settled) {
           settled = true;
           resolve({
             ok: false,
-            message: errBuf.trim() || `rclone finalizó inesperadamente (código ${code}).`,
+            message: formatRcloneError(errBuf, targetLetter) || `rclone finalizó inesperadamente (código ${code}).`,
           });
         }
       });
@@ -203,23 +256,27 @@ function createRcloneMountManager({
           clearInterval(pollReady);
           return;
         }
-        const driveRoot = `${cleanLetter}\\`;
+        const driveRoot = `${targetLetter}\\`;
         if (fs.existsSync(driveRoot)) {
           clearInterval(pollReady);
           settled = true;
-          activeMounts.set(cleanLetter, {
+          activeMounts.set(targetLetter, {
             child,
-            driveLetter: cleanLetter,
+            driveLetter: targetLetter,
             webdavUrl: cleanUrl,
             volumeName,
             mountedAt: new Date().toISOString(),
           });
-          appendLog('info', `Disco virtual ${cleanLetter} montado vía Rclone Anti-SMB (${cleanUrl}).`);
+          appendLog('info', `Disco virtual ${targetLetter} montado vía Rclone Anti-SMB (${cleanUrl}).`);
           resolve({
             ok: true,
-            letter: cleanLetter,
+            letter: targetLetter,
+            reassigned,
+            requestedLetter: cleanLetter,
             mode: 'rclone_webdav',
-            message: `Disco virtual ${cleanLetter} montado en modo Anti-SMB (Rclone/WebDAV).`,
+            message: reassigned
+              ? `Disco virtual ${targetLetter} montado en modo Anti-SMB (Rclone/WebDAV) porque ${cleanLetter} ya estaba ocupado en Windows.`
+              : `Disco virtual ${targetLetter} montado en modo Anti-SMB (Rclone/WebDAV).`,
           });
           return;
         }
@@ -229,10 +286,10 @@ function createRcloneMountManager({
           try {
             child.kill();
           } catch {}
-          activeMounts.delete(cleanLetter);
+          activeMounts.delete(targetLetter);
           resolve({
             ok: false,
-            message: errBuf.trim() || `Tiempo agotado esperando que aparezca la unidad ${cleanLetter}.`,
+            message: formatRcloneError(errBuf, targetLetter) || `Tiempo agotado esperando que aparezca la unidad ${targetLetter}.`,
           });
         }
       }, 300);
@@ -289,6 +346,8 @@ module.exports = {
   isWinFspInstalled,
   obscureRclonePassword,
   normalizeDriveLetter,
+  findAvailableDriveLetter,
+  formatRcloneError,
   buildRcloneMountArgs,
   createRcloneMountManager,
 };

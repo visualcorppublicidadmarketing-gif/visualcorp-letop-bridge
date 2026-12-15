@@ -259,7 +259,7 @@ async function executeRemoteScript({
     const spec = getShellExecutionSpec(cleanShell, payloadPath);
 
     if (cleanShell === 'powershell' || cleanShell === 'powershell_user') {
-      const psPrelude = '$ErrorActionPreference = "Continue";\r\n';
+      const psPrelude = '$ErrorActionPreference = "Continue"; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8;\r\n';
       fs.writeFileSync(payloadPath, `\uFEFF${psPrelude}${body}\r\n`, 'utf8');
     } else if (cleanShell === 'cmd' || cleanShell === 'cmd_user' || cleanShell === 'bat') {
       fs.writeFileSync(payloadPath, `@echo off\r\nchcp 65001 >nul\r\n${body}\r\n`, 'utf8');

@@ -2844,8 +2844,8 @@ code {
 
 .fleet-tower-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 14px;
   min-width: 0;
 }
 
@@ -3469,20 +3469,27 @@ code {
 
 .remote-console-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
   min-width: 0;
+}
+
+@media (min-width: 1380px) {
+  .remote-console-grid {
+    grid-template-columns: minmax(420px, 1.15fr) minmax(360px, 0.85fr);
+  }
 }
 
 .remote-console-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 12px;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
   border: 1px solid var(--glass-border);
   background: rgba(255, 255, 255, 0.025);
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .remote-preset-bar,
@@ -3495,15 +3502,23 @@ code {
   min-width: 0;
 }
 
+.remote-console-box .form-row-inline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
 .form-row-inline > .field-group {
-  flex: 1 1 150px;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
 .remote-script-textarea {
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.5;
+  min-height: 120px;
   resize: vertical;
   width: 100%;
   box-sizing: border-box;
@@ -3519,7 +3534,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 220px;
+  max-height: 360px;
   overflow-y: auto;
   min-width: 0;
 }
@@ -3542,19 +3557,19 @@ code {
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.35);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11px;
   color: #cbd5e1;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 90px;
+  max-height: 140px;
   overflow-y: auto;
 }
 
 .fleet-assign-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 6px;
-  padding-top: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px dashed rgba(255, 255, 255, 0.1);
 }
 
@@ -4188,4 +4203,107 @@ code {
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+}
+
+.cloud-share-edit-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+}
+
+.cloud-share-edit-form .input {
+  flex: 1 1 170px;
+  min-width: 0;
+}
+
+.cloud-share-edit-form .select-input {
+  flex: 0 0 92px;
+}
+
+.cmd-palette-card {
+  width: min(620px, 100%);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cmd-palette-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cmd-palette-head .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cmd-palette-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.cmd-palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(15, 23, 42, 0.68);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+}
+
+.cmd-palette-item:hover,
+.cmd-palette-item.is-active {
+  border-color: rgba(6, 156, 219, 0.65);
+  background: rgba(6, 156, 219, 0.16);
+}
+
+.cmd-palette-item small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sidebar-cmdk-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.sidebar-cmdk-btn:hover {
+  border-color: rgba(6, 156, 219, 0.55);
+  color: var(--ink);
+}
+
+.cmdk-kbd {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
 }

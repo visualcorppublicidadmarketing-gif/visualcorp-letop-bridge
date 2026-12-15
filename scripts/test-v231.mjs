@@ -16,8 +16,11 @@ const {
 } = require('../src/remote-file-gateway');
 const {
   normalizeDriveLetter,
+  findAvailableDriveLetter,
+  formatRcloneError,
   buildRcloneMountArgs,
 } = require('../src/rclone-mount');
+const { executeRemoteScript } = require('../src/remote-script-runner');
 
 test('v2.31.0 approved packages include winfsp and rclone for Anti-SMB mount', () => {
   const winfsp = resolveApprovedPackage('winfsp');
@@ -211,6 +214,7 @@ test('v2.31.0 Anti-SMB Gateway & Explorer Remote UI wiring', () => {
   assert.match(htmlSrc, /id="openRemoteConsoleBtn"/);
   assert.match(htmlSrc, /id="remoteConsoleCard"/);
   assert.match(mainSrc, /gateway_reshare/);
+  assert.match(mainSrc, /publish_self_gateway_state/);
 });
 
 test('v2.31.0 Remote File Gateway serves re-shared extra shares via /webdav-share/<slug>', async () => {
@@ -253,4 +257,61 @@ test('v2.31.0 Remote File Gateway serves re-shared extra shares via /webdav-shar
     await gw.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('v2.31.1 findAvailableDriveLetter keeps free preferred letter and reassigns when occupied', () => {
+  const onlyC = (p) => p === 'C:\\';
+  assert.deepEqual(findAvailableDriveLetter('W:', onlyC), { letter: 'W:', reassigned: false });
+
+  const withSmbW = (p) => p === 'C:\\' || p === 'W:\\';
+  const picked = findAvailableDriveLetter('W:', withSmbW);
+  assert.equal(picked.letter, 'V:');
+  assert.equal(picked.reassigned, true);
+  assert.equal(picked.requestedLetter, 'W:');
+
+  const allBusy = () => true;
+  assert.equal(findAvailableDriveLetter('W:', allBusy).letter, null);
+});
+
+test('v2.31.1 formatRcloneError strips NOTICE noise and translates occupied mountpoint error', () => {
+  const occupiedErr = [
+    '2026/12/15 13:26:26 NOTICE: Config file "C:\\Users\\PERSONAL\\AppData\\Roaming\\rclone\\rclone.conf" not found - using defaults',
+    '2026/12/15 13:26:26 CRITICAL: Fatal error: failed to mount FUSE fs: mountpoint path already exists: W:',
+  ].join('\n');
+  const cleanMsg = formatRcloneError(occupiedErr, 'W:');
+  assert.match(cleanMsg, /La letra W: ya está ocupada/);
+  assert.doesNotMatch(cleanMsg, /rclone\.conf/);
+
+  const genericErr = [
+    '2026/12/15 13:26:26 NOTICE: Config file "C:\\Users\\PERSONAL\\AppData\\Roaming\\rclone\\rclone.conf" not found - using defaults',
+    '2026/12/15 13:26:26 ERROR : Failed to create file system: connection refused',
+  ].join('\n');
+  const cleanGeneric = formatRcloneError(genericErr, 'V:');
+  assert.match(cleanGeneric, /connection refused/);
+  assert.doesNotMatch(cleanGeneric, /rclone\.conf/);
+});
+
+test('v2.31.1 exposes approvedPackages, updateCloudShare, D:-Z: drive letters, and Ctrl+K command palette', () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+
+  assert.match(mainSrc, /approvedPackages:\s*listApprovedPackages\(\)/);
+  assert.match(mainSrc, /ipcMain\.handle\('bridge:update-cloud-share'/);
+  assert.match(mainSrc, /update_self_network_share/);
+  assert.match(preloadSrc, /updateCloudShare:\s*\(payload\)/);
+  assert.match(htmlSrc, /<option value="D:">D:<\/option>/);
+  assert.match(htmlSrc, /id="commandPaletteModal"/);
+});
+
+test('v2.31.1 executeRemoteScript outputs clean UTF-8 Spanish accents without mojibake', async () => {
+  const res = await executeRemoteScript({
+    shell: 'powershell_user',
+    scriptBody: 'Write-Output "Configuración IP · caché vacío"',
+    runAsAdmin: false,
+    timeoutSeconds: 15,
+  });
+  assert.equal(res.status, 'completed');
+  assert.equal(res.exitCode, 0);
+  assert.match(res.stdout, /Configuración IP · caché vacío/);
 });

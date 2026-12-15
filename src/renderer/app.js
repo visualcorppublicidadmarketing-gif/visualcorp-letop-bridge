@@ -227,6 +227,11 @@
     sidebarSupportBtn: document.getElementById('sidebarSupportBtn'),
     sidebarWebsiteLink: document.getElementById('sidebarWebsiteLink'),
     sidebarCreditLink: document.getElementById('sidebarCreditLink'),
+    openCommandPaletteBtn: document.getElementById('openCommandPaletteBtn'),
+    commandPaletteModal: document.getElementById('commandPaletteModal'),
+    commandPaletteInput: document.getElementById('commandPaletteInput'),
+    commandPaletteList: document.getElementById('commandPaletteList'),
+    closeCommandPaletteBtn: document.getElementById('closeCommandPaletteBtn'),
     toastBanner: document.getElementById('toastBanner'),
 
     // Daily observations
@@ -4409,7 +4414,20 @@
     }
 
     window.addEventListener('keydown', (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && String(ev.key || '').toLowerCase() === 'k') {
+        ev.preventDefault();
+        if (els.commandPaletteModal && !els.commandPaletteModal.classList.contains('hidden')) {
+          closeCommandPalette();
+        } else {
+          openCommandPalette();
+        }
+        return;
+      }
       if (ev.key === 'Escape') {
+        if (els.commandPaletteModal && !els.commandPaletteModal.classList.contains('hidden')) {
+          closeCommandPalette();
+          return;
+        }
         if (els.artCacheModalOverlay && !els.artCacheModalOverlay.classList.contains('hidden')) {
           closeArtCacheModal();
           return;
@@ -5211,6 +5229,9 @@
           const parts = [];
           if (share.lanUnc) parts.push(`LAN: ${share.lanUnc}`);
           if (share.tailscaleUnc) parts.push(`Tailscale: ${share.tailscaleUnc}`);
+          if (share.gateway_enabled && share.gateway_host) {
+            parts.push(`Anti-SMB activo (${share.gateway_host}:${share.gateway_port || 17946})`);
+          }
           parts.push(share.access_mode === 'rw' ? 'Lectura/Escritura (RW)' : 'Solo lectura (RO)');
           pathLine.textContent = parts.join(' · ');
           info.appendChild(title);
@@ -5276,8 +5297,87 @@
             actions.appendChild(unmountBtn);
           }
 
+          let editForm = null;
+          if (share.id && window.letopBridge?.updateCloudShare) {
+            editForm = document.createElement('form');
+            editForm.className = 'cloud-share-edit-form hidden';
+
+            const nameEditInput = document.createElement('input');
+            nameEditInput.type = 'text';
+            nameEditInput.className = 'input input-compact';
+            nameEditInput.maxLength = 64;
+            nameEditInput.placeholder = 'Nuevo nombre del disco';
+            nameEditInput.value = share.name || '';
+
+            const letterEditSelect = document.createElement('select');
+            letterEditSelect.className = 'input select-input input-compact';
+            for (const ch of 'ZYXWVUTSRQPONMLKJIHGFED'.split('')) {
+              const val = `${ch}:`;
+              const opt = document.createElement('option');
+              opt.value = val;
+              opt.textContent = val;
+              if (val === String(share.default_letter || 'W:').toUpperCase()) opt.selected = true;
+              letterEditSelect.appendChild(opt);
+            }
+
+            const saveEditBtn = document.createElement('button');
+            saveEditBtn.type = 'submit';
+            saveEditBtn.className = 'btn btn-small btn-cyan';
+            saveEditBtn.textContent = 'Guardar';
+
+            const cancelEditBtn = document.createElement('button');
+            cancelEditBtn.type = 'button';
+            cancelEditBtn.className = 'btn btn-small btn-ghost';
+            cancelEditBtn.textContent = 'Cancelar';
+            cancelEditBtn.addEventListener('click', () => editForm.classList.add('hidden'));
+
+            editForm.append(nameEditInput, letterEditSelect, saveEditBtn, cancelEditBtn);
+            editForm.addEventListener('submit', async (ev) => {
+              ev.preventDefault();
+              saveEditBtn.disabled = true;
+              try {
+                const res = await window.letopBridge.updateCloudShare({
+                  shareId: share.id,
+                  name: nameEditInput.value.trim(),
+                  defaultLetter: letterEditSelect.value,
+                });
+                showToast(res?.message || (res?.ok ? 'Disco actualizado.' : 'No se pudo renombrar.'), res?.ok ? 'success' : 'error');
+                if (res?.ok) {
+                  editForm.classList.add('hidden');
+                  await refreshNetworkOverview();
+                }
+              } finally {
+                saveEditBtn.disabled = false;
+              }
+            });
+
+            const editToggleBtn = document.createElement('button');
+            editToggleBtn.type = 'button';
+            editToggleBtn.className = 'btn btn-small btn-ghost';
+            editToggleBtn.textContent = 'Renombrar / Letra';
+            editToggleBtn.addEventListener('click', () => {
+              editForm.classList.toggle('hidden');
+              if (!editForm.classList.contains('hidden')) nameEditInput.focus();
+            });
+            actions.appendChild(editToggleBtn);
+          }
+
+          const copyPath = share.mounted ? `${letter}\\` : (share.tailscaleUnc || share.lanUnc || '');
+          if (copyPath && window.letopBridge?.copyText) {
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'btn btn-small btn-ghost';
+            copyBtn.textContent = 'Copiar ruta';
+            copyBtn.addEventListener('click', async () => {
+              await window.letopBridge.copyText(copyPath);
+              showToast(`Ruta copiada: ${copyPath}`, 'success');
+            });
+            actions.appendChild(copyBtn);
+          }
+
           row.appendChild(info);
           row.appendChild(actions);
+          if (editForm) row.appendChild(editForm);
           els.cloudSharesList.appendChild(row);
         }
       }
@@ -8272,11 +8372,24 @@
           rdBtn.addEventListener('click', async () => {
             rdBtn.disabled = true;
             try {
-              const res = await window.letopBridge.launchRemoteDesktop({
+              let res = await window.letopBridge.launchRemoteDesktop({
                 mode: 'rustdesk',
                 tailscaleIp: node.tailscaleIp,
                 lanIp: node.lanIp,
               });
+              if (!res?.ok && /RustDesk no está instalado/i.test(res?.message || '') && window.letopBridge?.installApprovedPackage) {
+                showToast('RustDesk no está en esta PC Admin. Instalándolo automáticamente vía WinGet...', 'info');
+                const inst = await window.letopBridge.installApprovedPackage('rustdesk');
+                if (inst?.ok) {
+                  res = await window.letopBridge.launchRemoteDesktop({
+                    mode: 'rustdesk',
+                    tailscaleIp: node.tailscaleIp,
+                    lanIp: node.lanIp,
+                  });
+                } else if (inst?.message) {
+                  res = inst;
+                }
+              }
               showToast(res?.message || (res?.ok ? 'Abriendo RustDesk...' : 'No se pudo abrir RustDesk.'), res?.ok ? 'success' : 'error');
             } finally {
               rdBtn.disabled = false;
@@ -8401,7 +8514,7 @@
               const res = await window.letopBridge.sendFleetMessage({
                 targetDeviceId: node.deviceId,
                 targetLabel: node.displayName || node.hostname || 'PC',
-                message: text,
+                body: text,
               });
               showToast(res?.message || (res?.ok ? 'Mensaje enviado.' : 'No se pudo enviar mensaje.'), res?.ok ? 'success' : 'error');
               if (res?.ok) {
@@ -8564,6 +8677,21 @@
       shell: 'powershell',
       title: 'Top procesos por CPU y RAM',
       body: 'Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 Name,Id,@{N="RAM_MB";E={[math]::Round($_.WorkingSet64/1MB,1)}},@{N="CPU_s";E={[math]::Round($_.CPU,1)}} | Format-Table -AutoSize',
+    },
+    toast: {
+      shell: 'powershell_user',
+      title: 'Aviso emergente en pantalla de usuario',
+      body: 'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("Mensaje de Administración Visual Corp: revisa Visual Corp Control.", "Visual Corp", "OK", "Information") | Out-Null',
+    },
+    ramClean: {
+      shell: 'powershell',
+      title: 'Liberar RAM y caché DNS / Explorador',
+      body: 'ipconfig /flushdns; Remove-Item "$env:TEMP\\*" -Recurse -Force -ErrorAction SilentlyContinue; [System.GC]::Collect(); $os = Get-CimInstance Win32_OperatingSystem; "RAM libre: $([math]::Round($os.FreePhysicalMemory/1MB,2)) GB"',
+    },
+    forceUpdate: {
+      shell: 'powershell_user',
+      title: 'Buscar actualización y reiniciar Control',
+      body: '$lnk = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*Visual Corp Control*" } | Select-Object -First 1 -ExpandProperty Path; if (-not $lnk) { $lnk = "$env:LOCALAPPDATA\\Programs\\visualcorp-letop-bridge\\Visual Corp Control.exe" }; Write-Output "Control: $lnk"',
     },
   };
 
@@ -9773,6 +9901,160 @@
       void sendSelectedFleetAction('cancel');
     });
   }
+
+  let cmdPaletteSelectedIdx = 0;
+  let cmdPaletteFiltered = [];
+
+  function getCommandPaletteItems() {
+    const items = [
+      { id: 'view-fleet-tower', title: 'Ir a Torre de Control (PCs, Consola y Paquetes)', hint: 'Vista', run: () => setActiveView('fleet-tower') },
+      { id: 'view-network', title: 'Ir a Red, Discos y Paquetes', hint: 'Vista', run: () => setActiveView('network') },
+      { id: 'view-art-queue', title: 'Ir a Cola de Artes y Explorador New Artes Finales', hint: 'Vista', run: () => setActiveView('art-queue') },
+      { id: 'view-pos-suite', title: 'Ir a POS Ventas · Visual Corp Suite', hint: 'Vista', run: () => setActiveView('pos-suite') },
+      { id: 'view-admin-suite', title: 'Ir a Suite Admin', hint: 'Vista', run: () => setActiveView('admin-suite') },
+      { id: 'view-work-orders', title: 'Ir a Órdenes de Trabajo', hint: 'Vista', run: () => setActiveView('work-orders') },
+      { id: 'view-hardware', title: 'Ir a Diagnóstico PC', hint: 'Vista', run: () => setActiveView('hardware') },
+      { id: 'view-settings', title: 'Ir a Ajustes y Cuenta Google', hint: 'Vista', run: () => setActiveView('settings') },
+      {
+        id: 'act-remote-console',
+        title: 'Consola Remota: Elegir PC y enviar CMD / PowerShell',
+        hint: 'Acción',
+        run: () => {
+          setActiveView('fleet-tower');
+          setTimeout(() => {
+            els.remoteConsoleCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            els.remoteScriptTargetSelect?.focus();
+          }, 80);
+        },
+      },
+      {
+        id: 'act-mount-all',
+        title: 'Montar todos los discos de red (Auto LAN / Tailscale / Anti-SMB)',
+        hint: 'Discos',
+        run: async () => {
+          const res = await window.letopBridge?.mountAllCloudShares?.();
+          showToast(res?.message || 'Montaje ejecutado.', res?.ok ? 'success' : 'info');
+          await refreshNetworkOverview();
+        },
+      },
+      {
+        id: 'act-mount-rclone',
+        title: 'Montar disco virtual vía Rclone Anti-SMB (auto-letra)',
+        hint: 'Discos',
+        run: async () => {
+          const res = await window.letopBridge?.mountRcloneDrive?.({});
+          showToast(res?.message || 'Operación completada.', res?.ok ? 'success' : 'error');
+          await refreshNetworkOverview();
+        },
+      },
+      {
+        id: 'act-toggle-gateway',
+        title: 'Activar / alternar Gateway Anti-SMB en esta PC',
+        hint: 'Red',
+        run: async () => {
+          setActiveView('network');
+          els.toggleGatewayBtn?.click();
+        },
+      },
+      {
+        id: 'act-shortcut-folder',
+        title: 'Abrir carpeta sin letra (VisualCorp-Discos)',
+        hint: 'Discos',
+        run: () => window.letopBridge?.openShortcutFolder?.(),
+      },
+      {
+        id: 'act-art-cache',
+        title: 'Limpiar caché local de miniaturas WebP',
+        hint: 'Artes',
+        run: () => {
+          setActiveView('art-queue');
+          setTimeout(() => document.getElementById('openArtCacheModalBtn')?.click(), 80);
+        },
+      },
+      {
+        id: 'act-restart-update',
+        title: 'Reiniciar y buscar actualización (Visual Corp Control)',
+        hint: 'Sistema',
+        run: () => els.sidebarRestartUpdateBtn?.click(),
+      },
+    ];
+    return items;
+  }
+
+  function renderCommandPaletteList(filter = '') {
+    if (!els.commandPaletteList) return;
+    const q = String(filter || '').trim().toLowerCase();
+    const all = getCommandPaletteItems();
+    cmdPaletteFiltered = q
+      ? all.filter((it) => `${it.title} ${it.hint}`.toLowerCase().includes(q))
+      : all;
+    if (cmdPaletteSelectedIdx >= cmdPaletteFiltered.length) cmdPaletteSelectedIdx = 0;
+
+    if (!cmdPaletteFiltered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = 'Sin comandos coincidentes.';
+      els.commandPaletteList.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    cmdPaletteFiltered.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cmd-palette-item${idx === cmdPaletteSelectedIdx ? ' is-active' : ''}`;
+      const label = document.createElement('span');
+      label.textContent = item.title;
+      const hint = document.createElement('small');
+      hint.textContent = item.hint;
+      btn.append(label, hint);
+      btn.addEventListener('click', () => {
+        closeCommandPalette();
+        void item.run();
+      });
+      frag.appendChild(btn);
+    });
+    els.commandPaletteList.replaceChildren(frag);
+  }
+
+  function openCommandPalette() {
+    if (!els.commandPaletteModal) return;
+    cmdPaletteSelectedIdx = 0;
+    if (els.commandPaletteInput) els.commandPaletteInput.value = '';
+    els.commandPaletteModal.classList.remove('hidden');
+    renderCommandPaletteList('');
+    setTimeout(() => els.commandPaletteInput?.focus(), 20);
+  }
+
+  function closeCommandPalette() {
+    els.commandPaletteModal?.classList.add('hidden');
+  }
+
+  els.openCommandPaletteBtn?.addEventListener('click', openCommandPalette);
+  els.closeCommandPaletteBtn?.addEventListener('click', closeCommandPalette);
+  els.commandPaletteModal?.addEventListener('click', (ev) => {
+    if (ev.target === els.commandPaletteModal) closeCommandPalette();
+  });
+  els.commandPaletteInput?.addEventListener('input', (ev) => {
+    cmdPaletteSelectedIdx = 0;
+    renderCommandPaletteList(ev.target.value || '');
+  });
+  els.commandPaletteInput?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown' && cmdPaletteFiltered.length) {
+      ev.preventDefault();
+      cmdPaletteSelectedIdx = (cmdPaletteSelectedIdx + 1) % cmdPaletteFiltered.length;
+      renderCommandPaletteList(els.commandPaletteInput.value || '');
+    } else if (ev.key === 'ArrowUp' && cmdPaletteFiltered.length) {
+      ev.preventDefault();
+      cmdPaletteSelectedIdx = (cmdPaletteSelectedIdx - 1 + cmdPaletteFiltered.length) % cmdPaletteFiltered.length;
+      renderCommandPaletteList(els.commandPaletteInput.value || '');
+    } else if (ev.key === 'Enter' && cmdPaletteFiltered[cmdPaletteSelectedIdx]) {
+      ev.preventDefault();
+      const chosen = cmdPaletteFiltered[cmdPaletteSelectedIdx];
+      closeCommandPalette();
+      void chosen.run();
+    }
+  });
 
   init();
 })();

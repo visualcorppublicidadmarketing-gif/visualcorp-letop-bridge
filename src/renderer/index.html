@@ -30,6 +30,10 @@
             <span id="versionPill" class="pill pill-mono">v2.5.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
+          <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
+            <span>Comandos rápidos</span>
+            <kbd class="cmdk-kbd">Ctrl+K</kbd>
+          </button>
         </div>
 
         <div id="sidebarViewModeWrap" class="sidebar-printer-box">
@@ -691,6 +695,9 @@
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="smbWin11">SMB Win11 + Montar W:</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="spooler">Reiniciar Spooler</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="procs">Top Procesos CPU/RAM</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="toast">Aviso en pantalla</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="ramClean">Liberar RAM + Caché</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-remote-preset="forceUpdate">Forzar update Control</button>
                 </div>
 
                 <div class="form-row-inline">
@@ -2094,11 +2101,29 @@
                 <div>
                   <label for="shareLocalLetterSelect" class="field-label">Letra sugerida</label>
                   <select id="shareLocalLetterSelect" class="input">
-                    <option value="W:">W:</option>
                     <option value="Z:">Z:</option>
                     <option value="Y:">Y:</option>
                     <option value="X:">X:</option>
+                    <option value="W:" selected>W:</option>
                     <option value="V:">V:</option>
+                    <option value="U:">U:</option>
+                    <option value="T:">T:</option>
+                    <option value="S:">S:</option>
+                    <option value="R:">R:</option>
+                    <option value="Q:">Q:</option>
+                    <option value="P:">P:</option>
+                    <option value="O:">O:</option>
+                    <option value="N:">N:</option>
+                    <option value="M:">M:</option>
+                    <option value="L:">L:</option>
+                    <option value="K:">K:</option>
+                    <option value="J:">J:</option>
+                    <option value="I:">I:</option>
+                    <option value="H:">H:</option>
+                    <option value="G:">G:</option>
+                    <option value="F:">F:</option>
+                    <option value="E:">E:</option>
+                    <option value="D:">D:</option>
                   </select>
                 </div>
               </div>
@@ -2180,6 +2205,7 @@
                   <option value="G:">G:</option>
                   <option value="F:">F:</option>
                   <option value="E:">E:</option>
+                  <option value="D:">D:</option>
                   <option value="UNC">Sin letra (Acceso directo)</option>
                 </select>
               </div>
@@ -3152,6 +3178,17 @@
           <button id="declineRemoteScriptBtn" type="button" class="btn btn-danger btn-sm">Rechazar</button>
           <button id="acceptRemoteScriptBtn" type="button" class="btn btn-primary btn-sm">Ejecutar ahora</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Paleta de Comandos Rápidos (Ctrl+K) -->
+    <div id="commandPaletteModal" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-label="Paleta de Comandos Rápidos">
+      <div class="modal-card cmd-palette-card glass-card">
+        <div class="cmd-palette-head">
+          <input id="commandPaletteInput" type="search" class="input" placeholder="Buscar acción, vista o disco (ej. montar, consola, artes, gateway)..." autocomplete="off" />
+          <button id="closeCommandPaletteBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Esc</button>
+        </div>
+        <div id="commandPaletteList" class="cmd-palette-list"></div>
       </div>
     </div>
 
