@@ -1493,7 +1493,7 @@ async function mountNativeWebDavDrive({
 
   let targetLetter = requestedLetter;
   let reassignedLetter = false;
-  if (usedLetters.has(requestedLetter) || fs.existsSync(`${requestedLetter}\\`)) {
+  if (usedLetters.has(requestedLetter)) {
     if (!allowAutoLetter) {
       return {
         ok: false,
@@ -1531,7 +1531,8 @@ async function mountNativeWebDavDrive({
         env: { ...process.env, VC_WEBDAV_TOKEN: cleanToken },
       }
     );
-    const ready = fs.existsSync(`${targetLetter}\\`);
+    const afterLetters = await getUsedDriveLettersFromSystem().catch(() => new Set());
+    const ready = afterLetters.has(targetLetter);
     if (!ready) {
       return {
         ok: false,

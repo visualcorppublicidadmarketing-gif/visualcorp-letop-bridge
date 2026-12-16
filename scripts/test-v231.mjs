@@ -46,6 +46,10 @@ const {
   listPcDirectory,
   getPcFilePreview,
 } = require('../src/remote-pc-explorer');
+const {
+  HotFolderWatcher,
+  syncBackupFolderIncrementalAsync,
+} = require('../src/hotfolders');
 
 test('v2.31.0 approved packages include winfsp and rclone for Anti-SMB mount', () => {
   const winfsp = resolveApprovedPackage('winfsp');
@@ -716,5 +720,88 @@ test('v2.33.1 non-blocking Art Queue batch URL signing, async RIP disk scanner &
     assert.ok(disk.entries.some((e) => e.fileName === 'lona_async.prn'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v2.33.2 async hotfolders, non-blocking drive mounts, hardened gateway paths/streams, prompt replay & HTML escaping', async () => {
+  assert.equal(isProtectedSystemPath('C:\\Users\\PERSONAL\\AppData\\Roaming\\visualcorp-letop-bridge\\auth.sealed'), true);
+  assert.equal(isProtectedSystemPath('C:\\Users\\PERSONAL\\.ssh\\id_rsa'), true);
+  assert.equal(isProtectedSystemPath('C:\\Users\\PERSONAL\\.gnupg\\secring.gpg'), true);
+  assert.equal(isProtectedSystemPath('C:\\Users\\PERSONAL\\.aws\\credentials'), true);
+  assert.equal(isProtectedSystemPath('C:\\Users\\PERSONAL\\Desktop\\arte.tif'), false);
+
+  const gwSrc = fs.readFileSync(path.join(ROOT, 'src', 'remote-file-gateway.js'), 'utf8');
+  assert.match(gwSrc, /function pipeFileToResponse/);
+  assert.match(gwSrc, /MAX_UPLOAD_BYTES/);
+  assert.doesNotMatch(gwSrc, /fs\.createReadStream\([^)]+\)\.pipe\(/);
+
+  const rcloneSrc = fs.readFileSync(path.join(ROOT, 'src', 'rclone-mount.js'), 'utf8');
+  assert.doesNotMatch(rcloneSrc, /async function mountDrive[\s\S]{0,1800}fs\.existsSync/);
+
+  const netSrc = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
+  assert.doesNotMatch(netSrc, /async function mountNativeWebDavDrive[\s\S]{0,2200}fs\.existsSync/);
+
+  const hfSrc = fs.readFileSync(path.join(ROOT, 'src', 'hotfolders.js'), 'utf8');
+  assert.match(hfSrc, /async pollOnceAsync\(/);
+  assert.equal(typeof syncBackupFolderIncrementalAsync, 'function');
+  assert.equal(typeof HotFolderWatcher.prototype.pollOnceAsync, 'function');
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /function replayPendingUserPromptScripts/);
+  assert.match(mainSrc, /syncBackupFolderIncrementalAsync/);
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(appSrc, /els\.artExplorerPreviewBox\.innerHTML\s*=\s*`<span class="meta-muted">\$\{escapeHtml\(/);
+  assert.match(appSrc, /els\.artExplorerBody\.innerHTML\s*=\s*`<div class="empty-box">\$\{escapeHtml\(res\?\.message/);
+  assert.match(appSrc, /els\.artExplorerBody\.innerHTML\s*=\s*`<div class="empty-box">\$\{escapeHtml\(err\?\.message/);
+  assert.match(appSrc, /els\.artExplorerMoveFolderList\.innerHTML\s*=\s*`<div class="empty-box">\$\{escapeHtml\(/);
+  assert.match(appSrc, /els\.detectRipResultsBox\.innerHTML\s*=\s*`<div class="empty-box">\$\{escapeHtml\(/);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-v2332-'));
+  try {
+    const allowedSrc = path.join(tmpRoot, 'Backup', 'Src');
+    const allowedDst = path.join(tmpRoot, 'Backup', 'Dst');
+    fs.mkdirSync(allowedSrc, { recursive: true });
+    fs.writeFileSync(path.join(allowedSrc, 'job_01.tif'), 'tiff-bytes', 'utf8');
+    const syncRes = await syncBackupFolderIncrementalAsync(allowedSrc, allowedDst);
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.copiedCount, 1);
+    assert.equal(fs.readFileSync(path.join(allowedDst, 'job_01.tif'), 'utf8'), 'tiff-bytes');
+
+    const gw = createRemoteFileGateway({
+      getBaseDir: () => allowedSrc,
+      getToken: () => 'v2332-test-token-123456',
+      isPcExplorerAllowed: () => true,
+      port: 0,
+      host: '127.0.0.1',
+    });
+    const started = await gw.start(0);
+    assert.equal(started.ok, true);
+    try {
+      const baseUrl = `http://127.0.0.1:${started.port}`;
+      const authHeaders = { Authorization: 'Bearer v2332-test-token-123456' };
+
+      const dlProtected = await fetch(
+        `${baseUrl}/api/pc-fs/download?filePath=${encodeURIComponent('C:\\Users\\PERSONAL\\AppData\\Roaming\\visualcorp-letop-bridge\\auth.sealed')}`,
+        { headers: authHeaders }
+      );
+      assert.equal(dlProtected.status, 403);
+
+      const bigUpload = await fetch(
+        `${baseUrl}/api/pc-fs/upload?destDir=${encodeURIComponent(allowedDst)}&fileName=huge.bin`,
+        {
+          method: 'PUT',
+          headers: { ...authHeaders, 'Content-Length': String(3 * 1024 * 1024 * 1024) },
+          body: 'abc',
+        }
+      ).catch(() => null);
+      if (bigUpload) {
+        assert.equal(bigUpload.status, 413);
+      }
+    } finally {
+      await gw.stop();
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

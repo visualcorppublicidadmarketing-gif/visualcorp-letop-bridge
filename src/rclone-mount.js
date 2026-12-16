@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { getUsedDriveLettersFromSystem } = require('./network-drives');
 
 const execFileAsync = promisify(execFile);
 
@@ -187,14 +188,18 @@ function createRcloneMountManager({
 
     let targetLetter = cleanLetter;
     let reassigned = false;
-    if (fs.existsSync(`${cleanLetter}\\`)) {
+    const usedLetters = await getUsedDriveLettersFromSystem().catch(() => new Set());
+    if (usedLetters.has(cleanLetter)) {
       if (!allowAutoLetter) {
         return {
           ok: false,
           message: `La letra ${cleanLetter} ya está ocupada en Windows (probablemente montada por SMB). Desmóntala primero o usa una letra libre.`,
         };
       }
-      const pick = findAvailableDriveLetter(cleanLetter);
+      const pick = findAvailableDriveLetter(
+        cleanLetter,
+        (driveRoot) => usedLetters.has(String(driveRoot || '').slice(0, 2).toUpperCase())
+      );
       if (!pick.letter) {
         return {
           ok: false,
@@ -251,46 +256,57 @@ function createRcloneMountManager({
       });
 
       const startedAt = Date.now();
-      const pollReady = setInterval(() => {
+      let checking = false;
+      const pollReady = setInterval(async () => {
         if (settled) {
           clearInterval(pollReady);
           return;
         }
-        const driveRoot = `${targetLetter}\\`;
-        if (fs.existsSync(driveRoot)) {
-          clearInterval(pollReady);
-          settled = true;
-          activeMounts.set(targetLetter, {
-            child,
-            driveLetter: targetLetter,
-            webdavUrl: cleanUrl,
-            volumeName,
-            mountedAt: new Date().toISOString(),
-          });
-          appendLog('info', `Disco virtual ${targetLetter} montado vía Rclone Anti-SMB (${cleanUrl}).`);
-          resolve({
-            ok: true,
-            letter: targetLetter,
-            reassigned,
-            requestedLetter: cleanLetter,
-            mode: 'rclone_webdav',
-            message: reassigned
-              ? `Disco virtual ${targetLetter} montado en modo Anti-SMB (Rclone/WebDAV) porque ${cleanLetter} ya estaba ocupado en Windows.`
-              : `Disco virtual ${targetLetter} montado en modo Anti-SMB (Rclone/WebDAV).`,
-          });
-          return;
-        }
-        if (Date.now() - startedAt > 9000) {
-          clearInterval(pollReady);
-          settled = true;
-          try {
-            child.kill();
-          } catch {}
-          activeMounts.delete(targetLetter);
-          resolve({
-            ok: false,
-            message: formatRcloneError(errBuf, targetLetter) || `Tiempo agotado esperando que aparezca la unidad ${targetLetter}.`,
-          });
+        if (checking) return;
+        checking = true;
+        try {
+          const lettersNow = await getUsedDriveLettersFromSystem().catch(() => new Set());
+          if (settled) {
+            clearInterval(pollReady);
+            return;
+          }
+          if (lettersNow.has(targetLetter)) {
+            clearInterval(pollReady);
+            settled = true;
+            activeMounts.set(targetLetter, {
+              child,
+              driveLetter: targetLetter,
+              webdavUrl: cleanUrl,
+              volumeName,
+              mountedAt: new Date().toISOString(),
+            });
+            appendLog('info', `Disco virtual ${targetLetter} montado vía Rclone Anti-SMB (${cleanUrl}).`);
+            resolve({
+              ok: true,
+              letter: targetLetter,
+              reassigned,
+              requestedLetter: cleanLetter,
+              mode: 'rclone_webdav',
+              message: reassigned
+                ? `Disco virtual ${targetLetter} montado en modo Anti-SMB (Rclone/WebDAV) porque ${cleanLetter} ya estaba ocupado en Windows.`
+                : `Disco virtual ${targetLetter} montado en modo Anti-SMB (Rclone/WebDAV).`,
+            });
+            return;
+          }
+          if (Date.now() - startedAt > 9000) {
+            clearInterval(pollReady);
+            settled = true;
+            try {
+              child.kill();
+            } catch {}
+            activeMounts.delete(targetLetter);
+            resolve({
+              ok: false,
+              message: formatRcloneError(errBuf, targetLetter) || `Tiempo agotado esperando que aparezca la unidad ${targetLetter}.`,
+            });
+          }
+        } finally {
+          checking = false;
         }
       }, 300);
     });

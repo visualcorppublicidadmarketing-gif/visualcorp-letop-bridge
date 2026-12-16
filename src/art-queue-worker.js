@@ -92,6 +92,16 @@ function getElectronNativeImage() {
   return null;
 }
 
+async function pathExistsAsync(targetPath) {
+  if (!targetPath) return false;
+  try {
+    await fs.promises.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isFileReadableNow(filePath) {
   try {
     const fd = fs.openSync(filePath, 'r');
@@ -1698,7 +1708,7 @@ function createArtQueueService({
   }
 
   async function uploadThumbWithFallback(sb, storagePath, filePath, contentType) {
-    const fileBuffer = fs.readFileSync(filePath);
+    const fileBuffer = await fs.promises.readFile(filePath);
     const { error: upErr } = await sb.storage
       .from('art-queue-thumbs')
       .upload(storagePath, fileBuffer, { contentType, upsert: true });
@@ -1723,7 +1733,7 @@ function createArtQueueService({
     if (workerBusy) return false;
     const cfg = getConfig?.() || {};
     if (cfg.artQueueWorkerEnabled === false) return false;
-    if (!cfg.artQueueDirPath || !fs.existsSync(cfg.artQueueDirPath)) return false;
+    if (!cfg.artQueueDirPath || !(await pathExistsAsync(cfg.artQueueDirPath))) return false;
 
     const sb = getSupabaseClient?.();
     const { organizationId, branchId, deviceId } = getDeviceIds?.() || {};
@@ -1774,11 +1784,11 @@ function createArtQueueService({
         return true;
       }
       let sourcePath = path.join(cfg.artQueueDirPath, job.file_name);
-      if (!fs.existsSync(sourcePath) && job.printed_folder) {
+      if (!(await pathExistsAsync(sourcePath)) && job.printed_folder) {
         const subCandidate = path.join(cfg.artQueueDirPath, job.printed_folder, job.file_name);
-        if (fs.existsSync(subCandidate)) sourcePath = subCandidate;
+        if (await pathExistsAsync(subCandidate)) sourcePath = subCandidate;
       }
-      if (!fs.existsSync(sourcePath)) {
+      if (!(await pathExistsAsync(sourcePath))) {
         await sb
           .from('fleet_art_queue')
           .update({
@@ -1798,7 +1808,7 @@ function createArtQueueService({
       let uploadedPath = null;
       let thumbBytes = null;
       let uploadErrorMsg = '';
-      if (thumbRes.ok && thumbRes.path && fs.existsSync(thumbRes.path)) {
+      if (thumbRes.ok && thumbRes.path && (await pathExistsAsync(thumbRes.path))) {
         const localMatch = localItemsByKey.get(job.file_key);
         if (localMatch) {
           localMatch.localThumbPath = thumbRes.path;

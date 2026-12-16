@@ -66,6 +66,21 @@ function isProtectedSystemPath(targetPath) {
 
   if (lower.startsWith('c:\\windows\\') || lower === 'c:\\windows') return true;
   if (/^[a-z]:\\users\\[^\\]+$/i.test(lower)) return true;
+
+  const sensitiveSubstrings = [
+    '\\appdata\\roaming\\visualcorp-letop-bridge',
+    '\\appdata\\local\\visualcorp-letop-bridge',
+    '\\appdata\\roaming\\microsoft\\protect',
+    '\\appdata\\roaming\\microsoft\\credentials',
+    '\\appdata\\local\\microsoft\\credentials',
+    'c:\\programdata\\microsoft\\crypto',
+  ];
+  if (
+    sensitiveSubstrings.some((seg) => lower === seg || lower.includes(`${seg}\\`) || lower.endsWith(seg))
+  ) {
+    return true;
+  }
+  if (/(?:^|\\)\.(?:ssh|gnupg|aws)(?:\\|$)/.test(lower)) return true;
   return false;
 }
 
@@ -254,6 +269,9 @@ async function listPcDirectory({
 async function getPcFilePreview({ filePath, maxWidth = 480 } = {}) {
   const resolved = normalizeWinPath(filePath);
   if (!resolved) return { ok: false, message: 'Ruta de archivo vacía.' };
+  if (isProtectedSystemPath(resolved)) {
+    return { ok: false, message: 'Ruta protegida del sistema o credenciales.' };
+  }
   let st;
   try {
     st = await fs.promises.stat(resolved);

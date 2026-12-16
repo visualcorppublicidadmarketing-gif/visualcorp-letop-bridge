@@ -7282,7 +7282,7 @@
       img.alt = entry.name;
       els.artExplorerPreviewBox.replaceChildren(img);
     } else {
-      els.artExplorerPreviewBox.innerHTML = `<span class="meta-muted">${res?.message || 'Sin vista previa disponible.'}</span>`;
+      els.artExplorerPreviewBox.innerHTML = `<span class="meta-muted">${escapeHtml(res?.message || 'Sin vista previa disponible.')}</span>`;
     }
   }
 
@@ -7598,7 +7598,7 @@
       });
       if (!res?.ok) {
         if (els.artExplorerBody) {
-          els.artExplorerBody.innerHTML = `<div class="empty-box">${res?.message || 'No se pudo abrir la carpeta.'}</div>`;
+          els.artExplorerBody.innerHTML = `<div class="empty-box">${escapeHtml(res?.message || 'No se pudo abrir la carpeta.')}</div>`;
         }
         return;
       }
@@ -7634,7 +7634,7 @@
       renderArtExplorer();
     } catch (err) {
       if (els.artExplorerBody) {
-        els.artExplorerBody.innerHTML = `<div class="empty-box">${err?.message || 'Error leyendo carpeta.'}</div>`;
+        els.artExplorerBody.innerHTML = `<div class="empty-box">${escapeHtml(err?.message || 'Error leyendo carpeta.')}</div>`;
       }
     } finally {
       artExplorerState.loading = false;
@@ -7749,7 +7749,7 @@
       sourceMode: artExplorerState.sourceMode,
     });
     if (!res?.ok) {
-      els.artExplorerMoveFolderList.innerHTML = `<div class="empty-box">${res?.message || 'Error leyendo carpetas.'}</div>`;
+      els.artExplorerMoveFolderList.innerHTML = `<div class="empty-box">${escapeHtml(res?.message || 'Error leyendo carpetas.')}</div>`;
       return;
     }
     const dirs = (res.entries || []).filter((e) => e.isDir);
@@ -10296,7 +10296,7 @@
         const res = await window.letopBridge.detectRipWindows();
         const list = Array.isArray(res?.candidates) ? res.candidates : [];
         if (!res?.ok || !list.length) {
-          els.detectRipResultsBox.innerHTML = `<div class="empty-box">${res?.message || 'No se detectaron ventanas RIP abiertas. Abre PrintExp, LETOP o Maintop y vuelve a intentar.'}</div>`;
+          els.detectRipResultsBox.innerHTML = `<div class="empty-box">${escapeHtml(res?.message || 'No se detectaron ventanas RIP abiertas. Abre PrintExp, LETOP o Maintop y vuelve a intentar.')}</div>`;
           return;
         }
         const frag = document.createDocumentFragment();

@@ -101,6 +101,7 @@ const {
   scanStaleRipFiles,
   cleanStaleRipFiles,
   syncBackupFolderIncremental,
+  syncBackupFolderIncrementalAsync,
   listRecentShareFiles,
 } = require('./hotfolders');
 const {
@@ -1613,6 +1614,30 @@ function bootstrap() {
   let pendingRestartWhenUpToDate = false;
   let updateRetryTimer = null;
   const pendingUserPromptScripts = new Map();
+
+  function buildRemoteScriptPromptPayload(script) {
+    return {
+      id: script.id,
+      title: script.title,
+      shell: script.shell,
+      scriptBody: script.scriptBody,
+      requestedByName: script.requestedByName || 'Administrador',
+      requestedByEmail: script.requestedByEmail || '',
+      createdAt: script.createdAt,
+    };
+  }
+
+  function replayPendingUserPromptScripts() {
+    if (!pendingUserPromptScripts.size) return;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    for (const script of pendingUserPromptScripts.values()) {
+      try {
+        mainWindow.webContents.send('bridge:remote-script-prompt', buildRemoteScriptPromptPayload(script));
+      } catch {
+        // Ignore send errors while window is closing/reloading
+      }
+    }
+  }
 
   const processedCommandIds = new Set();
   const logs = [];
@@ -8909,12 +8934,18 @@ function bootstrap() {
       isWindowHiddenOrMinimized = false;
       if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(false);
       emitState({ immediate: true });
+      replayPendingUserPromptScripts();
     });
 
     mainWindow.on('restore', () => {
       isWindowHiddenOrMinimized = false;
       if (artQueueService?.setBackgroundMode) artQueueService.setBackgroundMode(false);
       emitState({ immediate: true });
+      replayPendingUserPromptScripts();
+    });
+
+    mainWindow.webContents.on('did-finish-load', () => {
+      replayPendingUserPromptScripts();
     });
 
     mainWindow.on('hide', () => {
@@ -11943,7 +11974,7 @@ function bootstrap() {
     ipcMain.handle('bridge:backup-design-folder', async (_event, payload = {}) => {
       try {
         const src = payload && typeof payload === 'object' ? payload : {};
-        const res = syncBackupFolderIncremental(src.sourceDir, src.destDir);
+        const res = await syncBackupFolderIncrementalAsync(src.sourceDir, src.destDir);
         appendLog(res.ok ? 'info' : 'warn', res.message);
         recordAudit({
           action: 'backup_design_folder',
@@ -12552,7 +12583,7 @@ function bootstrap() {
         ? String(preferredMode).toLowerCase()
         : (config.artExplorerMode || 'auto');
       const baseDir = getArtExplorerBaseDir();
-      const localAvailable = Boolean(baseDir && fs.existsSync(baseDir));
+      const localAvailable = Boolean(baseDir && (await fs.promises.access(baseDir).then(() => true, () => false)));
 
       if (modePref === 'local') {
         return { mode: 'local', baseDir, localAvailable };
@@ -15136,24 +15167,25 @@ function bootstrap() {
 
       if (script.executionMode === 'user_prompt') {
         pendingUserPromptScripts.set(script.id, script);
-        const promptPayload = {
-          id: script.id,
-          title: script.title,
-          shell: script.shell,
-          scriptBody: script.scriptBody,
-          requestedByName: script.requestedByName || 'Administrador',
-          requestedByEmail: script.requestedByEmail || '',
-          createdAt: script.createdAt,
-        };
+        const promptPayload = buildRemoteScriptPromptPayload(script);
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('bridge:remote-script-prompt', promptPayload);
         }
         if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
           try {
-            new Notification({
+            const notif = new Notification({
               title: 'Visual Corp · Script pendiente de tu aprobación',
               body: `${promptPayload.requestedByName} envió "${promptPayload.title}"`,
-            }).show();
+            });
+            notif.on('click', () => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                if (mainWindow.isMinimized()) mainWindow.restore();
+                mainWindow.show();
+                mainWindow.focus();
+                replayPendingUserPromptScripts();
+              }
+            });
+            notif.show();
           } catch {
             // Ignore notification errors
           }

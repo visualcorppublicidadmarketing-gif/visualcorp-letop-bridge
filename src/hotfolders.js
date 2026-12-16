@@ -62,29 +62,56 @@ class HotFolderWatcher {
     this.timer = null;
     this.knownByFolder = new Map();
     this.folders = [];
+    this._polling = false;
+    this._configEpoch = 0;
   }
 
   configure(foldersList = []) {
     this.stop();
+    this._configEpoch += 1;
+    const epoch = this._configEpoch;
     this.folders = sanitizeHotFolders(foldersList).filter((f) => f.enabled);
     this.knownByFolder.clear();
     if (!this.folders.length) return;
 
-    // Seed existing files without emitting notifications for old files
-    for (const folder of this.folders) {
-      this.knownByFolder.set(folder.dirPath, this.#scanDirNames(folder.dirPath));
-    }
+    // Seed existing files asynchronously without blocking the Electron main thread on SMB shares
+    void this.#seedInitialAsync(epoch);
 
     this.timer = setInterval(() => {
-      this.pollOnce();
+      void this.pollOnceAsync();
     }, 5000);
   }
 
+  async #seedInitialAsync(epoch) {
+    for (const folder of this.folders) {
+      if (epoch !== this._configEpoch) return;
+      const names = await this.#scanDirNamesAsync(folder.dirPath);
+      if (epoch !== this._configEpoch) return;
+      this.knownByFolder.set(folder.dirPath, names);
+    }
+  }
+
   stop() {
+    this._configEpoch += 1;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  async #scanDirNamesAsync(dirPath) {
+    const set = new Set();
+    try {
+      const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() && isPrintDesignFile(entry.name)) {
+          set.add(entry.name);
+        }
+      }
+    } catch {
+      // Ignore unreadable network share temporarily offline
+    }
+    return set;
   }
 
   #scanDirNames(dirPath) {
@@ -101,6 +128,47 @@ class HotFolderWatcher {
       // Ignore unreadable network share temporarily offline
     }
     return set;
+  }
+
+  async pollOnceAsync() {
+    if (this._polling) return;
+    this._polling = true;
+    const epoch = this._configEpoch;
+    try {
+      for (const folder of this.folders) {
+        if (epoch !== this._configEpoch) return;
+        const prev = this.knownByFolder.get(folder.dirPath) || new Set();
+        const current = await this.#scanDirNamesAsync(folder.dirPath);
+        if (epoch !== this._configEpoch) return;
+        this.knownByFolder.set(folder.dirPath, current);
+
+        for (const fileName of current) {
+          if (prev.has(fileName)) continue;
+          const fullPath = path.join(folder.dirPath, fileName);
+          let sizeBytes = 0;
+          try {
+            const stat = await fs.promises.stat(fullPath);
+            sizeBytes = Number(stat.size || 0);
+          } catch {
+            sizeBytes = 0;
+          }
+          try {
+            this.onNewFile({
+              folderId: folder.id,
+              folderLabel: folder.label,
+              dirPath: folder.dirPath,
+              fileName,
+              fileExt: path.extname(fileName).toLowerCase(),
+              fileSizeBytes: sizeBytes,
+            });
+          } catch {
+            // Ignore callback error
+          }
+        }
+      }
+    } finally {
+      this._polling = false;
+    }
   }
 
   pollOnce() {
@@ -299,6 +367,60 @@ function syncBackupFolderIncremental(sourceDir, destDir) {
   };
 }
 
+async function syncBackupFolderIncrementalAsync(sourceDir, destDir) {
+  if (!isSafeMaintenanceDir(sourceDir) || !isSafeMaintenanceDir(destDir)) {
+    return { ok: false, copiedCount: 0, skippedCount: 0, copiedMb: 0, message: 'Ruta de origen o destino no permitida.' };
+  }
+  const srcResolved = path.resolve(sourceDir);
+  const dstResolved = path.resolve(destDir);
+  if (srcResolved.toLowerCase() === dstResolved.toLowerCase()) {
+    return { ok: false, copiedCount: 0, skippedCount: 0, copiedMb: 0, message: 'Origen y destino no pueden ser iguales.' };
+  }
+  const srcExists = await fs.promises.access(srcResolved).then(() => true, () => false);
+  if (!srcExists) {
+    return { ok: false, copiedCount: 0, skippedCount: 0, copiedMb: 0, message: 'La carpeta de origen no existe.' };
+  }
+  await fs.promises.mkdir(dstResolved, { recursive: true });
+
+  let copiedCount = 0;
+  let skippedCount = 0;
+  let copiedBytes = 0;
+  const entries = await fs.promises.readdir(srcResolved, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (entry.name.startsWith('.') || entry.name.startsWith('~$')) continue;
+    const srcFile = path.join(srcResolved, entry.name);
+    const dstFile = path.join(dstResolved, entry.name);
+    try {
+      const srcStat = await fs.promises.stat(srcFile);
+      let needsCopy = true;
+      const dstStat = await fs.promises.stat(dstFile).catch(() => null);
+      if (dstStat && dstStat.size === srcStat.size && Math.abs(dstStat.mtimeMs - srcStat.mtimeMs) < 2000) {
+        needsCopy = false;
+      }
+      if (needsCopy) {
+        await fs.promises.copyFile(srcFile, dstFile);
+        copiedCount += 1;
+        copiedBytes += Number(srcStat.size || 0);
+      } else {
+        skippedCount += 1;
+      }
+    } catch {
+      // Skip locked or unreadable file
+    }
+    if (copiedCount + skippedCount >= 500) break;
+  }
+
+  const copiedMb = Math.round((copiedBytes / (1024 * 1024)) * 10) / 10;
+  return {
+    ok: true,
+    copiedCount,
+    skippedCount,
+    copiedMb,
+    message: `Respaldo incremental completado: ${copiedCount} copiados (${copiedMb} MB), ${skippedCount} sin cambios.`,
+  };
+}
+
 function extractMeasureFromFilename(filename) {
   const match = String(filename || '').match(
     /(?:^|[^0-9])(\d{1,4}(?:[.,]\d{1,2})?)\s*[xX×]\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(cm|mm|m)?(?:[^A-Za-z0-9]|$)/,
@@ -392,5 +514,6 @@ module.exports = {
   scanStaleRipFiles,
   cleanStaleRipFiles,
   syncBackupFolderIncremental,
+  syncBackupFolderIncrementalAsync,
   listRecentShareFiles,
 };

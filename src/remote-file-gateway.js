@@ -5,6 +5,7 @@ const http = require('node:http');
 const https = require('node:https');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { URL } = require('node:url');
 const {
@@ -34,6 +35,35 @@ const {
 
 const DEFAULT_GATEWAY_PORT = 17946;
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+
+function createByteLimitTransform(maxBytes = MAX_UPLOAD_BYTES) {
+  let received = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      if (received > maxBytes) {
+        callback(Object.assign(new Error('Archivo excede el límite máximo permitido.'), { statusCode: 413 }));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+}
+
+function pipeFileToResponse(filePath, res, streamOpts = undefined) {
+  const stream = fs.createReadStream(filePath, streamOpts);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(404);
+    }
+    res.destroy();
+  });
+  res.on('close', () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
+}
 
 function constantTimeTokenEquals(expectedToken, providedToken) {
   const exp = String(expectedToken || '');
@@ -281,7 +311,7 @@ function createRemoteFileGateway({
           res.end();
           return;
         }
-        fs.createReadStream(resolved.targetPath, { start, end }).pipe(res);
+        pipeFileToResponse(resolved.targetPath, res, { start, end });
         return;
       }
 
@@ -295,7 +325,7 @@ function createRemoteFileGateway({
         res.end();
         return;
       }
-      fs.createReadStream(resolved.targetPath).pipe(res);
+      pipeFileToResponse(resolved.targetPath, res);
       return;
     }
 
@@ -518,6 +548,10 @@ function createRemoteFileGateway({
             return;
           }
           const resolved = path.resolve(filePath);
+          if (isProtectedSystemPath(resolved)) {
+            sendJson(res, 403, { ok: false, message: 'Ruta protegida del sistema o credenciales.' });
+            return;
+          }
           const st = await fs.promises.stat(resolved).catch(() => null);
           if (!st || !st.isFile()) {
             sendJson(res, 404, { ok: false, message: 'Archivo no encontrado.' });
@@ -530,18 +564,22 @@ function createRemoteFileGateway({
             'Content-Length': Number(st.size || 0),
             'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
           });
-          fs.createReadStream(resolved).pipe(res);
+          pipeFileToResponse(resolved, res);
           return;
         }
         if (pathname === '/api/pc-fs/upload' && (req.method === 'PUT' || req.method === 'POST')) {
           const destDir = urlObj.searchParams.get('destDir') || '';
           const rawFileName = urlObj.searchParams.get('fileName') || '';
           const cleanName = sanitizePcEntryName(rawFileName);
-          if (!cleanName.ok || !destDir || isProtectedSystemPath(destDir)) {
+          const resolvedDir = destDir ? path.resolve(destDir) : '';
+          if (!cleanName.ok || !resolvedDir || isProtectedSystemPath(resolvedDir)) {
             sendJson(res, 400, { ok: false, message: cleanName.message || 'Carpeta destino inválida o protegida.' });
             return;
           }
-          const resolvedDir = path.resolve(destDir);
+          if (Number(req.headers['content-length']) > MAX_UPLOAD_BYTES) {
+            sendJson(res, 413, { ok: false, message: 'Archivo excede el límite máximo permitido (2 GB).' });
+            return;
+          }
           const stDir = await fs.promises.stat(resolvedDir).catch(() => null);
           if (!stDir || !stDir.isDirectory()) {
             sendJson(res, 404, { ok: false, message: 'Carpeta destino no encontrada.' });
@@ -550,14 +588,14 @@ function createRemoteFileGateway({
           const outPath = path.join(resolvedDir, cleanName.name);
           const tmpPath = `${outPath}.vc-pcupload-${Date.now()}`;
           try {
-            await pipeline(req, fs.createWriteStream(tmpPath));
+            await pipeline(req, createByteLimitTransform(MAX_UPLOAD_BYTES), fs.createWriteStream(tmpPath));
             await fs.promises.rename(tmpPath, outPath);
             const stOut = await fs.promises.stat(outPath);
             onPcExplorerAudit('upload', outPath);
             sendJson(res, 200, { ok: true, filePath: outPath, fileName: cleanName.name, sizeBytes: Number(stOut.size || 0) });
           } catch (err) {
             await fs.promises.unlink(tmpPath).catch(() => {});
-            sendJson(res, 500, { ok: false, message: err?.message || 'Error subiendo archivo.' });
+            sendJson(res, err?.statusCode === 413 ? 413 : 500, { ok: false, message: err?.message || 'Error subiendo archivo.' });
           }
           return;
         }
@@ -672,7 +710,7 @@ function createRemoteFileGateway({
           'Content-Length': Number(stat.size || 0),
           'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
         });
-        fs.createReadStream(resolved.targetPath).pipe(res);
+        pipeFileToResponse(resolved.targetPath, res);
         return;
       }
 
@@ -682,6 +720,10 @@ function createRemoteFileGateway({
         const cleanName = sanitizeEntryName(rawFileName, { isDir: false });
         if (!cleanName.ok) {
           sendJson(res, 400, cleanName);
+          return;
+        }
+        if (Number(req.headers['content-length']) > MAX_UPLOAD_BYTES) {
+          sendJson(res, 413, { ok: false, message: 'Archivo excede el límite máximo permitido (2 GB).' });
           return;
         }
         const dirRes = resolveExplorerPath(baseDir, destDirRelPath);
@@ -697,7 +739,7 @@ function createRemoteFileGateway({
         }
         const tmpPath = `${targetRes.targetPath}.vc-upload-${Date.now()}`;
         try {
-          await pipeline(req, fs.createWriteStream(tmpPath));
+          await pipeline(req, createByteLimitTransform(MAX_UPLOAD_BYTES), fs.createWriteStream(tmpPath));
           await fs.promises.rename(tmpPath, targetRes.targetPath);
           const st = await fs.promises.stat(targetRes.targetPath);
           sendJson(res, 200, {
@@ -708,7 +750,7 @@ function createRemoteFileGateway({
           });
         } catch (err) {
           await fs.promises.unlink(tmpPath).catch(() => {});
-          sendJson(res, 500, { ok: false, message: err?.message || 'Error subiendo archivo.' });
+          sendJson(res, err?.statusCode === 413 ? 413 : 500, { ok: false, message: err?.message || 'Error subiendo archivo.' });
         }
         return;
       }
@@ -949,7 +991,12 @@ function createRemoteExplorerClient({ baseUrl, token } = {}) {
       req.on('error', (err) => {
         resolve({ ok: false, message: err?.message || 'Error subiendo archivo.' });
       });
-      fs.createReadStream(localFilePath).pipe(req);
+      const rs = fs.createReadStream(localFilePath);
+      rs.on('error', (err) => {
+        req.destroy();
+        resolve({ ok: false, message: err?.message || 'Error leyendo archivo local.' });
+      });
+      rs.pipe(req);
     });
   }
 
@@ -1095,7 +1142,12 @@ function createRemotePcExplorerClient({ baseUrl, token } = {}) {
       req.on('error', (err) => {
         resolve({ ok: false, message: err?.message || 'Error subiendo archivo.' });
       });
-      fs.createReadStream(localFilePath).pipe(req);
+      const rs = fs.createReadStream(localFilePath);
+      rs.on('error', (err) => {
+        req.destroy();
+        resolve({ ok: false, message: err?.message || 'Error leyendo archivo local.' });
+      });
+      rs.pipe(req);
     });
   }
 
