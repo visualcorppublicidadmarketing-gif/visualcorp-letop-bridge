@@ -243,6 +243,13 @@
       <!-- Main Content Stage -->
       <main class="content-stage">
         <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+        <div id="remoteSessionBanner" class="alert-banner alert-amber hidden" role="status" aria-live="polite" style="margin-bottom: 10px;">
+          <div class="alert-copy">
+            <strong>Soporte / Explorador Remoto activo</strong>
+            <p id="remoteSessionText">Un administrador está revisando archivos de esta PC por red privada.</p>
+          </div>
+          <button id="disconnectRemoteSessionBtn" type="button" class="btn btn-danger btn-sm">Desconectar</button>
+        </div>
 
         <section id="view-marketing" class="view-pane" role="tabpanel" aria-label="Marketing y video">
           <header class="view-header"><div><h1>Marketing y video</h1><p class="view-subtitle">Salas, cámaras y pantallas con VDO.Ninja</p></div></header>
@@ -465,6 +472,11 @@
                 <input id="artQueueOnlyTodayCheckbox" type="checkbox" />
                 <span>Solo hoy</span>
               </label>
+              <label class="toggle-inline" title="Mostrar únicamente artes con advertencias de Preflight (RGB, DPI bajo o sin medida)">
+                <input id="artQueuePreflightOnlyToggle" type="checkbox" />
+                <span>Solo alertas Preflight</span>
+              </label>
+              <span id="artQueuePreflightSummary" class="pill pill-neutral">Preflight: 0 OK · 0 alertas</span>
             </div>
 
             <div id="artQueueGrid" class="art-queue-container">

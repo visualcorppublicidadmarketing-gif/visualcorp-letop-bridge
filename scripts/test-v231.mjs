@@ -9,7 +9,14 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 const { resolveApprovedPackage } = require('../src/approved-packages');
-const { createRemoteFileGateway, createRemoteExplorerClient, createRemotePcExplorerClient, constantTimeTokenEquals } = require('../src/remote-file-gateway');
+const {
+  createRemoteFileGateway,
+  createRemoteExplorerClient,
+  createRemotePcExplorerClient,
+  constantTimeTokenEquals,
+  isAllowedGatewayClientIp,
+} = require('../src/remote-file-gateway');
+const { createHealthTelemetryTracker } = require('../src/health-telemetry');
 const {
   normalizeDriveLetter,
   findAvailableDriveLetter,
@@ -39,6 +46,7 @@ const {
   matchPrnFilesToArts,
   computeMaterialWasteReport,
   extractCriticalRipAlerts,
+  buildRipOrderSyncProposals,
 } = require('../src/rip-intelligence');
 const { WORKER_PERFORMANCE_PROFILES, resolveWorkerProfile } = require('../src/art-queue-worker');
 const {
@@ -804,4 +812,80 @@ test('v2.33.2 async hotfolders, non-blocking drive mounts, hardened gateway path
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('v2.34.0 IP allowlist, health telemetry, utilityProcess worker, atomic release pipeline & RIP->POS sync proposals', () => {
+  assert.equal(isAllowedGatewayClientIp('127.0.0.1'), true);
+  assert.equal(isAllowedGatewayClientIp('::1'), true);
+  assert.equal(isAllowedGatewayClientIp('::ffff:100.101.73.61'), true);
+  assert.equal(isAllowedGatewayClientIp('100.64.0.1'), true);
+  assert.equal(isAllowedGatewayClientIp('192.168.1.20', { allowLan: true }), true);
+  assert.equal(isAllowedGatewayClientIp('192.168.1.20', { allowLan: false }), false);
+  assert.equal(isAllowedGatewayClientIp('8.8.8.8'), false);
+  assert.equal(isAllowedGatewayClientIp('203.0.113.10'), false);
+
+  const tracker = createHealthTelemetryTracker();
+  assert.equal(tracker.getSummary().status, 'healthy');
+  tracker.recordCrash('uncaughtException', new Error('fallo menor'));
+  tracker.recordUnresponsive();
+  tracker.recordSlowIpc('bridge:get-art-queue', 680);
+  const mid = tracker.getSummary();
+  assert.equal(mid.status, 'degraded');
+  assert.equal(mid.crashCount, 1);
+  assert.equal(mid.unresponsiveCount, 1);
+  assert.equal(mid.slowIpcCount, 1);
+  tracker.recordRenderGone('crashed');
+  assert.equal(tracker.getSummary().status, 'critical');
+
+  const proposals = buildRipOrderSyncProposals({
+    prnMatches: [
+      {
+        fileKey: 'fk-1',
+        fileName: 'VN VC-261216-AA11 LADRILLOS ELITE 300X150 2V.tif',
+        orderCode: 'VC-261216-AA11',
+        jobTitle: 'LADRILLOS ELITE',
+        materialCode: 'vn',
+        widthCm: 300,
+        heightCm: 150,
+        copies: 2,
+        ripPrnName: 'VC-261216-AA11 LADRILLOS ELITE.prn',
+        ripPrnModifiedAt: '2026-12-16T11:50:00Z',
+      },
+      {
+        fileKey: 'fk-2',
+        fileName: 'EC AMVAC LOGO 100X100 1V.tif',
+        orderCode: 'VC-261216-BB22',
+        jobTitle: 'AMVAC LOGO',
+        materialCode: 'ec',
+        widthCm: 100,
+        heightCm: 100,
+        copies: 1,
+        ripPrnName: 'AMVAC LOGO.prn',
+        ripPrnModifiedAt: '2026-12-16T11:52:00Z',
+      },
+    ],
+    posOrders: [
+      { id: 'ord-1', order_code: 'VC-261216-AA11', customer_name: 'Ladrillos Elite', status: 'design' },
+      { id: 'ord-2', order_code: 'VC-261216-BB22', customer_name: 'Amvac', status: 'printed' },
+    ],
+  });
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].orderCode, 'VC-261216-AA11');
+  assert.equal(proposals[0].suggestedStatus, 'printed');
+  assert.equal(proposals[0].estimatedM2, 9);
+
+  for (const rel of [
+    'src/thumb-utility-worker.js',
+    'src/health-telemetry.js',
+    'scripts/lint-static.mjs',
+    'scripts/publish-release.mjs',
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Falta archivo requerido: ${rel}`);
+  }
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /expireStaleUserPromptScripts/);
+  assert.match(mainSrc, /healthTelemetry\.getSummary\(\)/);
+  assert.match(mainSrc, /shutdownThumbUtilityWorker/);
+  assert.match(mainSrc, /bridge:disconnect-remote-session/);
 });

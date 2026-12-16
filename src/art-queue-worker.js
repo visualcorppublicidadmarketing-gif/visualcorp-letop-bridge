@@ -80,6 +80,108 @@ function getSharp() {
   return sharpModule;
 }
 
+function getElectronUtilityProcess() {
+  if (!process.versions?.electron) return null;
+  try {
+    const { utilityProcess } = require('electron');
+    if (utilityProcess && typeof utilityProcess.fork === 'function') {
+      return utilityProcess;
+    }
+  } catch {
+    // Not running inside Electron main process
+  }
+  return null;
+}
+
+let thumbUtilProc = null;
+let thumbUtilSeq = 0;
+const thumbUtilPending = new Map();
+
+function shutdownThumbUtilityWorker() {
+  for (const [reqId, pending] of thumbUtilPending.entries()) {
+    clearTimeout(pending.timer);
+    thumbUtilPending.delete(reqId);
+    pending.resolve(null);
+  }
+  if (thumbUtilProc) {
+    try {
+      thumbUtilProc.kill();
+    } catch {
+      // Ignore kill failure
+    }
+    thumbUtilProc = null;
+  }
+}
+
+function ensureThumbUtilityWorker() {
+  if (thumbUtilProc) return thumbUtilProc;
+  const utilityProcess = getElectronUtilityProcess();
+  if (!utilityProcess) return null;
+  const workerPath = path.join(__dirname, 'thumb-utility-worker.js');
+  if (!fs.existsSync(workerPath)) return null;
+  try {
+    const child = utilityProcess.fork(workerPath, [], {
+      serviceName: 'Visual Corp Thumb Worker',
+    });
+    child.on('message', (data) => {
+      if (!data || data.id === undefined) return;
+      const pending = thumbUtilPending.get(data.id);
+      if (!pending) return;
+      thumbUtilPending.delete(data.id);
+      clearTimeout(pending.timer);
+      pending.resolve(data);
+    });
+    child.on('exit', () => {
+      if (thumbUtilProc === child) thumbUtilProc = null;
+      for (const [reqId, pending] of thumbUtilPending.entries()) {
+        clearTimeout(pending.timer);
+        thumbUtilPending.delete(reqId);
+        pending.resolve(null);
+      }
+    });
+    thumbUtilProc = child;
+    return thumbUtilProc;
+  } catch {
+    thumbUtilProc = null;
+    return null;
+  }
+}
+
+async function tryGenerateSharpViaUtilityProcess({
+  sourcePath,
+  outputWebpPath,
+  maxWidth = 480,
+  quality = 78,
+  flat = false,
+  concurrency = 1,
+} = {}) {
+  const proc = ensureThumbUtilityWorker();
+  if (!proc) return null;
+  const reqId = ++thumbUtilSeq;
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      thumbUtilPending.delete(reqId);
+      resolve(null);
+    }, 25000);
+    thumbUtilPending.set(reqId, { resolve, timer });
+    try {
+      proc.postMessage({
+        id: reqId,
+        sourcePath,
+        outputWebpPath,
+        maxWidth,
+        quality,
+        flat,
+        concurrency,
+      });
+    } catch {
+      clearTimeout(timer);
+      thumbUtilPending.delete(reqId);
+      resolve(null);
+    }
+  });
+}
+
 function getElectronNativeImage() {
   try {
     const { nativeImage } = require('electron');
@@ -694,6 +796,25 @@ async function generateWebpThumbnail(
         }
       } else {
         small8BimCandidate = embeddedBuf;
+      }
+    }
+  }
+
+  // Motor 2A & 2B: sharp via Electron utilityProcess (non-blocking) with in-process fallback
+  if (isRaster && getElectronUtilityProcess()) {
+    for (const flat of [false, true]) {
+      const utilRes = await tryGenerateSharpViaUtilityProcess({
+        sourcePath,
+        outputWebpPath,
+        maxWidth,
+        quality,
+        flat,
+      });
+      if (utilRes && utilRes.ok && utilRes.path) {
+        return utilRes;
+      }
+      if (utilRes && utilRes.error && utilRes.error !== 'sharp_unavailable') {
+        errors.push(`utility-${flat ? 'flat' : 'sharp'}: ${utilRes.error}`);
       }
     }
   }
@@ -2708,5 +2829,6 @@ module.exports = {
   resolveArtFilePath,
   WORKER_PERFORMANCE_PROFILES,
   resolveWorkerProfile,
+  shutdownThumbUtilityWorker,
   createArtQueueService,
 };

@@ -72,6 +72,8 @@
     artQueueAdvisorFilter: document.getElementById('artQueueAdvisorFilter'),
     artQueueDesignerFilter: document.getElementById('artQueueDesignerFilter'),
     artQueueOnlyTodayCheckbox: document.getElementById('artQueueOnlyTodayCheckbox'),
+    artQueuePreflightOnlyToggle: document.getElementById('artQueuePreflightOnlyToggle'),
+    artQueuePreflightSummary: document.getElementById('artQueuePreflightSummary'),
     artQueueGrid: document.getElementById('artQueueGrid'),
     artExplorerPane: document.getElementById('artExplorerPane'),
     artExplorerUpBtn: document.getElementById('artExplorerUpBtn'),
@@ -245,6 +247,9 @@
     commandPaletteList: document.getElementById('commandPaletteList'),
     closeCommandPaletteBtn: document.getElementById('closeCommandPaletteBtn'),
     toastBanner: document.getElementById('toastBanner'),
+    remoteSessionBanner: document.getElementById('remoteSessionBanner'),
+    remoteSessionText: document.getElementById('remoteSessionText'),
+    disconnectRemoteSessionBtn: document.getElementById('disconnectRemoteSessionBtn'),
 
     // Daily observations
     dailyPrintRefresh: document.getElementById('dailyPrintRefresh'),
@@ -6076,6 +6081,33 @@
         }
       });
     }
+    if (typeof window.letopBridge.onRemoteSessionChanged === 'function') {
+      window.letopBridge.onRemoteSessionChanged((session) => {
+        if (!els.remoteSessionBanner) return;
+        if (!session || !session.peerIp) {
+          els.remoteSessionBanner.classList.add('hidden');
+          return;
+        }
+        els.remoteSessionBanner.classList.remove('hidden');
+        if (els.remoteSessionText) {
+          const ops = Number(session.operationCount || 1);
+          els.remoteSessionText.textContent = `Sesión remota activa desde ${session.peerIp} (${ops} operación(es) · expira tras inactividad).`;
+        }
+      });
+    }
+    if (els.disconnectRemoteSessionBtn && typeof window.letopBridge.disconnectRemoteSession === 'function') {
+      els.disconnectRemoteSessionBtn.addEventListener('click', async () => {
+        els.disconnectRemoteSessionBtn.disabled = true;
+        try {
+          const res = await window.letopBridge.disconnectRemoteSession();
+          if (res?.state) renderState(res.state);
+          if (els.remoteSessionBanner) els.remoteSessionBanner.classList.add('hidden');
+          showToast('Explorador remoto desconectado y desactivado en esta PC.', 'warn');
+        } finally {
+          els.disconnectRemoteSessionBtn.disabled = false;
+        }
+      });
+    }
     bindArtQueueAndFleetTowerEvents();
 
     try {
@@ -7956,6 +7988,7 @@
     const desVal = String(els.artQueueDesignerFilter?.value || '').trim();
     const urgVal = String(els.artQueueUrgencyFilter?.value || 'all');
     const todayVal = els.artQueueOnlyTodayCheckbox?.checked ? '1' : '0';
+    const preflightOnlyVal = els.artQueuePreflightOnlyToggle?.checked ? '1' : '0';
     const sortVal = String(els.artQueueSortSelect?.value || 'priority');
     const groupVal = String(els.artQueueGroupSelect?.value || 'none');
     const viewSig = [
@@ -7967,6 +8000,7 @@
       desVal,
       urgVal,
       todayVal,
+      preflightOnlyVal,
       sortVal,
       groupVal,
       snap.dirPath || '',
@@ -8079,6 +8113,7 @@
     const desFilter = String(els.artQueueDesignerFilter?.value || '').trim();
     const urgFilter = String(els.artQueueUrgencyFilter?.value || 'all');
     const onlyToday = Boolean(els.artQueueOnlyTodayCheckbox?.checked);
+    const preflightOnly = Boolean(els.artQueuePreflightOnlyToggle?.checked);
     const sortBy = String(els.artQueueSortSelect?.value || 'priority');
     const groupBy = String(els.artQueueGroupSelect?.value || 'none');
 
@@ -8086,8 +8121,16 @@
       ? pendingItems
       : (activeArtScope === 'printed' ? printedItems : allItems);
 
+    const preflightWarnCount = scoped.filter((i) => Array.isArray(i.preflightWarnings) && i.preflightWarnings.length > 0).length;
+    const preflightOkCount = Math.max(0, scoped.length - preflightWarnCount);
+    if (els.artQueuePreflightSummary) {
+      els.artQueuePreflightSummary.textContent = `Preflight: ${preflightOkCount} OK · ${preflightWarnCount} alertas`;
+      els.artQueuePreflightSummary.className = preflightWarnCount > 0 ? 'pill pill-amber' : 'pill pill-success';
+    }
+
     const filtered = scoped.filter((item) => {
       if (onlyToday && snap.todayKey && item.queueDate && item.queueDate !== snap.todayKey) return false;
+      if (preflightOnly && !(Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0)) return false;
       if (matFilter && String(item.materialCode || '').toLowerCase() !== matFilter) return false;
       if (advFilter && item.advisorName !== advFilter) return false;
       if (desFilter && item.designerName !== desFilter) return false;
@@ -10228,6 +10271,7 @@
       els.artQueueAdvisorFilter,
       els.artQueueDesignerFilter,
       els.artQueueOnlyTodayCheckbox,
+      els.artQueuePreflightOnlyToggle,
     ]) {
       ctrl?.addEventListener('input', () => {
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);

@@ -125,6 +125,7 @@ const {
   purgeOldDailyCache,
   generateWebpThumbnail,
   autoDetectArtQueueDir,
+  shutdownThumbUtilityWorker,
   createArtQueueService,
 } = require('./art-queue-worker');
 const {
@@ -140,6 +141,7 @@ const {
   inspectThumbCache,
   cleanThumbCache,
 } = require('./art-explorer');
+const { createHealthTelemetryTracker } = require('./health-telemetry');
 const {
   DEFAULT_GATEWAY_PORT,
   createRemoteFileGateway,
@@ -1518,7 +1520,10 @@ function bootstrap() {
     return out;
   }
 
+  const healthTelemetry = createHealthTelemetryTracker();
+
   function writeCrashLog(kind, err) {
+    healthTelemetry.recordCrash(kind, err);
     try {
       const userDataDir = app.getPath('userData');
       fs.mkdirSync(userDataDir, { recursive: true });
@@ -1637,6 +1642,39 @@ function bootstrap() {
         // Ignore send errors while window is closing/reloading
       }
     }
+  }
+
+  async function expireStaleUserPromptScripts(maxAgeMs = 30 * 60 * 1000) {
+    if (!pendingUserPromptScripts.size) return 0;
+    const now = Date.now();
+    const expiredIds = [];
+    for (const [id, script] of pendingUserPromptScripts.entries()) {
+      const refMs = Date.parse(script.promptedAt || script.createdAt || '') || now;
+      if (maxAgeMs <= 0 || now - refMs >= maxAgeMs) {
+        expiredIds.push(id);
+      }
+    }
+    if (!expiredIds.length) return 0;
+    for (const id of expiredIds) {
+      const script = pendingUserPromptScripts.get(id);
+      pendingUserPromptScripts.delete(id);
+      if (supabaseClient && script) {
+        try {
+          await supabaseClient.rpc('complete_fleet_remote_script', {
+            p_script_id: script.id,
+            p_status: 'expired',
+            p_exit_code: 124,
+            p_stdout: '',
+            p_stderr: maxAgeMs <= 0
+              ? 'Solicitud de ejecución cancelada al cerrar Visual Corp Control.'
+              : 'Tiempo de espera expirado (30 min) sin respuesta del usuario.',
+          });
+        } catch {
+          // Ignore cleanup RPC error
+        }
+      }
+    }
+    return expiredIds.length;
   }
 
   const processedCommandIds = new Set();
@@ -2691,6 +2729,7 @@ function bootstrap() {
       lastHardwareAudit: lastHardwareAudit ? structuredCloneSafe(lastHardwareAudit) : null,
       hardwareAuditHistory: Array.isArray(hardwareAuditHistory) ? structuredCloneSafe(hardwareAuditHistory.slice(0, 30)) : [],
       teamDirectory: VISUAL_CORP_TEAM,
+      healthTelemetry: healthTelemetry.getSummary(),
       updateStatus: structuredCloneSafe(updateStatus),
       ripPresets: RIP_PRESETS,
       pcUsageRoles: PC_USAGE_ROLES,
@@ -6011,44 +6050,62 @@ function bootstrap() {
     return true;
   }
 
+  let cachedDiskSpaceAlert = null;
+  let lastDiskSpaceCheckAt = 0;
+  let diskSpaceCheckPromise = null;
+
+  async function refreshSystemDiskSpaceAlertAsync() {
+    if (process.platform !== 'win32' || typeof fs.promises?.statfs !== 'function') return cachedDiskSpaceAlert;
+    if (diskSpaceCheckPromise) return diskSpaceCheckPromise;
+    diskSpaceCheckPromise = (async () => {
+      try {
+        const drives = new Set([(process.env.SystemDrive || 'C:').replace(/\\+$/, '').toUpperCase()]);
+        for (const candidatePath of [config.logFolderPath, config.targetProfile?.exePath]) {
+          const match = String(candidatePath || '').trim().match(/^([a-zA-Z]:)/);
+          if (match) drives.add(match[1].toUpperCase());
+        }
+        let nextAlert = null;
+        for (const drive of drives) {
+          const rootPath = `${drive}\\`;
+          const stats = await fs.promises.statfs(rootPath).catch(() => null);
+          if (!stats) continue;
+          const totalBytes = Number(stats.blocks || 0) * Number(stats.bsize || 0);
+          const freeBytes = Number(stats.bavail ?? stats.bfree ?? 0) * Number(stats.bsize || 0);
+          if (totalBytes <= 0) continue;
+          const freePercent = (freeBytes / totalBytes) * 100;
+          const freeGb = Number((freeBytes / (1024 * 1024 * 1024)).toFixed(1));
+          if (freePercent < 10 || freeGb < 5) {
+            nextAlert = {
+              id: `disk-low-${drive}`,
+              severity: 'critical',
+              title: `Espacio crítico en disco ${drive}`,
+              message: `El volumen ${drive} tiene solo ${freePercent.toFixed(1)}% libre (${freeGb} GB). Libera espacio para evitar fallos del RIP.`,
+              pid: 0,
+              processName: 'Windows',
+              matchedKeyword: 'disk_low',
+              detectedAt: new Date().toISOString(),
+            };
+            break;
+          }
+        }
+        cachedDiskSpaceAlert = nextAlert;
+        lastDiskSpaceCheckAt = Date.now();
+        return cachedDiskSpaceAlert;
+      } catch {
+        return cachedDiskSpaceAlert;
+      } finally {
+        diskSpaceCheckPromise = null;
+      }
+    })();
+    return diskSpaceCheckPromise;
+  }
+
   function checkSystemDiskSpaceAlert() {
-    if (process.platform !== 'win32' || typeof fs.statfsSync !== 'function') return null;
-    try {
-      const drives = new Set([(process.env.SystemDrive || 'C:').replace(/\\+$/, '').toUpperCase()]);
-      for (const candidatePath of [config.logFolderPath, config.targetProfile?.exePath]) {
-        const match = String(candidatePath || '').trim().match(/^([a-zA-Z]:)/);
-        if (match) drives.add(match[1].toUpperCase());
-      }
-      for (const drive of drives) {
-        const rootPath = `${drive}\\`;
-        let stats;
-        try {
-          stats = fs.statfsSync(rootPath);
-        } catch {
-          continue;
-        }
-        const totalBytes = Number(stats.blocks || 0) * Number(stats.bsize || 0);
-        const freeBytes = Number(stats.bavail ?? stats.bfree ?? 0) * Number(stats.bsize || 0);
-        if (totalBytes <= 0) continue;
-        const freePercent = (freeBytes / totalBytes) * 100;
-        const freeGb = Number((freeBytes / (1024 * 1024 * 1024)).toFixed(1));
-        if (freePercent < 10 || freeGb < 5) {
-          return {
-            id: `disk-low-${drive}`,
-            severity: 'critical',
-            title: `Espacio crítico en disco ${drive}`,
-            message: `El volumen ${drive} tiene solo ${freePercent.toFixed(1)}% libre (${freeGb} GB). Libera espacio para evitar fallos del RIP.`,
-            pid: 0,
-            processName: 'Windows',
-            matchedKeyword: 'disk_low',
-            detectedAt: new Date().toISOString(),
-          };
-        }
-      }
-      return null;
-    } catch {
-      return null;
+    if (process.platform !== 'win32' || typeof fs.promises?.statfs !== 'function') return null;
+    if (Date.now() - lastDiskSpaceCheckAt >= 60000) {
+      void refreshSystemDiskSpaceAlertAsync();
     }
+    return cachedDiskSpaceAlert;
   }
 
   async function runWatchdogPoll({ manual = false } = {}) {
@@ -8906,6 +8963,7 @@ function bootstrap() {
       const reason = details?.reason || 'unknown';
       const exitCode = details?.exitCode ?? '';
       const errMsg = `Renderer cerrado inesperadamente (reason=${reason}, exitCode=${exitCode}).`;
+      healthTelemetry.recordRenderGone(reason);
       writeCrashLog('render-process-gone', new Error(errMsg));
       appendLog('error', errMsg);
       if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
@@ -8918,6 +8976,7 @@ function bootstrap() {
     });
 
     mainWindow.webContents.on('unresponsive', () => {
+      healthTelemetry.recordUnresponsive();
       appendLog('warn', 'La ventana de interfaz tardó en responder; liberando carga en segundo plano.');
     });
 
@@ -12996,6 +13055,23 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:disconnect-remote-session', async () => {
+      try {
+        if (remoteFileGateway?.disconnectRemoteSession) {
+          remoteFileGateway.disconnectRemoteSession();
+        }
+        persistConfig({ ...config, allowRemotePcExplorer: false });
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bridge:remote-session-changed', null);
+        }
+        appendLog('warn', 'Sesión de Explorador Remoto desconectada manualmente por el usuario local.');
+        emitState({ immediate: true });
+        return { ok: true, state: getSnapshot() };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:gateway-status', async () => {
       try {
         const localStatus = remoteFileGateway ? remoteFileGateway.getStatus() : { running: false, port: DEFAULT_GATEWAY_PORT };
@@ -15166,7 +15242,7 @@ function bootstrap() {
       }
 
       if (script.executionMode === 'user_prompt') {
-        pendingUserPromptScripts.set(script.id, script);
+        pendingUserPromptScripts.set(script.id, { ...script, promptedAt: new Date().toISOString() });
         const promptPayload = buildRemoteScriptPromptPayload(script);
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('bridge:remote-script-prompt', promptPayload);
@@ -15242,6 +15318,7 @@ function bootstrap() {
     remoteScriptPollTimer = setTimeout(async () => {
       remoteScriptPollTimer = null;
       if (isQuitting || epoch !== connectionEpoch) return;
+      await expireStaleUserPromptScripts();
       await pollFleetRemoteScripts(epoch);
       scheduleRemoteScriptPollLoop(epoch);
     }, REMOTE_SCRIPT_POLL_INTERVAL_MS);
@@ -15397,7 +15474,9 @@ function bootstrap() {
       // Ignore final metrics persist
     }
     stopWin32Worker({ immediate: true });
+    shutdownThumbUtilityWorker();
     hotFolderWatcher.stop();
+    await Promise.race([expireStaleUserPromptScripts(0), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
     if (remoteFileGateway) await remoteFileGateway.stop().catch(() => {});
     if (rcloneMountManager) await rcloneMountManager.unmountAll().catch(() => {});
     await stopLanServer();
@@ -15412,11 +15491,13 @@ function bootstrap() {
       // Ignore shortcut cleanup errors
     }
     stopWin32Worker({ immediate: true });
+    shutdownThumbUtilityWorker();
     if (artQueueService) artQueueService.stop();
   });
 
   process.on('exit', () => {
     stopWin32Worker({ immediate: true });
+    shutdownThumbUtilityWorker();
     if (artQueueService) artQueueService.stop();
   });
 
@@ -15489,6 +15570,11 @@ function bootstrap() {
       getToken: () => config.remoteGatewayToken,
       isPcExplorerAllowed: () => config.allowRemotePcExplorer !== false,
       onPcExplorerAudit: (op, target) => appendLog('info', `[Explorador Remoto PC] ${op}: ${String(target || '').slice(0, 140)}`),
+      onRemoteSessionChange: (session) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('bridge:remote-session-changed', session || null);
+        }
+      },
       port: Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT,
       appendLog,
     });

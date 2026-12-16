@@ -253,9 +253,84 @@ function extractCriticalRipAlerts(ripDiskLogs = {}) {
   return alerts.slice(0, 12);
 }
 
+function buildRipOrderSyncProposals({ prnMatches = [], artItems = [], posOrders = [] } = {}) {
+  const orders = Array.isArray(posOrders) ? posOrders : [];
+  if (!orders.length) return [];
+
+  let candidates = [];
+  if (Array.isArray(prnMatches)) {
+    candidates = prnMatches;
+  } else if (prnMatches && typeof prnMatches === 'object') {
+    const byKey = prnMatches.byFileKey || {};
+    const byName = prnMatches.byFileName || {};
+    for (const art of Array.isArray(artItems) ? artItems : []) {
+      const m = (art?.fileKey && byKey[art.fileKey])
+        || (art?.fileName && byName[String(art.fileName).toLowerCase()])
+        || (art?.ripPrnName ? art : null);
+      if (m) {
+        candidates.push({ ...art, ...m });
+      }
+    }
+  }
+  if (!candidates.length) return [];
+
+  const doneStatuses = new Set(['printed', 'impreso', 'completed', 'completado', 'delivered', 'entregado', 'cancelled', 'anulado']);
+  const proposals = [];
+  const seenPairs = new Set();
+
+  for (const order of orders) {
+    const orderStatus = String(order?.status || order?.production_status || '').trim().toLowerCase();
+    if (doneStatuses.has(orderStatus)) continue;
+    const orderId = order?.id || '';
+    const orderCode = String(order?.order_code || order?.orderCode || order?.code || '').trim();
+    const orderStem = normalizeStem(order?.customer_name || order?.customerName || order?.title || order?.job_title || '');
+    const orderTokens = new Set(tokenizeStem(order?.customer_name || order?.title || order?.job_title || ''));
+
+    for (const art of candidates) {
+      const artCode = String(art?.orderCode || art?.order_code || '').trim();
+      const artStem = normalizeStem(art?.jobTitle || art?.job_title || art?.fileName || art?.file_name || '');
+      let confidence = 0;
+      if (orderCode && artCode && orderCode.toUpperCase() === artCode.toUpperCase()) {
+        confidence = 1.0;
+      } else if (orderCode && artStem.includes(normalizeStem(orderCode))) {
+        confidence = 0.92;
+      } else if (orderStem.length >= 5 && (artStem.includes(orderStem) || orderStem.includes(artStem))) {
+        confidence = 0.8;
+      } else if (orderTokens.size >= 2) {
+        const artToks = tokenizeStem(`${art?.jobTitle || ''} ${art?.fileName || ''}`);
+        const overlap = artToks.filter((t) => orderTokens.has(t)).length;
+        if (overlap >= 2) confidence = 0.72;
+      }
+      if (confidence < 0.7) continue;
+
+      const artFileName = String(art?.fileName || art?.file_name || '');
+      const prnFileName = String(art?.ripPrnName || art?.prnName || art?.name || '');
+      const pairKey = `${orderId || orderCode}|${art?.fileKey || artFileName}|${prnFileName}`;
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+
+      proposals.push({
+        id: pairKey,
+        orderId,
+        orderCode: orderCode || artCode || null,
+        artFileName,
+        prnFileName,
+        materialCode: String(art?.materialCode || art?.material_code || '').toUpperCase(),
+        estimatedM2: Number(estimateArtSqm(art).toFixed(2)),
+        matchedAt: String(art?.ripPrnModifiedAt || art?.modifiedAt || new Date().toISOString()),
+        confidence: Number(confidence.toFixed(2)),
+        suggestedStatus: 'printed',
+      });
+    }
+  }
+
+  return proposals.sort((a, b) => b.confidence - a.confidence);
+}
+
 module.exports = {
   normalizeStem,
   matchPrnFilesToArts,
   computeMaterialWasteReport,
   extractCriticalRipAlerts,
+  buildRipOrderSyncProposals,
 };

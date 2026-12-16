@@ -36,6 +36,44 @@ const {
 const DEFAULT_GATEWAY_PORT = 17946;
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+const REMOTE_SESSION_IDLE_TTL_MS = 15 * 60 * 1000;
+
+function normalizeClientIp(rawIp) {
+  let s = String(rawIp || '').trim();
+  if (!s) return '';
+  if (s.startsWith('::ffff:')) s = s.slice(7);
+  const zoneIdx = s.indexOf('%');
+  if (zoneIdx !== -1) s = s.slice(0, zoneIdx);
+  return s;
+}
+
+function isLoopbackIp(ip) {
+  const clean = normalizeClientIp(ip).toLowerCase();
+  return clean === '127.0.0.1' || clean === '::1' || clean === 'localhost';
+}
+
+function isAllowedGatewayClientIp(remoteAddress, { allowLan = true } = {}) {
+  const ip = normalizeClientIp(remoteAddress);
+  if (!ip) return false;
+  if (isLoopbackIp(ip)) return true;
+
+  const parts = ip.split('.');
+  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) {
+    return false;
+  }
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+
+  const [a, b] = nums;
+  // Tailscale CGNAT: 100.64.0.0/10
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (allowLan) {
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  return false;
+}
 
 function createByteLimitTransform(maxBytes = MAX_UPLOAD_BYTES) {
   let received = 0;
@@ -196,12 +234,74 @@ function createRemoteFileGateway({
   getToken,
   isPcExplorerAllowed = () => false,
   onPcExplorerAudit = () => {},
+  onRemoteSessionChange = () => {},
+  allowLanClients = true,
   port = DEFAULT_GATEWAY_PORT,
   host = '0.0.0.0',
   appendLog = () => {},
 } = {}) {
   let server = null;
   let boundPort = Number(port) || DEFAULT_GATEWAY_PORT;
+  let activeRemoteSession = null;
+  let remoteSessionIdleTimer = null;
+
+  function clearRemoteSessionTimer() {
+    if (remoteSessionIdleTimer) {
+      clearTimeout(remoteSessionIdleTimer);
+      remoteSessionIdleTimer = null;
+    }
+  }
+
+  function getActiveRemoteSession() {
+    if (!activeRemoteSession) return null;
+    if (Date.now() > activeRemoteSession.expiresAtMs) {
+      activeRemoteSession = null;
+      clearRemoteSessionTimer();
+      return null;
+    }
+    return { ...activeRemoteSession };
+  }
+
+  function touchRemoteSession(peerIp) {
+    const cleanIp = normalizeClientIp(peerIp);
+    if (!cleanIp || isLoopbackIp(cleanIp)) return;
+    const now = Date.now();
+    const isNew = !activeRemoteSession || activeRemoteSession.peerIp !== cleanIp || now > activeRemoteSession.expiresAtMs;
+    const prevOps = isNew ? 0 : Number(activeRemoteSession?.operationCount || 0);
+    activeRemoteSession = {
+      peerIp: cleanIp,
+      startedAt: isNew ? new Date(now).toISOString() : activeRemoteSession.startedAt,
+      lastActivityAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + REMOTE_SESSION_IDLE_TTL_MS).toISOString(),
+      expiresAtMs: now + REMOTE_SESSION_IDLE_TTL_MS,
+      operationCount: prevOps + 1,
+    };
+    clearRemoteSessionTimer();
+    remoteSessionIdleTimer = setTimeout(() => {
+      if (activeRemoteSession && Date.now() >= activeRemoteSession.expiresAtMs) {
+        activeRemoteSession = null;
+        try { onRemoteSessionChange(null); } catch {}
+      }
+    }, REMOTE_SESSION_IDLE_TTL_MS + 50);
+    if (typeof remoteSessionIdleTimer.unref === 'function') remoteSessionIdleTimer.unref();
+    try {
+      onRemoteSessionChange({ ...activeRemoteSession });
+    } catch {
+      // Ignore listener errors
+    }
+  }
+
+  function disconnectRemoteSession() {
+    clearRemoteSessionTimer();
+    const had = Boolean(activeRemoteSession);
+    activeRemoteSession = null;
+    try {
+      onRemoteSessionChange(null);
+    } catch {
+      // Ignore listener errors
+    }
+    return { ok: true, disconnected: had };
+  }
 
   async function handleWebDav(req, res, urlObj, baseDir, mountPrefix = '/webdav', rootDisplayName = 'New Artes Finales') {
     const method = String(req.method || 'GET').toUpperCase();
@@ -476,6 +576,11 @@ function createRemoteFileGateway({
 
   async function handleRequest(req, res) {
     try {
+      const remoteAddr = req.socket?.remoteAddress || '';
+      if (!isAllowedGatewayClientIp(remoteAddr, { allowLan: Boolean(allowLanClients) })) {
+        sendJson(res, 403, { ok: false, message: 'IP de origen no autorizada para el Gateway.' });
+        return;
+      }
       const expectedToken = String(getToken?.() || '').trim();
       const providedToken = extractAuthToken(req);
       if (!expectedToken || !constantTimeTokenEquals(expectedToken, providedToken)) {
@@ -511,6 +616,7 @@ function createRemoteFileGateway({
           });
           return;
         }
+        touchRemoteSession(remoteAddr);
 
         if (pathname === '/api/pc-fs/drives' && req.method === 'GET') {
           onPcExplorerAudit('drives', '');
@@ -840,6 +946,7 @@ function createRemoteFileGateway({
   }
 
   function stop() {
+    disconnectRemoteSession();
     if (!server) return Promise.resolve({ ok: true, running: false });
     const closing = server;
     server = null;
@@ -853,10 +960,11 @@ function createRemoteFileGateway({
       running: Boolean(server && server.listening),
       port: boundPort,
       host,
+      activeRemoteSession: getActiveRemoteSession(),
     };
   }
 
-  return { start, stop, getStatus };
+  return { start, stop, getStatus, getActiveRemoteSession, disconnectRemoteSession };
 }
 
 /**
@@ -1169,6 +1277,7 @@ module.exports = {
   DEFAULT_GATEWAY_PORT,
   constantTimeTokenEquals,
   extractAuthToken,
+  isAllowedGatewayClientIp,
   createRemoteFileGateway,
   createRemoteExplorerClient,
   createRemotePcExplorerClient,
