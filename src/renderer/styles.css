@@ -4620,6 +4620,55 @@ code {
   border: 1px solid var(--glass-border);
 }
 
+.art-explorer-blip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(14, 165, 233, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  min-width: 0;
+}
+
+.art-explorer-blip-bar select {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+.remote-pc-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.05);
+  transition: border-color 140ms ease, background 140ms ease;
+  min-width: 0;
+}
+
+.remote-pc-dropzone.is-dragover {
+  border-color: var(--cyan);
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.remote-pc-dropzone-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.remote-pc-dropzone-text strong {
+  color: var(--ink);
+}
+
 .remote-pc-fs-group-head {
   font-size: 10.5px;
   text-transform: uppercase;

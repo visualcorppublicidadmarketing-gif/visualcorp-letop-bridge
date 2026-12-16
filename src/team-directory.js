@@ -104,6 +104,15 @@ function isPrinterStationRole(usageRole) {
   return key === 'impresion_rip' || key === 'corte_cnc_laser';
 }
 
+function isLikelyNonPrinterStationName(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  if (/(galaxy|impres|plotter|rip|dtf|mimaki|roland|epson|hp\b|uv\b)/i.test(clean)) {
+    return false;
+  }
+  return /(asesor|venta|dise[ñn]|marketing|sublim|admin|gerenc|caja|recepc|karla|vicky|jonathan|diana|camila|arianna|esteban)/i.test(clean);
+}
+
 function findTeamMemberByName(name) {
   const target = String(name || '').trim().toLowerCase();
   if (!target) return null;
@@ -115,5 +124,6 @@ function findTeamMemberByName(name) {
 module.exports = {
   VISUAL_CORP_TEAM,
   isPrinterStationRole,
+  isLikelyNonPrinterStationName,
   findTeamMemberByName,
 };

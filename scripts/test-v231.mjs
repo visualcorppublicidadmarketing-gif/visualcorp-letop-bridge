@@ -56,7 +56,8 @@ const {
   extractCriticalRipAlerts,
   buildRipOrderSyncProposals,
 } = require('../src/rip-intelligence');
-const { WORKER_PERFORMANCE_PROFILES, resolveWorkerProfile } = require('../src/art-queue-worker');
+const { WORKER_PERFORMANCE_PROFILES, resolveWorkerProfile, evaluatePendingRootPresence } = require('../src/art-queue-worker');
+const { isLikelyNonPrinterStationName } = require('../src/team-directory');
 const {
   isProtectedSystemPath,
   listPcDirectory,
@@ -1061,4 +1062,115 @@ test('v2.35.1 Explorer non-elevated drive mirror (runas 0x20000) & WebDAV Networ
   assert.match(webdavScript, /runas\.exe \/trustlevel:0x20000/);
   assert.match(webdavScript, /Network Shortcuts/);
   assert.doesNotMatch(webdavScript, /schtasks\.exe/i);
+});
+
+test('v2.36.0 Karla non-printer station classification, Art Queue hysteresis/name match & Blip streaming Explorer', async () => {
+  assert.equal(isLikelyNonPrinterStationName('PC Karla (Asesor 2)'), true);
+  assert.equal(isLikelyNonPrinterStationName('Jonathan'), true);
+  assert.equal(isLikelyNonPrinterStationName('SUBLIMACION (Camila)'), true);
+  assert.equal(isLikelyNonPrinterStationName('Galaxy-210cm'), false);
+  assert.equal(isLikelyNonPrinterStationName('Galaxy 320cm'), false);
+
+  // Hysteresis + name match prevents false "Impreso / Movido de raíz"
+  const missesMap = new Map();
+  const row = { id: 'art-1', file_key: 'old-key', file_name: 'EC CAROLINA 82X167.tif' };
+  const keepByName = evaluatePendingRootPresence({
+    row,
+    rawKeys: new Set(['new-resaved-key']),
+    rawNamesLower: new Set(['ec carolina 82x167.tif']),
+    missingRootScanCount: missesMap,
+    threshold: 2,
+  });
+  assert.equal(keepByName.action, 'keep');
+  assert.equal(keepByName.stillPresent, true);
+
+  // Single missing scan keeps item; second consecutive missing scan marks printed
+  const miss1 = evaluatePendingRootPresence({
+    row,
+    rawKeys: new Set(),
+    rawNamesLower: new Set(),
+    missingRootScanCount: missesMap,
+    threshold: 2,
+  });
+  assert.equal(miss1.action, 'keep');
+  assert.equal(miss1.misses, 1);
+
+  const miss2 = evaluatePendingRootPresence({
+    row,
+    rawKeys: new Set(),
+    rawNamesLower: new Set(),
+    missingRootScanCount: missesMap,
+    threshold: 2,
+    nowIso: '2026-12-16T19:30:00.000Z',
+  });
+  assert.equal(miss2.action, 'mark_printed');
+  assert.equal(miss2.printedFolder, 'Impreso / Movido de raíz');
+
+  // Physical match in printed subfolder marks immediately with that subfolder name
+  const subHit = evaluatePendingRootPresence({
+    row: { id: 'art-2', file_key: 'k2', file_name: 'PEDIDO.tif' },
+    rawKeys: new Set(),
+    rawNamesLower: new Set(),
+    printedSubfolderItems: [{ fileName: 'PEDIDO.tif', sizeBytes: 100, mtimeMs: 1734370000000, printedFolder: '16 MIERCOLES' }],
+    missingRootScanCount: missesMap,
+  });
+  assert.equal(subHit.action, 'mark_printed');
+  assert.equal(subHit.printedFolder, '16 MIERCOLES');
+
+  // Gateway Blip streaming upload with X-File-Mtime + onProgress + __INBOX__
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-blip-'));
+  const gw = createRemoteFileGateway({
+    port: 0,
+    host: '127.0.0.1',
+    getToken: () => 'tok-blip-test',
+    getBaseDir: () => tmpDir,
+    isPcExplorerAllowed: () => true,
+  });
+  try {
+    const startRes = await gw.start(0);
+    assert.equal(startRes.ok, true);
+    const destSub = path.join(tmpDir, 'destino');
+    fs.mkdirSync(destSub, { recursive: true });
+    const srcFile = path.join(tmpDir, 'arte_prueba.tif');
+    const fixedMtime = new Date('2026-12-15T15:00:00.000Z');
+    fs.writeFileSync(srcFile, Buffer.alloc(65536, 7));
+    fs.utimesSync(srcFile, fixedMtime, fixedMtime);
+
+    const client = createRemotePcExplorerClient({
+      baseUrl: `http://127.0.0.1:${startRes.port}`,
+      token: 'tok-blip-test',
+    });
+    const events = [];
+    const up = await client.uploadFromFile(srcFile, destSub, 'arte_prueba.tif', {
+      onProgress: (p) => events.push(p),
+    });
+    assert.equal(up.ok, true);
+    assert.equal(up.sizeBytes, 65536);
+    assert.ok(events.length >= 1 && events[events.length - 1].percent === 100);
+    const outStat = fs.statSync(path.join(destSub, 'arte_prueba.tif'));
+    assert.ok(Math.abs(outStat.mtimeMs - fixedMtime.getTime()) < 2000, 'mtime debe preservarse tras transferencia');
+
+    const dlPath = path.join(tmpDir, 'descarga.tif');
+    const dlEvents = [];
+    const dl = await client.downloadToFile(path.join(destSub, 'arte_prueba.tif'), dlPath, {
+      onProgress: (p) => dlEvents.push(p),
+    });
+    assert.equal(dl.ok, true);
+    assert.ok(dlEvents.length >= 1 && dlEvents[dlEvents.length - 1].percent === 100);
+    assert.equal(fs.statSync(dlPath).size, 65536);
+
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+    const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+    const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+    assert.match(mainSrc, /isLikelyNonPrinterStationName/);
+    assert.match(mainSrc, /bridge:remote-pc-fs-send-files/);
+    assert.match(mainSrc, /bridge:remote-pc-fs-open/);
+    assert.match(preloadSrc, /remotePcFsSendFiles/);
+    assert.match(preloadSrc, /onPcTransferProgress/);
+    assert.match(htmlSrc, /artExplorerSendBlipBtn/);
+    assert.match(htmlSrc, /remotePcFsDropZone/);
+  } finally {
+    await gw.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

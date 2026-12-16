@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const http = require('node:http');
 const https = require('node:https');
 const path = require('node:path');
@@ -674,10 +675,13 @@ function createRemoteFileGateway({
           return;
         }
         if (pathname === '/api/pc-fs/upload' && (req.method === 'PUT' || req.method === 'POST')) {
-          const destDir = urlObj.searchParams.get('destDir') || '';
+          const destDir = String(urlObj.searchParams.get('destDir') || '').trim();
           const rawFileName = urlObj.searchParams.get('fileName') || '';
           const cleanName = sanitizePcEntryName(rawFileName);
-          const resolvedDir = destDir ? path.resolve(destDir) : '';
+          const isInbox = destDir === '__INBOX__';
+          const resolvedDir = isInbox
+            ? path.join(os.homedir(), 'Downloads', 'Visual Corp Recibidos')
+            : (destDir ? path.resolve(destDir) : '');
           if (!cleanName.ok || !resolvedDir || isProtectedSystemPath(resolvedDir)) {
             sendJson(res, 400, { ok: false, message: cleanName.message || 'Carpeta destino inválida o protegida.' });
             return;
@@ -685,6 +689,9 @@ function createRemoteFileGateway({
           if (Number(req.headers['content-length']) > MAX_UPLOAD_BYTES) {
             sendJson(res, 413, { ok: false, message: 'Archivo excede el límite máximo permitido (2 GB).' });
             return;
+          }
+          if (isInbox) {
+            await fs.promises.mkdir(resolvedDir, { recursive: true }).catch(() => {});
           }
           const stDir = await fs.promises.stat(resolvedDir).catch(() => null);
           if (!stDir || !stDir.isDirectory()) {
@@ -696,9 +703,14 @@ function createRemoteFileGateway({
           try {
             await pipeline(req, createByteLimitTransform(MAX_UPLOAD_BYTES), fs.createWriteStream(tmpPath));
             await fs.promises.rename(tmpPath, outPath);
+            const rawMtime = Number(req.headers['x-file-mtime'] || 0);
+            if (Number.isFinite(rawMtime) && rawMtime > 0) {
+              const dt = new Date(rawMtime);
+              await fs.promises.utimes(outPath, dt, dt).catch(() => {});
+            }
             const stOut = await fs.promises.stat(outPath);
             onPcExplorerAudit('upload', outPath);
-            sendJson(res, 200, { ok: true, filePath: outPath, fileName: cleanName.name, sizeBytes: Number(stOut.size || 0) });
+            sendJson(res, 200, { ok: true, destDir: resolvedDir, filePath: outPath, fileName: cleanName.name, sizeBytes: Number(stOut.size || 0) });
           } catch (err) {
             await fs.promises.unlink(tmpPath).catch(() => {});
             sendJson(res, err?.statusCode === 413 ? 413 : 500, { ok: false, message: err?.message || 'Error subiendo archivo.' });
@@ -1189,11 +1201,50 @@ function createRemotePcExplorerClient({ baseUrl, token } = {}) {
     return requestJson('POST', '/api/pc-fs/delete', payload);
   }
 
-  function downloadToFile(filePath, destLocalPath) {
+  function createTransferTracker(totalBytes, onProgress) {
+    const startedAt = Date.now();
+    let lastEmitAt = 0;
+    let transferredBytes = 0;
+    const total = Math.max(0, Number(totalBytes) || 0);
+    const report = (force = false) => {
+      if (typeof onProgress !== 'function') return;
+      const now = Date.now();
+      if (!force && now - lastEmitAt < 140) return;
+      lastEmitAt = now;
+      const elapsedSec = Math.max(0.05, (now - startedAt) / 1000);
+      const speedMBps = (transferredBytes / (1024 * 1024)) / elapsedSec;
+      const percent = total > 0 ? Math.min(100, Math.round((transferredBytes / total) * 100)) : 0;
+      const remainingBytes = Math.max(0, total - transferredBytes);
+      const bytesPerSec = transferredBytes / elapsedSec;
+      const etaSeconds = bytesPerSec > 0 ? Math.round(remainingBytes / bytesPerSec) : 0;
+      onProgress({
+        transferredBytes,
+        totalBytes: total,
+        percent,
+        speedMBps: Number(speedMBps.toFixed(2)),
+        etaSeconds,
+      });
+    };
+    const meter = new Transform({
+      transform(chunk, _enc, cb) {
+        transferredBytes += chunk.length;
+        report(false);
+        cb(null, chunk);
+      },
+    });
+    return { meter, finish: () => report(true) };
+  }
+
+  function downloadToFile(filePath, destLocalPath, opts = {}) {
+    const { onProgress = null, signal = null } = opts || {};
     const qs = new URLSearchParams({ filePath });
     const targetUrl = new URL(`${cleanBase}/api/pc-fs/download?${qs.toString()}`);
     const transport = targetUrl.protocol === 'https:' ? https : http;
     return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve({ ok: false, canceled: true, message: 'Descarga cancelada.' });
+        return;
+      }
       const req = transport.get(
         targetUrl,
         { headers: { Authorization: `Bearer ${cleanToken}` } },
@@ -1204,41 +1255,63 @@ function createRemotePcExplorerClient({ baseUrl, token } = {}) {
             return;
           }
           fs.mkdirSync(path.dirname(destLocalPath), { recursive: true });
+          const totalBytes = Number(res.headers['content-length'] || 0);
+          const tracker = createTransferTracker(totalBytes, onProgress);
           const ws = fs.createWriteStream(destLocalPath);
-          pipeline(res, ws)
-            .then(() => resolve({ ok: true, path: destLocalPath }))
+          const onAbort = () => {
+            try { req.destroy(new Error('ABORTED')); } catch {}
+          };
+          signal?.addEventListener('abort', onAbort, { once: true });
+          pipeline(res, tracker.meter, ws)
+            .then(() => {
+              signal?.removeEventListener('abort', onAbort);
+              tracker.finish();
+              resolve({ ok: true, path: destLocalPath, sizeBytes: totalBytes });
+            })
             .catch((err) => {
+              signal?.removeEventListener('abort', onAbort);
               fs.unlink(destLocalPath, () => {});
-              resolve({ ok: false, message: err?.message || 'Error guardando descarga.' });
+              const aborted = signal?.aborted || err?.message === 'ABORTED';
+              resolve({ ok: false, canceled: aborted, message: aborted ? 'Descarga cancelada.' : (err?.message || 'Error guardando descarga.') });
             });
         }
       );
       req.on('error', (err) => {
-        resolve({ ok: false, message: err?.message || 'Error de red descargando.' });
+        const aborted = signal?.aborted || err?.message === 'ABORTED';
+        resolve({ ok: false, canceled: aborted, message: aborted ? 'Descarga cancelada.' : (err?.message || 'Error de red descargando.') });
       });
     });
   }
 
-  function uploadFromFile(localFilePath, destDir, fileName = '') {
+  async function uploadFromFile(localFilePath, destDir, fileName = '', opts = {}) {
+    const { onProgress = null, signal = null } = opts || {};
+    if (signal?.aborted) {
+      return { ok: false, canceled: true, message: 'Transferencia cancelada.' };
+    }
     const finalName = fileName || path.basename(localFilePath);
     const qs = new URLSearchParams({ destDir, fileName: finalName });
     const targetUrl = new URL(`${cleanBase}/api/pc-fs/upload?${qs.toString()}`);
     const transport = targetUrl.protocol === 'https:' ? https : http;
-    const stat = fs.statSync(localFilePath);
+    const stat = await fs.promises.stat(localFilePath);
+    const totalBytes = Number(stat.size || 0);
     return new Promise((resolve) => {
+      const tracker = createTransferTracker(totalBytes, onProgress);
       const req = transport.request(
         targetUrl,
         {
           method: 'PUT',
           headers: {
             Authorization: `Bearer ${cleanToken}`,
-            'Content-Length': String(stat.size || 0),
+            'Content-Length': String(totalBytes),
+            'X-File-Mtime': String(Math.round(stat.mtimeMs || Date.now())),
           },
         },
         (res) => {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => {
+            signal?.removeEventListener('abort', onAbort);
+            tracker.finish();
             try {
               resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
             } catch {
@@ -1247,15 +1320,22 @@ function createRemotePcExplorerClient({ baseUrl, token } = {}) {
           });
         }
       );
+      const onAbort = () => {
+        try { req.destroy(new Error('ABORTED')); } catch {}
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       req.on('error', (err) => {
-        resolve({ ok: false, message: err?.message || 'Error subiendo archivo.' });
+        signal?.removeEventListener('abort', onAbort);
+        const aborted = signal?.aborted || err?.message === 'ABORTED';
+        resolve({ ok: false, canceled: aborted, message: aborted ? 'Transferencia cancelada.' : (err?.message || 'Error subiendo archivo.') });
       });
       const rs = fs.createReadStream(localFilePath);
       rs.on('error', (err) => {
+        signal?.removeEventListener('abort', onAbort);
         req.destroy();
         resolve({ ok: false, message: err?.message || 'Error leyendo archivo local.' });
       });
-      rs.pipe(req);
+      rs.pipe(tracker.meter).pipe(req);
     });
   }
 

@@ -514,6 +514,7 @@
                     <option value="local">Local / Disco W:</option>
                     <option value="remote">Remoto (Tailscale HTTP)</option>
                   </select>
+                  <button id="artExplorerRemotePcBtn" type="button" class="btn btn-ghost btn-sm" title="Abrir Explorador completo de otras computadoras">Explorar otra PC →</button>
                   <button id="artExplorerUploadBtn" type="button" class="btn btn-ghost btn-sm">↑ Subir</button>
                   <button id="artExplorerRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
                   <button id="artExplorerNewFolderBtn" type="button" class="btn btn-cyan btn-sm">+ Nueva carpeta</button>
@@ -547,9 +548,17 @@
                   <button id="artExplorerMoveBtn" type="button" class="btn btn-ghost btn-sm" disabled>Mover a…</button>
                   <button id="artExplorerRenameBtn" type="button" class="btn btn-ghost btn-sm" disabled>Renombrar</button>
                   <button id="artExplorerDownloadBtn" type="button" class="btn btn-ghost btn-sm" disabled>↓ Descargar</button>
+                  <button id="artExplorerSendBlipBtn" type="button" class="btn btn-cyan btn-sm" disabled title="Enviar selección directo a otra PC por LAN/Tailscale estilo Blip">⚡ Enviar a PC</button>
                   <button id="artExplorerOpenBtn" type="button" class="btn btn-ghost btn-sm" disabled>Abrir en Windows</button>
                   <button id="artExplorerDeleteBtn" type="button" class="btn btn-danger btn-sm" disabled>Eliminar</button>
                 </div>
+              </div>
+
+              <div id="artExplorerBlipBar" class="art-explorer-blip-bar hidden">
+                <span class="pill pill-cyan">⚡ Envío rápido (LAN / Tailscale)</span>
+                <select id="artExplorerBlipTargetSelect" class="input select-input input-compact" aria-label="PC destino para envío rápido"></select>
+                <button id="artExplorerBlipConfirmBtn" type="button" class="btn btn-cyan btn-sm">Enviar a Recibidos</button>
+                <button id="artExplorerBlipCancelBtn" type="button" class="btn btn-ghost btn-sm" title="Cerrar">✕</button>
               </div>
 
               <div id="artExplorerProgressBar" class="art-explorer-progress hidden">
@@ -900,8 +909,28 @@
 
             <div class="remote-pc-fs-pathbar">
               <button id="remotePcFsUpBtn" type="button" class="btn btn-ghost btn-sm" title="Subir un nivel">↑ Subir</button>
+              <nav id="remotePcFsBreadcrumbs" class="art-explorer-breadcrumbs" aria-label="Ruta en PC remota"></nav>
               <span id="remotePcFsPathText" class="remote-pc-fs-path" title="Ruta actual en la PC remota">Elige una PC y haz clic en Conectar / Abrir…</span>
               <button id="remotePcFsRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+            </div>
+
+            <div id="remotePcFsDropZone" class="remote-pc-dropzone">
+              <div class="remote-pc-dropzone-text">
+                <strong>⚡ Envío rápido estilo Blip (LAN / Tailscale):</strong> arrastra archivos desde Windows aquí para enviarlos directo a la carpeta actual (o a <em>Visual Corp Recibidos</em>).
+              </div>
+              <button id="remotePcFsSendQuickBtn" type="button" class="btn btn-cyan btn-sm">⚡ Enviar directo a Recibidos</button>
+            </div>
+
+            <div id="remotePcFsTransferBar" class="art-explorer-progress hidden">
+              <div class="art-explorer-progress-info">
+                <span id="remotePcFsTransferLabel">Transfiriendo…</span>
+                <span id="remotePcFsTransferMeta" class="meta-muted">0 MB/s</span>
+                <span id="remotePcFsTransferPct" class="pill pill-cyan">0%</span>
+              </div>
+              <div class="art-explorer-progress-track">
+                <div id="remotePcFsTransferFill" class="art-explorer-progress-fill" style="width: 0%;"></div>
+              </div>
+              <button id="remotePcFsTransferCancelBtn" type="button" class="btn btn-danger btn-sm">Cancelar</button>
             </div>
 
             <div class="remote-pc-fs-toolbar">
@@ -935,7 +964,8 @@
               <button id="remotePcFsMkdirBtn" type="button" class="btn btn-ghost btn-sm">+ Carpeta</button>
               <button id="remotePcFsRenameBtn" type="button" class="btn btn-ghost btn-sm">Renombrar</button>
               <button id="remotePcFsUploadBtn" type="button" class="btn btn-cyan btn-sm">↑ Subir archivo</button>
-              <button id="remotePcFsDownloadBtn" type="button" class="btn btn-ghost btn-sm">↓ Descargar</button>
+              <button id="remotePcFsDownloadBtn" type="button" class="btn btn-ghost btn-sm" disabled>↓ Descargar</button>
+              <button id="remotePcFsOpenBtn" type="button" class="btn btn-ghost btn-sm" disabled>Abrir archivo</button>
               <button id="remotePcFsDeleteBtn" type="button" class="btn btn-danger btn-sm">Eliminar</button>
             </div>
 

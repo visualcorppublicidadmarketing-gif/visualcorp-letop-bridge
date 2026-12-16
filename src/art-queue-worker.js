@@ -1157,6 +1157,8 @@ function createArtQueueService({
   const localThumbDataCache = new Map();
   const seenNotifIds = new Set();
   const linkedOrderKeys = new Set();
+  const missingRootScanCount = new Map();
+  const localMissingRootCount = new Map();
   let lastPurgedDate = '';
   let lastRemotePurgeDate = '';
   let lastRoleMappingsRefreshAt = 0;
@@ -1511,11 +1513,18 @@ function createArtQueueService({
         dirReadable = false;
       }
     }
-    const rawFiles = dirReadable
-      ? (await withSmbTimeout(scanArtQueueRootAsync(dirPath), 12000, [])) || []
-      : [];
+    const scannedRaw = dirReadable
+      ? await withSmbTimeout(scanArtQueueRootAsync(dirPath), 12000, null)
+      : null;
+    if (dirReadable && scannedRaw === null) {
+      dirReadable = false;
+    }
+    const rawFiles = Array.isArray(scannedRaw) ? scannedRaw : [];
     const rawKeys = new Set(
       rawFiles.map((f) => computeArtFileKey(f.fileName, f.sizeBytes, f.mtimeMs))
+    );
+    const rawNamesLower = new Set(
+      rawFiles.map((f) => String(f.fileName || '').trim().toLowerCase()).filter(Boolean)
     );
     const stableFiles = tracker.observe(rawFiles);
     const shareKey = path.basename(String(dirPath || 'default')).toLowerCase() || 'default';
@@ -1540,8 +1549,15 @@ function createArtQueueService({
     for (const file of stableFiles) {
       const fileKey = computeArtFileKey(file.fileName, file.sizeBytes, file.mtimeMs);
       presentPendingKeys.add(fileKey);
+      localMissingRootCount.delete(fileKey);
 
-      if (!localItemsByKey.has(fileKey)) {
+      const existingLocal = localItemsByKey.get(fileKey);
+      if (existingLocal && existingLocal.status === 'printed' && existingLocal.printedFolder === 'Impreso / Movido de raíz') {
+        existingLocal.status = 'pending';
+        existingLocal.printedAt = null;
+        existingLocal.printedFolder = '';
+        existingLocal.fullPath = file.fullPath;
+      } else if (!existingLocal) {
         const owner = await readWindowsFileOwner(file.fullPath);
         const rec = await createItemRecordAsync(file, {
           shareKey,
@@ -1594,15 +1610,33 @@ function createArtQueueService({
       }
     }
 
-    // Any local item no longer in root and not in printed subfolders -> mark as printed locally
-    for (const [, existing] of localItemsByKey.entries()) {
-      if (existing.status !== 'printed' && existing.status !== 'archived' && !presentPendingKeys.has(existing.fileKey)) {
+    // Any local item truly absent from root across >=2 readable scans (or moved into printed subfolder) -> mark as printed locally
+    if (dirReadable) {
+      for (const [, existing] of localItemsByKey.entries()) {
+        if (existing.status === 'printed' || existing.status === 'archived') continue;
+        const stillInRaw = rawKeys.has(existing.fileKey) || rawNamesLower.has(String(existing.fileName || '').trim().toLowerCase());
+        if (presentPendingKeys.has(existing.fileKey) || stillInRaw) {
+          localMissingRootCount.delete(existing.fileKey);
+          continue;
+        }
         const matchSub = cachedPrintedSubfolderItems.find(
-          (pf) => pf.fileName.toLowerCase() === existing.fileName.toLowerCase()
+          (pf) => pf.fileName.toLowerCase() === String(existing.fileName || '').toLowerCase()
         );
-        existing.status = 'printed';
-        existing.printedAt = existing.printedAt || (matchSub ? new Date(matchSub.mtimeMs).toISOString() : new Date().toISOString());
-        existing.printedFolder = matchSub?.printedFolder || existing.printedFolder || 'Movido de raíz';
+        if (matchSub) {
+          localMissingRootCount.delete(existing.fileKey);
+          existing.status = 'printed';
+          existing.printedAt = existing.printedAt || new Date(matchSub.mtimeMs).toISOString();
+          existing.printedFolder = matchSub.printedFolder || existing.printedFolder || 'Movido de raíz';
+          continue;
+        }
+        const misses = (localMissingRootCount.get(existing.fileKey) || 0) + 1;
+        localMissingRootCount.set(existing.fileKey, misses);
+        if (misses >= 2) {
+          localMissingRootCount.delete(existing.fileKey);
+          existing.status = 'printed';
+          existing.printedAt = existing.printedAt || new Date().toISOString();
+          existing.printedFolder = existing.printedFolder || 'Impreso / Movido de raíz';
+        }
       }
     }
 
@@ -1611,6 +1645,7 @@ function createArtQueueService({
       printedItems: printedRecords,
       printedSubfolderItems: cachedPrintedSubfolderItems,
       rawKeys,
+      rawNamesLower,
       shareKey,
       dirReadable,
       todayKey,
@@ -1634,6 +1669,7 @@ function createArtQueueService({
     printedItems = [],
     printedSubfolderItems = [],
     rawKeys = new Set(),
+    rawNamesLower = new Set(),
     shareKey = 'default',
     dirReadable = false,
   } = {}) {
@@ -1750,7 +1786,44 @@ function createArtQueueService({
       }
     }
 
-    // Detect unprinted items that left the root -> mark printed + notify assigned advisor
+    // Auto-curación: si un archivo sigue físicamente en raíz pero estaba marcado "Impreso / Movido de raíz", devolverlo a pending
+    if (dirReadable && (rawKeys.size || rawNamesLower.size)) {
+      try {
+        const cutoffIso = new Date(Date.now() - 7 * 86400000).toISOString();
+        const { data: falsePrintedRows } = await sb
+          .from('fleet_art_queue')
+          .select('id, file_key, file_name')
+          .eq('organization_id', organizationId)
+          .eq('branch_id', branchId)
+          .eq('share_key', shareKey)
+          .eq('status', 'printed')
+          .eq('printed_folder', 'Impreso / Movido de raíz')
+          .gte('updated_at', cutoffIso)
+          .limit(120);
+
+        const toRestoreIds = (falsePrintedRows || [])
+          .filter((r) => rawKeys.has(r.file_key) || rawNamesLower.has(String(r.file_name || '').trim().toLowerCase()))
+          .map((r) => r.id);
+
+        if (toRestoreIds.length) {
+          const restoreIso = new Date().toISOString();
+          await sb
+            .from('fleet_art_queue')
+            .update({
+              status: 'pending',
+              printed_at: null,
+              printed_folder: '',
+              updated_at: restoreIso,
+            })
+            .in('id', toRestoreIds);
+          appendLog('info', `Cola de Artes: restaurados ${toRestoreIds.length} artes aún presentes en raíz.`);
+        }
+      } catch {
+        // Non-fatal auto-healing
+      }
+    }
+
+    // Detect unprinted items that left the root -> mark printed only after 2 consecutive missing scans (or subfolder match) + notify
     if (dirReadable) {
       try {
         const { data: existingPending } = await sb
@@ -1764,21 +1837,22 @@ function createArtQueueService({
         const nowIso = new Date().toISOString();
         const nowMs = Date.now();
         for (const row of existingPending || []) {
-          if (!rawKeys.has(row.file_key)) {
-            const subMatch = printedSubfolderItems.find(
-              (pf) =>
-                computeArtFileKey(pf.fileName, pf.sizeBytes, pf.mtimeMs) === row.file_key ||
-                pf.fileName.toLowerCase() === String(row.file_name || '').toLowerCase()
-            );
-            const printedAt = subMatch?.mtimeMs ? new Date(subMatch.mtimeMs).toISOString() : nowIso;
-            const printedFolder = subMatch?.printedFolder || 'Impreso / Movido de raíz';
-
+          const decision = evaluatePendingRootPresence({
+            row,
+            rawKeys,
+            rawNamesLower,
+            printedSubfolderItems,
+            missingRootScanCount,
+            threshold: 2,
+            nowIso,
+          });
+          if (decision.action === 'mark_printed') {
             await sb
               .from('fleet_art_queue')
               .update({
                 status: 'printed',
-                printed_at: printedAt,
-                printed_folder: printedFolder,
+                printed_at: decision.printedAt,
+                printed_folder: decision.printedFolder,
                 updated_at: nowIso,
               })
               .eq('id', row.id);
@@ -1786,7 +1860,7 @@ function createArtQueueService({
             if (!row.printed_notified_at) {
               await safeNotifyEvent(sb, row.id, 'art_printed');
             }
-          } else if (!row.urgency_notified_at) {
+          } else if (decision.stillPresent && !row.urgency_notified_at) {
             if (row.is_urgent) {
               await safeNotifyEvent(sb, row.id, 'art_urgent');
             } else {
@@ -2812,6 +2886,54 @@ function createArtQueueService({
   };
 }
 
+function evaluatePendingRootPresence({
+  row,
+  rawKeys = new Set(),
+  rawNamesLower = new Set(),
+  printedSubfolderItems = [],
+  missingRootScanCount = new Map(),
+  threshold = 2,
+  nowIso = new Date().toISOString(),
+} = {}) {
+  const rowId = String(row?.id || row?.file_key || '');
+  const cleanNameLower = String(row?.file_name || '').trim().toLowerCase();
+  const stillPresent = rawKeys.has(row?.file_key) || (cleanNameLower && rawNamesLower.has(cleanNameLower));
+  if (stillPresent) {
+    if (rowId) missingRootScanCount.delete(rowId);
+    return { action: 'keep', stillPresent: true, misses: 0 };
+  }
+
+  const subMatch = printedSubfolderItems.find(
+    (pf) =>
+      computeArtFileKey(pf.fileName, pf.sizeBytes, pf.mtimeMs) === row?.file_key ||
+      String(pf.fileName || '').trim().toLowerCase() === cleanNameLower
+  );
+  if (subMatch) {
+    if (rowId) missingRootScanCount.delete(rowId);
+    return {
+      action: 'mark_printed',
+      stillPresent: false,
+      misses: threshold,
+      printedAt: subMatch.mtimeMs ? new Date(subMatch.mtimeMs).toISOString() : nowIso,
+      printedFolder: subMatch.printedFolder || 'Impreso / Movido de raíz',
+    };
+  }
+
+  const misses = (rowId ? missingRootScanCount.get(rowId) || 0 : 0) + 1;
+  if (misses >= Math.max(1, Number(threshold) || 2)) {
+    if (rowId) missingRootScanCount.delete(rowId);
+    return {
+      action: 'mark_printed',
+      stillPresent: false,
+      misses,
+      printedAt: nowIso,
+      printedFolder: 'Impreso / Movido de raíz',
+    };
+  }
+  if (rowId) missingRootScanCount.set(rowId, misses);
+  return { action: 'keep', stillPresent: false, misses };
+}
+
 module.exports = {
   scanArtQueueRoot,
   scanArtQueueRootAsync,
@@ -2819,6 +2941,7 @@ module.exports = {
   scanPrintedSubfoldersAsync,
   ArtStabilityTracker,
   computeArtFileKey,
+  evaluatePendingRootPresence,
   purgeOldDailyCache,
   findLocalThumbFile,
   extractEmbeddedPreviewFromBuffer,

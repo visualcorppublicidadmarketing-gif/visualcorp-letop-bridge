@@ -81,6 +81,7 @@
     artExplorerRefreshBtn: document.getElementById('artExplorerRefreshBtn'),
     artExplorerModeBadge: document.getElementById('artExplorerModeBadge'),
     artExplorerSourceSelect: document.getElementById('artExplorerSourceSelect'),
+    artExplorerRemotePcBtn: document.getElementById('artExplorerRemotePcBtn'),
     artExplorerUploadBtn: document.getElementById('artExplorerUploadBtn'),
     artExplorerNewFolderBtn: document.getElementById('artExplorerNewFolderBtn'),
     artExplorerSearchInput: document.getElementById('artExplorerSearchInput'),
@@ -94,8 +95,13 @@
     artExplorerMoveBtn: document.getElementById('artExplorerMoveBtn'),
     artExplorerRenameBtn: document.getElementById('artExplorerRenameBtn'),
     artExplorerDownloadBtn: document.getElementById('artExplorerDownloadBtn'),
+    artExplorerSendBlipBtn: document.getElementById('artExplorerSendBlipBtn'),
     artExplorerOpenBtn: document.getElementById('artExplorerOpenBtn'),
     artExplorerDeleteBtn: document.getElementById('artExplorerDeleteBtn'),
+    artExplorerBlipBar: document.getElementById('artExplorerBlipBar'),
+    artExplorerBlipTargetSelect: document.getElementById('artExplorerBlipTargetSelect'),
+    artExplorerBlipConfirmBtn: document.getElementById('artExplorerBlipConfirmBtn'),
+    artExplorerBlipCancelBtn: document.getElementById('artExplorerBlipCancelBtn'),
     artExplorerProgressBar: document.getElementById('artExplorerProgressBar'),
     artExplorerProgressLabel: document.getElementById('artExplorerProgressLabel'),
     artExplorerProgressPct: document.getElementById('artExplorerProgressPct'),
@@ -476,13 +482,23 @@
     allowRemotePcExplorerCheckbox: document.getElementById('allowRemotePcExplorerCheckbox'),
     settingsResourceSummary: document.getElementById('settingsResourceSummary'),
     savePerformancePermsBtn: document.getElementById('savePerformancePermsBtn'),
+    remotePcExplorerCard: document.getElementById('remotePcExplorerCard'),
     remotePcFsTargetSelect: document.getElementById('remotePcFsTargetSelect'),
     remotePcFsConnectBtn: document.getElementById('remotePcFsConnectBtn'),
     remotePcFsStatusPill: document.getElementById('remotePcFsStatusPill'),
     remotePcFsDrivesBar: document.getElementById('remotePcFsDrivesBar'),
     remotePcFsUpBtn: document.getElementById('remotePcFsUpBtn'),
+    remotePcFsBreadcrumbs: document.getElementById('remotePcFsBreadcrumbs'),
     remotePcFsPathText: document.getElementById('remotePcFsPathText'),
     remotePcFsRefreshBtn: document.getElementById('remotePcFsRefreshBtn'),
+    remotePcFsDropZone: document.getElementById('remotePcFsDropZone'),
+    remotePcFsSendQuickBtn: document.getElementById('remotePcFsSendQuickBtn'),
+    remotePcFsTransferBar: document.getElementById('remotePcFsTransferBar'),
+    remotePcFsTransferLabel: document.getElementById('remotePcFsTransferLabel'),
+    remotePcFsTransferMeta: document.getElementById('remotePcFsTransferMeta'),
+    remotePcFsTransferPct: document.getElementById('remotePcFsTransferPct'),
+    remotePcFsTransferFill: document.getElementById('remotePcFsTransferFill'),
+    remotePcFsTransferCancelBtn: document.getElementById('remotePcFsTransferCancelBtn'),
     remotePcFsSearchInput: document.getElementById('remotePcFsSearchInput'),
     remotePcFsTypeFilter: document.getElementById('remotePcFsTypeFilter'),
     remotePcFsSortSelect: document.getElementById('remotePcFsSortSelect'),
@@ -495,6 +511,7 @@
     remotePcFsRenameBtn: document.getElementById('remotePcFsRenameBtn'),
     remotePcFsUploadBtn: document.getElementById('remotePcFsUploadBtn'),
     remotePcFsDownloadBtn: document.getElementById('remotePcFsDownloadBtn'),
+    remotePcFsOpenBtn: document.getElementById('remotePcFsOpenBtn'),
     remotePcFsDeleteBtn: document.getElementById('remotePcFsDeleteBtn'),
     remotePcFsList: document.getElementById('remotePcFsList'),
     remotePcFsPreviewPane: document.getElementById('remotePcFsPreviewPane'),
@@ -6171,6 +6188,11 @@
         updateArtExplorerProgress(progress);
       });
     }
+    if (typeof window.letopBridge.onPcTransferProgress === 'function') {
+      window.letopBridge.onPcTransferProgress((progress) => {
+        updateRemotePcTransferBar(progress);
+      });
+    }
     if (typeof window.letopBridge.onFleetPresenceUpdate === 'function') {
       window.letopBridge.onFleetPresenceUpdate(() => {
         if (activeView === 'fleet-tower') {
@@ -7324,6 +7346,9 @@
     if (els.artExplorerRenameBtn) els.artExplorerRenameBtn.disabled = selCount !== 1;
     if (els.artExplorerDownloadBtn) {
       els.artExplorerDownloadBtn.disabled = selCount !== 1 || Boolean(selectedEntries[0]?.isDir);
+    }
+    if (els.artExplorerSendBlipBtn) {
+      els.artExplorerSendBlipBtn.disabled = selectedEntries.filter((e) => !e.isDir).length === 0;
     }
     if (els.artExplorerOpenBtn) els.artExplorerOpenBtn.disabled = selCount !== 1;
     if (els.artExplorerDeleteBtn) els.artExplorerDeleteBtn.disabled = selCount === 0;
@@ -9603,20 +9628,24 @@
         els.pkgDispatchSelect.value = prev;
       }
     }
-    if (els.remotePcFsTargetSelect) {
-      const prev = els.remotePcFsTargetSelect.value || '';
+    for (const selectEl of [els.remotePcFsTargetSelect, els.artExplorerBlipTargetSelect]) {
+      if (!selectEl) continue;
+      const prev = selectEl.value || '';
       const frag = document.createDocumentFragment();
-      for (const n of nodes) {
+      const sortedNodes = [...nodes].sort((a, b) => Number(Boolean(b?.online)) - Number(Boolean(a?.online)));
+      for (const n of sortedNodes) {
         if (!n.deviceId) continue;
         const opt = document.createElement('option');
         opt.value = n.deviceId;
+        const selfHint = n.deviceId === appState?.config?.deviceId ? ' [Esta PC]' : '';
+        const routeHint = n.lanIp ? ` · LAN` : (n.tailscaleIp ? ' · Tailscale' : '');
         const permHint = n.pcExplorerAllowed === false ? ' · Sin permiso' : '';
-        opt.textContent = `${n.displayName || n.hostname || n.deviceId}${n.assignedPerson ? ` (${n.assignedPerson})` : ''}${n.online ? '' : ' [offline]'}${permHint}`;
+        opt.textContent = `${n.displayName || n.hostname || n.deviceId}${n.assignedPerson ? ` (${n.assignedPerson})` : ''}${selfHint}${n.online ? routeHint : ' [offline]'}${permHint}`;
         frag.appendChild(opt);
       }
-      els.remotePcFsTargetSelect.replaceChildren(frag);
-      if (prev && Array.from(els.remotePcFsTargetSelect.options).some((o) => o.value === prev)) {
-        els.remotePcFsTargetSelect.value = prev;
+      selectEl.replaceChildren(frag);
+      if (prev && Array.from(selectEl.options).some((o) => o.value === prev)) {
+        selectEl.value = prev;
       }
     }
   }
@@ -9629,7 +9658,76 @@
     selected: new Set(),
     clipboard: { mode: null, paths: [] },
     deleteArmedAt: 0,
+    activeTransferId: '',
   };
+
+  function updateRemotePcTransferBar(progress) {
+    if (!els.remotePcFsTransferBar || !progress) return;
+    if (progress.done) {
+      remotePcFsState.activeTransferId = '';
+      setTimeout(() => {
+        if (!remotePcFsState.activeTransferId) {
+          els.remotePcFsTransferBar?.classList.add('hidden');
+        }
+      }, 1500);
+    } else if (progress.transferId) {
+      remotePcFsState.activeTransferId = progress.transferId;
+      els.remotePcFsTransferBar.classList.remove('hidden');
+    }
+    const pct = Math.max(0, Math.min(100, Math.round(Number(progress.percent || 0))));
+    if (els.remotePcFsTransferPct) els.remotePcFsTransferPct.textContent = `${pct}%`;
+    if (els.remotePcFsTransferFill) els.remotePcFsTransferFill.style.width = `${pct}%`;
+    if (els.remotePcFsTransferLabel) {
+      const arrow = progress.direction === 'download' ? '↓ Recibiendo' : '⚡ Enviando';
+      els.remotePcFsTransferLabel.textContent = `${arrow} · ${progress.fileName || ''} (${progress.pcName || 'PC'})`;
+    }
+    if (els.remotePcFsTransferMeta) {
+      const speed = Number(progress.speedMBps || 0);
+      const eta = Number(progress.etaSeconds || 0);
+      const sizeStr = progress.totalBytes > 0
+        ? `${formatBytesCompact(progress.transferredBytes || 0)} / ${formatBytesCompact(progress.totalBytes)}`
+        : '';
+      const etaStr = eta > 0 ? ` · ETA ${eta}s` : '';
+      els.remotePcFsTransferMeta.textContent = `${speed.toFixed(1)} MB/s${sizeStr ? ` · ${sizeStr}` : ''}${etaStr}`;
+    }
+  }
+
+  function renderRemotePcFsBreadcrumbs(dirPath) {
+    if (!els.remotePcFsBreadcrumbs) return;
+    const clean = String(dirPath || '').trim();
+    if (!clean) {
+      els.remotePcFsBreadcrumbs.replaceChildren();
+      return;
+    }
+    const parts = clean.split(/[\\/]+/).filter(Boolean);
+    const frag = document.createDocumentFragment();
+    let acc = '';
+    for (let idx = 0; idx < parts.length; idx += 1) {
+      const seg = parts[idx];
+      if (idx === 0 && /^[A-Za-z]:$/.test(seg)) {
+        acc = `${seg}\\`;
+      } else {
+        acc = acc.endsWith('\\') ? `${acc}${seg}` : `${acc}\\${seg}`;
+      }
+      const targetDir = acc;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `art-explorer-crumb${idx === parts.length - 1 ? ' is-current' : ''}`;
+      btn.textContent = seg;
+      btn.title = targetDir;
+      btn.addEventListener('click', () => {
+        void loadRemotePcFsDir(targetDir);
+      });
+      frag.appendChild(btn);
+      if (idx < parts.length - 1) {
+        const sep = document.createElement('span');
+        sep.className = 'art-explorer-crumb-sep';
+        sep.textContent = '›';
+        frag.appendChild(sep);
+      }
+    }
+    els.remotePcFsBreadcrumbs.replaceChildren(frag);
+  }
 
   function syncRemotePcFsButtons() {
     const hasSel = remotePcFsState.selected.size > 0;
@@ -9646,11 +9744,14 @@
         els.remotePcFsDeleteBtn.textContent = 'Eliminar';
       }
     }
+    const selEntry = remotePcFsState.selected.size === 1
+      ? remotePcFsState.entries.find((e) => e.fullPath === Array.from(remotePcFsState.selected)[0])
+      : null;
     if (els.remotePcFsDownloadBtn) {
-      const selEntry = remotePcFsState.selected.size === 1
-        ? remotePcFsState.entries.find((e) => e.fullPath === Array.from(remotePcFsState.selected)[0])
-        : null;
       els.remotePcFsDownloadBtn.disabled = !selEntry || selEntry.isDir;
+    }
+    if (els.remotePcFsOpenBtn) {
+      els.remotePcFsOpenBtn.disabled = !selEntry || selEntry.isDir;
     }
     if (els.remotePcFsUpBtn) els.remotePcFsUpBtn.disabled = !remotePcFsState.parentDir;
   }
@@ -9811,8 +9912,9 @@
     remotePcFsState.currentDir = res.dirPath || dirPath;
     remotePcFsState.parentDir = res.parentPath || '';
     remotePcFsState.entries = Array.isArray(res.entries) ? res.entries : [];
+    renderRemotePcFsBreadcrumbs(remotePcFsState.currentDir);
     if (els.remotePcFsPathText) {
-      els.remotePcFsPathText.textContent = `${remotePcFsState.currentDir} (${res.totalCount || remotePcFsState.entries.length} elementos${res.truncated ? ', truncado' : ''})`;
+      els.remotePcFsPathText.textContent = `${res.totalCount || remotePcFsState.entries.length} elementos${res.truncated ? ' (truncado)' : ''}`;
     }
     renderRemotePcFsList();
   }
@@ -10251,6 +10353,49 @@
         showToast(res?.message || (res?.ok ? 'Descargado en Descargas.' : 'No se pudo descargar.'), res?.ok ? 'success' : 'error');
       } finally {
         updateArtExplorerActionBar();
+      }
+    });
+    els.artExplorerRemotePcBtn?.addEventListener('click', () => {
+      setActiveView('fleet-tower');
+      setTimeout(() => {
+        els.remotePcExplorerCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        els.remotePcFsTargetSelect?.focus();
+      }, 120);
+    });
+    els.artExplorerSendBlipBtn?.addEventListener('click', () => {
+      if (!els.artExplorerBlipBar) return;
+      if (els.artExplorerBlipTargetSelect && !els.artExplorerBlipTargetSelect.options.length && els.remotePcFsTargetSelect?.options.length) {
+        els.artExplorerBlipTargetSelect.innerHTML = els.remotePcFsTargetSelect.innerHTML;
+      }
+      els.artExplorerBlipBar.classList.toggle('hidden');
+    });
+    els.artExplorerBlipCancelBtn?.addEventListener('click', () => {
+      els.artExplorerBlipBar?.classList.add('hidden');
+    });
+    els.artExplorerBlipConfirmBtn?.addEventListener('click', async () => {
+      const files = getSelectedExplorerEntries().filter((e) => !e.isDir);
+      const targetDeviceId = String(els.artExplorerBlipTargetSelect?.value || '').trim();
+      if (!files.length) {
+        showToast('Selecciona al menos un archivo para enviar.', 'warn');
+        return;
+      }
+      if (!targetDeviceId || !window.letopBridge?.remotePcFsSendFiles) {
+        showToast('Elige una computadora destino en línea.', 'warn');
+        return;
+      }
+      if (els.artExplorerBlipConfirmBtn) els.artExplorerBlipConfirmBtn.disabled = true;
+      try {
+        showToast(`Enviando ${files.length} archivo(s) por LAN/Tailscale…`, 'info');
+        const res = await window.letopBridge.remotePcFsSendFiles({
+          targetDeviceId,
+          relPaths: files.map((f) => f.relPath),
+          artSourceMode: artExplorerState.sourceMode,
+          destDir: '__INBOX__',
+        });
+        showToast(res?.message || (res?.ok ? 'Archivos enviados.' : 'Error enviando archivos.'), res?.ok ? 'success' : 'error');
+        if (res?.ok) els.artExplorerBlipBar?.classList.add('hidden');
+      } finally {
+        if (els.artExplorerBlipConfirmBtn) els.artExplorerBlipConfirmBtn.disabled = false;
       }
     });
     els.artExplorerOpenBtn?.addEventListener('click', async () => {
@@ -11085,18 +11230,74 @@
       if (res?.ok) await loadRemotePcFsDir(remotePcFsState.currentDir);
     });
     els.remotePcFsUploadBtn?.addEventListener('click', async () => {
-      if (!remotePcFsState.currentDir) {
-        showToast('Conecta y abre primero una carpeta destino en la PC remota.', 'warn');
+      const targetId = remotePcFsState.targetDeviceId || String(els.remotePcFsTargetSelect?.value || '').trim();
+      if (!targetId) {
+        showToast('Selecciona primero una PC destino.', 'warn');
         return;
       }
       const res = await window.letopBridge.remotePcFsUpload({
-        targetDeviceId: remotePcFsState.targetDeviceId,
-        destDir: remotePcFsState.currentDir,
+        targetDeviceId: targetId,
+        destDir: remotePcFsState.currentDir || '__INBOX__',
       });
       if (res?.canceled) return;
       showToast(res?.message || (res?.ok ? 'Archivo subido.' : 'Error subiendo archivo.'), res?.ok ? 'success' : 'error');
-      if (res?.ok) await loadRemotePcFsDir(remotePcFsState.currentDir);
+      if (res?.ok && remotePcFsState.currentDir) await loadRemotePcFsDir(remotePcFsState.currentDir);
     });
+    els.remotePcFsSendQuickBtn?.addEventListener('click', async () => {
+      const targetId = String(els.remotePcFsTargetSelect?.value || remotePcFsState.targetDeviceId || '').trim();
+      if (!targetId) {
+        showToast('Elige una PC destino en el selector superior.', 'warn');
+        return;
+      }
+      const res = await window.letopBridge.remotePcFsUpload({
+        targetDeviceId: targetId,
+        destDir: '__INBOX__',
+      });
+      if (res?.canceled) return;
+      showToast(res?.message || (res?.ok ? 'Archivo enviado a Recibidos.' : 'Error enviando archivo.'), res?.ok ? 'success' : 'error');
+    });
+    els.remotePcFsTransferCancelBtn?.addEventListener('click', async () => {
+      if (remotePcFsState.activeTransferId && window.letopBridge?.remotePcFsCancelTransfer) {
+        await window.letopBridge.remotePcFsCancelTransfer({ transferId: remotePcFsState.activeTransferId });
+      }
+    });
+    if (els.remotePcFsDropZone) {
+      els.remotePcFsDropZone.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        els.remotePcFsDropZone.classList.add('is-dragover');
+      });
+      els.remotePcFsDropZone.addEventListener('dragleave', () => {
+        els.remotePcFsDropZone.classList.remove('is-dragover');
+      });
+      els.remotePcFsDropZone.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        els.remotePcFsDropZone.classList.remove('is-dragover');
+        const targetId = String(els.remotePcFsTargetSelect?.value || remotePcFsState.targetDeviceId || '').trim();
+        if (!targetId) {
+          showToast('Elige una PC destino antes de soltar archivos.', 'warn');
+          return;
+        }
+        const dropped = Array.from(ev.dataTransfer?.files || [])
+          .map((f) => (typeof window.letopBridge?.getPathForFile === 'function' ? window.letopBridge.getPathForFile(f) : f?.path) || '')
+          .filter(Boolean);
+        if (!dropped.length) {
+          showToast('No se pudieron leer rutas locales de los archivos arrastrados.', 'warn');
+          return;
+        }
+        const destDir = (remotePcFsState.targetDeviceId === targetId && remotePcFsState.currentDir)
+          ? remotePcFsState.currentDir
+          : '__INBOX__';
+        const res = await window.letopBridge.remotePcFsSendFiles({
+          targetDeviceId: targetId,
+          filePaths: dropped,
+          destDir,
+        });
+        showToast(res?.message || (res?.ok ? 'Enviado.' : 'Error enviando.'), res?.ok ? 'success' : 'error');
+        if (res?.ok && destDir === remotePcFsState.currentDir && remotePcFsState.currentDir) {
+          await loadRemotePcFsDir(remotePcFsState.currentDir);
+        }
+      });
+    }
     els.remotePcFsDownloadBtn?.addEventListener('click', async () => {
       if (remotePcFsState.selected.size !== 1) return;
       const filePath = Array.from(remotePcFsState.selected)[0];
@@ -11106,6 +11307,16 @@
       });
       if (res?.canceled) return;
       showToast(res?.ok ? `Guardado en ${res.path}` : (res?.message || 'Error descargando.'), res?.ok ? 'success' : 'error');
+    });
+    els.remotePcFsOpenBtn?.addEventListener('click', async () => {
+      if (remotePcFsState.selected.size !== 1 || !window.letopBridge?.remotePcFsOpen) return;
+      const filePath = Array.from(remotePcFsState.selected)[0];
+      const res = await window.letopBridge.remotePcFsOpen({
+        targetDeviceId: remotePcFsState.targetDeviceId,
+        filePath,
+      });
+      if (res?.canceled) return;
+      showToast(res?.message || (res?.ok ? 'Abriendo archivo…' : 'No se pudo abrir.'), res?.ok ? 'success' : 'error');
     });
     els.remotePcFsDeleteBtn?.addEventListener('click', async () => {
       if (!remotePcFsState.selected.size) return;

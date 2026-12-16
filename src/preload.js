@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') {
@@ -174,6 +174,11 @@ contextBridge.exposeInMainWorld('letopBridge', {
   remotePcFsDelete: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-delete', payload),
   remotePcFsDownload: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-download', payload),
   remotePcFsUpload: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-upload', payload),
+  remotePcFsOpen: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-open', payload),
+  remotePcFsSendFiles: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-send-files', payload),
+  remotePcFsCancelTransfer: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-cancel-transfer', payload),
+  onPcTransferProgress: (callback) => subscribe('bridge:pc-transfer-progress', callback),
+  getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : (file?.path || '')),
   disconnectRemoteSession: () => ipcRenderer.invoke('bridge:disconnect-remote-session'),
   onRemoteSessionChanged: (callback) => subscribe('bridge:remote-session-changed', callback),
   updateDeviceAssignment: (payload) => ipcRenderer.invoke('bridge:admin-update-device-assignment', payload),
@@ -292,6 +297,11 @@ contextBridge.exposeInMainWorld('vcBridge', {
   remotePcFsDelete: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-delete', payload),
   remotePcFsDownload: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-download', payload),
   remotePcFsUpload: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-upload', payload),
+  remotePcFsOpen: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-open', payload),
+  remotePcFsSendFiles: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-send-files', payload),
+  remotePcFsCancelTransfer: (payload) => ipcRenderer.invoke('bridge:remote-pc-fs-cancel-transfer', payload),
+  onPcTransferProgress: (callback) => subscribe('bridge:pc-transfer-progress', callback),
+  getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : (file?.path || '')),
   disconnectRemoteSession: () => ipcRenderer.invoke('bridge:disconnect-remote-session'),
   onRemoteSessionChanged: (callback) => subscribe('bridge:remote-session-changed', callback),
   updateDeviceAssignment: (payload) => ipcRenderer.invoke('bridge:admin-update-device-assignment', payload),

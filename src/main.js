@@ -23,7 +23,7 @@ const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
 const { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
-const { VISUAL_CORP_TEAM, isPrinterStationRole, findTeamMemberByName } = require('./team-directory');
+const { VISUAL_CORP_TEAM, isPrinterStationRole, isLikelyNonPrinterStationName, findTeamMemberByName } = require('./team-directory');
 const { MODULE_CATALOG, resolveActiveModules } = require('./module-registry');
 const {
   executeRemoteScript,
@@ -13381,7 +13381,10 @@ function bootstrap() {
           const tel = t.bridge_device_id ? (telemetryByDevice.get(t.bridge_device_id) || {}) : {};
           const live = liveByTarget.get(t.id) || null;
           const appRunning = Boolean(live?.appRunning);
-          const isRealPrinterDevice = !linkedDev || !devRole || isPrinterStationRole(devRole);
+          const candidateLabel = linkedDev?.display_name || asset.name || tel.hostname || live?.machineName || '';
+          const isRealPrinterDevice = devRole
+            ? isPrinterStationRole(devRole)
+            : !isLikelyNonPrinterStationName(candidateLabel);
           if (!isRealPrinterDevice && !appRunning) {
             continue;
           }
@@ -13616,7 +13619,31 @@ function bootstrap() {
       }
     });
 
+    const activePcTransfers = new Map();
+    function emitPcTransferProgress(progressPayload) {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+          mainWindow.webContents.send('bridge:pc-transfer-progress', progressPayload);
+        }
+      } catch {
+        // Ignore progress emission failure on closing window
+      }
+    }
+
+    ipcMain.handle('bridge:remote-pc-fs-cancel-transfer', async (_event, payload = {}) => {
+      const transferId = String(payload?.transferId || '').trim();
+      const ctrl = transferId ? activePcTransfers.get(transferId) : null;
+      if (ctrl) {
+        try { ctrl.abort(); } catch {}
+        activePcTransfers.delete(transferId);
+        return { ok: true, canceled: true };
+      }
+      return { ok: false, message: 'Transferencia no activa.' };
+    });
+
     ipcMain.handle('bridge:remote-pc-fs-download', async (_event, payload = {}) => {
+      const transferId = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const ctrl = new AbortController();
       try {
         const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
         if (!resolved.ok) return resolved;
@@ -13628,41 +13655,268 @@ function bootstrap() {
           defaultPath: fileName,
         });
         if (dlg.canceled || !dlg.filePath) return { ok: false, canceled: true, message: 'Descarga cancelada.' };
-        const dl = await resolved.client.downloadToFile(remoteFilePath, dlg.filePath);
+        activePcTransfers.set(transferId, ctrl);
+        emitPcTransferProgress({
+          transferId,
+          direction: 'download',
+          fileName,
+          pcName: resolved.pcName || 'PC Remota',
+          percent: 0,
+          transferredBytes: 0,
+          totalBytes: 0,
+          speedMBps: 0,
+          etaSeconds: 0,
+          done: false,
+        });
+        const dl = await resolved.client.downloadToFile(remoteFilePath, dlg.filePath, {
+          signal: ctrl.signal,
+          onProgress: (p) => {
+            emitPcTransferProgress({
+              transferId,
+              direction: 'download',
+              fileName,
+              pcName: resolved.pcName || 'PC Remota',
+              ...p,
+              done: false,
+            });
+          },
+        });
+        emitPcTransferProgress({
+          transferId,
+          direction: 'download',
+          fileName,
+          pcName: resolved.pcName || 'PC Remota',
+          percent: dl?.ok ? 100 : 0,
+          done: true,
+          error: dl?.ok ? '' : (dl?.message || ''),
+        });
         if (dl?.ok && shell) void shell.showItemInFolder(dlg.filePath);
         return dl;
       } catch (err) {
         return { ok: false, message: err?.message || 'Error descargando archivo remoto.' };
+      } finally {
+        activePcTransfers.delete(transferId);
       }
     });
 
+    ipcMain.handle('bridge:remote-pc-fs-open', async (_event, payload = {}) => {
+      const transferId = `open-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const ctrl = new AbortController();
+      try {
+        const cleanTarget = String(payload?.targetDeviceId || '').trim();
+        const remoteFilePath = String(payload?.filePath || '').trim();
+        if (!remoteFilePath) return { ok: false, message: 'Selecciona un archivo para abrir.' };
+        if (cleanTarget === config.deviceId) {
+          if (!fs.existsSync(remoteFilePath)) {
+            return { ok: false, message: 'El archivo ya no existe.' };
+          }
+          const errStr = shell ? await shell.openPath(remoteFilePath) : '';
+          return errStr ? { ok: false, message: errStr } : { ok: true, path: remoteFilePath };
+        }
+        const resolved = await resolveRemotePcClient(cleanTarget);
+        if (!resolved.ok) return resolved;
+        const safeName = path.basename(remoteFilePath).replace(/[<>:"/\\|?*]/g, '_') || 'archivo';
+        const tempDir = path.join(os.tmpdir(), 'vc-remote-preview');
+        await fs.promises.mkdir(tempDir, { recursive: true });
+        const destLocal = path.join(tempDir, `${Date.now()}-${safeName}`);
+        activePcTransfers.set(transferId, ctrl);
+        emitPcTransferProgress({
+          transferId,
+          direction: 'download',
+          fileName: safeName,
+          pcName: resolved.pcName || 'PC Remota',
+          percent: 0,
+          transferredBytes: 0,
+          totalBytes: 0,
+          speedMBps: 0,
+          etaSeconds: 0,
+          done: false,
+        });
+        const dl = await resolved.client.downloadToFile(remoteFilePath, destLocal, {
+          signal: ctrl.signal,
+          onProgress: (p) => {
+            emitPcTransferProgress({
+              transferId,
+              direction: 'download',
+              fileName: safeName,
+              pcName: resolved.pcName || 'PC Remota',
+              ...p,
+              done: false,
+            });
+          },
+        });
+        emitPcTransferProgress({
+          transferId,
+          direction: 'download',
+          fileName: safeName,
+          pcName: resolved.pcName || 'PC Remota',
+          percent: dl?.ok ? 100 : 0,
+          done: true,
+          error: dl?.ok ? '' : (dl?.message || ''),
+        });
+        if (!dl?.ok) return dl;
+        const errStr = shell ? await shell.openPath(destLocal) : '';
+        return errStr
+          ? { ok: false, message: errStr }
+          : { ok: true, path: destLocal, message: `Abriendo ${safeName}...` };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error abriendo archivo remoto.' };
+      } finally {
+        activePcTransfers.delete(transferId);
+      }
+    });
+
+    async function sendLocalFilesToRemotePc({ targetDeviceId, filePaths = [], destDir = '__INBOX__' } = {}) {
+      const resolved = await resolveRemotePcClient(targetDeviceId);
+      if (!resolved.ok) return resolved;
+      const cleanPaths = (Array.isArray(filePaths) ? filePaths : [])
+        .map((p) => String(p || '').trim())
+        .filter((p) => p && fs.existsSync(p) && fs.statSync(p).isFile());
+      if (!cleanPaths.length) {
+        return { ok: false, message: 'No hay archivos locales válidos para enviar.' };
+      }
+
+      const transferId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const ctrl = new AbortController();
+      activePcTransfers.set(transferId, ctrl);
+      let uploadedCount = 0;
+      let resolvedDestDir = destDir;
+      let lastError = '';
+      try {
+        for (let idx = 0; idx < cleanPaths.length; idx += 1) {
+          if (ctrl.signal.aborted) break;
+          const fp = cleanPaths[idx];
+          const baseName = path.basename(fp);
+          emitPcTransferProgress({
+            transferId,
+            direction: 'upload',
+            fileName: `${baseName} (${idx + 1}/${cleanPaths.length})`,
+            pcName: resolved.pcName || 'PC Remota',
+            percent: 0,
+            transferredBytes: 0,
+            totalBytes: 0,
+            speedMBps: 0,
+            etaSeconds: 0,
+            done: false,
+          });
+          const up = await resolved.client.uploadFromFile(fp, destDir || '__INBOX__', baseName, {
+            signal: ctrl.signal,
+            onProgress: (p) => {
+              emitPcTransferProgress({
+                transferId,
+                direction: 'upload',
+                fileName: `${baseName} (${idx + 1}/${cleanPaths.length})`,
+                pcName: resolved.pcName || 'PC Remota',
+                ...p,
+                done: false,
+              });
+            },
+          });
+          if (up?.ok) {
+            uploadedCount += 1;
+            if (up.destDir) resolvedDestDir = up.destDir;
+          } else {
+            lastError = up?.message || 'Error de transferencia';
+            if (up?.canceled) break;
+          }
+        }
+        const ok = uploadedCount > 0;
+        emitPcTransferProgress({
+          transferId,
+          direction: 'upload',
+          fileName: cleanPaths.length === 1 ? path.basename(cleanPaths[0]) : `${uploadedCount}/${cleanPaths.length} archivos`,
+          pcName: resolved.pcName || 'PC Remota',
+          percent: ok ? 100 : 0,
+          done: true,
+          error: ok ? '' : lastError,
+        });
+        const prettyDest = resolvedDestDir === '__INBOX__' ? 'Descargas\\Visual Corp Recibidos' : resolvedDestDir;
+        return {
+          ok,
+          canceled: ctrl.signal.aborted,
+          uploadedCount,
+          totalCount: cleanPaths.length,
+          pcName: resolved.pcName || 'PC Remota',
+          destDir: resolvedDestDir,
+          message: ctrl.signal.aborted
+            ? 'Transferencia cancelada.'
+            : (ok
+              ? `⚡ ${uploadedCount} archivo(s) enviado(s) a ${resolved.pcName || 'PC'} (${prettyDest}).`
+              : (lastError || 'No se pudo enviar ningún archivo.')),
+        };
+      } finally {
+        activePcTransfers.delete(transferId);
+      }
+    }
+
     ipcMain.handle('bridge:remote-pc-fs-upload', async (_event, payload = {}) => {
       try {
-        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
-        if (!resolved.ok) return resolved;
-        const destDir = String(payload?.destDir || '').trim();
-        if (!destDir) return { ok: false, message: 'Abre primero una carpeta destino en la PC remota.' };
+        const destDir = String(payload?.destDir || '').trim() || '__INBOX__';
         const dlg = await dialog.showOpenDialog(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
-          title: 'Elegir archivo(s) para subir a PC remota',
+          title: 'Elegir archivo(s) para enviar a PC remota',
           properties: ['openFile', 'multiSelections'],
         });
         if (dlg.canceled || !Array.isArray(dlg.filePaths) || !dlg.filePaths.length) {
           return { ok: false, canceled: true, message: 'Subida cancelada.' };
         }
-        let uploadedCount = 0;
-        for (const fp of dlg.filePaths) {
-          const up = await resolved.client.uploadFromFile(fp, destDir, path.basename(fp));
-          if (up?.ok) uploadedCount += 1;
-        }
-        return {
-          ok: uploadedCount > 0,
-          uploadedCount,
-          message: uploadedCount > 0
-            ? `${uploadedCount} archivo(s) subido(s) a ${destDir}.`
-            : 'No se pudo subir ningún archivo.',
-        };
+        return await sendLocalFilesToRemotePc({
+          targetDeviceId: payload?.targetDeviceId,
+          filePaths: dlg.filePaths,
+          destDir,
+        });
       } catch (err) {
         return { ok: false, message: err?.message || 'Error subiendo archivo remoto.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-send-files', async (_event, payload = {}) => {
+      const stagedTempFiles = [];
+      try {
+        const targetDeviceId = String(payload?.targetDeviceId || '').trim();
+        const destDir = String(payload?.destDir || '').trim() || '__INBOX__';
+        const directFilePaths = Array.isArray(payload?.filePaths) ? payload.filePaths.filter(Boolean) : [];
+        const relPaths = Array.isArray(payload?.relPaths) ? payload.relPaths.filter(Boolean) : [];
+
+        if (directFilePaths.length) {
+          return await sendLocalFilesToRemotePc({ targetDeviceId, filePaths: directFilePaths, destDir });
+        }
+
+        if (relPaths.length) {
+          const backend = await resolveExplorerBackend(payload?.artSourceMode || '');
+          const localToSend = [];
+          if (backend.mode === 'remote') {
+            const stageDir = path.join(os.tmpdir(), `vc-blip-stage-${Date.now()}`);
+            await fs.promises.mkdir(stageDir, { recursive: true });
+            for (const rel of relPaths) {
+              const fileName = path.basename(rel);
+              const localStage = path.join(stageDir, fileName);
+              const dl = await backend.client.downloadToFile(rel, localStage);
+              if (dl?.ok) {
+                stagedTempFiles.push(localStage);
+                localToSend.push(localStage);
+              }
+            }
+          } else {
+            for (const rel of relPaths) {
+              const resolved = resolveExplorerPath(backend.baseDir, rel);
+              if (resolved.ok && fs.existsSync(resolved.targetPath) && fs.statSync(resolved.targetPath).isFile()) {
+                localToSend.push(resolved.targetPath);
+              }
+            }
+          }
+          if (!localToSend.length) {
+            return { ok: false, message: 'Elige al menos un archivo (no carpetas) para enviar rápido.' };
+          }
+          return await sendLocalFilesToRemotePc({ targetDeviceId, filePaths: localToSend, destDir });
+        }
+
+        return { ok: false, message: 'No se especificaron archivos para enviar.' };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error enviando archivos.' };
+      } finally {
+        for (const tmp of stagedTempFiles) {
+          await fs.promises.unlink(tmp).catch(() => {});
+        }
       }
     });
 
