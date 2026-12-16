@@ -64,6 +64,7 @@ const {
   mountSmbDrive,
   mountSmbDriveSmart,
   unmountSmbDrive,
+  mountNativeWebDavDrive,
   saveSmbCredentialLocal,
   detectLocalRustDeskInstalled,
   detectLocalParsecPeerId,
@@ -1371,6 +1372,69 @@ function bootstrap() {
       }
     }
     return { ok: true };
+  }
+
+  async function mountGatewayAntiSmbDrive({
+    webdavUrl,
+    token,
+    driveLetter = 'W:',
+    volumeName = 'VisualCorp (Anti-SMB)',
+    allowAutoLetter = true,
+  } = {}) {
+    const cleanUrl = String(webdavUrl || '').trim();
+    const cleanToken = String(token || '').trim();
+    const hasRcloneReady = Boolean(rcloneMountManager && findRcloneExe() && isWinFspInstalled());
+
+    // 1. If Rclone+WinFsp are NOT already present, try Windows native WebClient WebDAV immediately (<2s, zero external dependencies).
+    if (!hasRcloneReady) {
+      const nativeRes = await mountNativeWebDavDrive({
+        webdavUrl: cleanUrl,
+        token: cleanToken,
+        driveLetter,
+        user: 'vc',
+        persistent: true,
+        allowAutoLetter,
+      });
+      if (nativeRes.ok) {
+        return nativeRes;
+      }
+      appendLog('warn', `WebDAV nativo no pudo montar (${nativeRes.message}); intentando Rclone + WinFsp...`);
+      if (rcloneMountManager) {
+        const depsCheck = await ensureRcloneAndWinFspInstalled();
+        if (depsCheck.ok) {
+          return await rcloneMountManager.mountDrive({
+            webdavUrl: cleanUrl,
+            token: cleanToken,
+            driveLetter,
+            volumeName,
+            allowAutoLetter,
+          });
+        }
+      }
+      return nativeRes;
+    }
+
+    // 2. If Rclone+WinFsp ARE already installed, prefer Rclone VFS and fall back to Windows native WebClient if it fails.
+    const rcloneRes = await rcloneMountManager.mountDrive({
+      webdavUrl: cleanUrl,
+      token: cleanToken,
+      driveLetter,
+      volumeName,
+      allowAutoLetter,
+    });
+    if (rcloneRes.ok) {
+      return rcloneRes;
+    }
+    appendLog('warn', `Rclone falló (${rcloneRes.message}); intentando WebDAV nativo de Windows...`);
+    const nativeFallback = await mountNativeWebDavDrive({
+      webdavUrl: cleanUrl,
+      token: cleanToken,
+      driveLetter,
+      user: 'vc',
+      persistent: true,
+      allowAutoLetter,
+    });
+    return nativeFallback.ok ? nativeFallback : rcloneRes;
   }
 
   function getHardwareAuditHistoryPath() {
@@ -12554,19 +12618,12 @@ function bootstrap() {
 
     ipcMain.handle('bridge:mount-rclone-drive', async (_event, payload = {}) => {
       try {
-        if (!rcloneMountManager) {
-          return { ok: false, message: 'Gestor Rclone no inicializado.' };
-        }
         const target = await resolveRemoteGatewayTarget({ forceRefresh: true });
         if (!target) {
           return { ok: false, message: 'No hay ningún Gateway Anti-SMB activo en la sucursal. Actívalo primero en la PC principal.' };
         }
-        const depsCheck = await ensureRcloneAndWinFspInstalled();
-        if (!depsCheck.ok) {
-          return depsCheck;
-        }
         const letter = String(payload?.driveLetter || target.defaultLetter || 'W:').trim();
-        const res = await rcloneMountManager.mountDrive({
+        const res = await mountGatewayAntiSmbDrive({
           webdavUrl: target.webdavUrl,
           token: target.token,
           driveLetter: letter,
@@ -12588,21 +12645,22 @@ function bootstrap() {
 
     ipcMain.handle('bridge:unmount-rclone-drive', async (_event, letter = 'W:') => {
       try {
-        if (!rcloneMountManager) return { ok: false, message: 'Gestor Rclone no inicializado.' };
         const reqLetter = normalizeDriveLetter(letter || 'W:');
-        const statusBefore = rcloneMountManager.getStatus?.() || { mounts: [] };
+        const statusBefore = rcloneMountManager?.getStatus?.() || { mounts: [] };
         const activeList = Array.isArray(statusBefore.mounts) ? statusBefore.mounts : [];
         const hasRequested = activeList.some((m) => m.driveLetter === reqLetter);
         let res;
-        if (!hasRequested && activeList.length > 0) {
+        if (!hasRequested && activeList.length > 0 && rcloneMountManager) {
           await rcloneMountManager.unmountAll();
           res = {
             ok: true,
             letter: reqLetter,
             message: `Desmontada(s) unidad(es) virtual(es): ${activeList.map((m) => m.driveLetter).join(', ')}.`,
           };
-        } else {
+        } else if (hasRequested && rcloneMountManager) {
           res = await rcloneMountManager.unmountDrive(reqLetter);
+        } else {
+          res = await unmountSmbDrive(reqLetter);
         }
         emitState();
         return res;
@@ -13650,21 +13708,17 @@ function bootstrap() {
 
     const resolved = resolveShareUncPath(share, preferTailscaleNow, options) || initialResolved;
     const isGatewayOnlyShare = /\[Gateway Anti-SMB:\s*\/webdav-share\//i.test(String(share?.notes || ''));
-    if (isGatewayOnlyShare && share?.gateway_enabled && share?.gateway_host && share?.gateway_token && rcloneMountManager) {
-      const depsCheck = await ensureRcloneAndWinFspInstalled();
-      if (!depsCheck.ok) {
-        return depsCheck;
-      }
+    if (isGatewayOnlyShare && share?.gateway_enabled && share?.gateway_host && share?.gateway_token) {
       const webdavUrl = buildShareWebDavUrl(share);
-      const rcloneRes = await rcloneMountManager.mountDrive({
+      const gwRes = await mountGatewayAntiSmbDrive({
         webdavUrl,
         token: String(share.gateway_token).trim(),
         driveLetter: resolved.letter,
         volumeName: `${resolved.label} (Anti-SMB)`,
         allowAutoLetter: true,
       });
-      appendLog(rcloneRes.ok ? 'info' : 'warn', `Disco Anti-SMB ${rcloneRes.letter || resolved.letter} (${resolved.label}): ${rcloneRes.message}`);
-      return rcloneRes;
+      appendLog(gwRes.ok ? 'info' : 'warn', `Disco Anti-SMB ${gwRes.letter || resolved.letter} (${resolved.label}): ${gwRes.message}`);
+      return gwRes;
     }
 
     const username = String(options.username || '').trim().replace(/[\r\n]/g, '').slice(0, 96);
@@ -13705,21 +13759,18 @@ function bootstrap() {
       });
     }
 
-    if (!res.ok && share?.gateway_enabled && share?.gateway_host && share?.gateway_token && rcloneMountManager) {
-      appendLog('info', `SMB falló para ${resolved.letter}; activando respaldo Anti-SMB (Rclone/WebDAV)...`);
-      const depsCheck = await ensureRcloneAndWinFspInstalled();
-      if (depsCheck.ok) {
-        const webdavUrl = buildShareWebDavUrl(share);
-        const rcloneRes = await rcloneMountManager.mountDrive({
-          webdavUrl,
-          token: String(share.gateway_token).trim(),
-          driveLetter: resolved.letter,
-          volumeName: `${resolved.label} (Anti-SMB)`,
-          allowAutoLetter: true,
-        });
-        if (rcloneRes.ok) {
-          res = rcloneRes;
-        }
+    if (!res.ok && share?.gateway_enabled && share?.gateway_host && share?.gateway_token) {
+      appendLog('info', `SMB falló para ${resolved.letter}; activando respaldo Anti-SMB (WebClient/Rclone)...`);
+      const webdavUrl = buildShareWebDavUrl(share);
+      const gwRes = await mountGatewayAntiSmbDrive({
+        webdavUrl,
+        token: String(share.gateway_token).trim(),
+        driveLetter: resolved.letter,
+        volumeName: `${resolved.label} (Anti-SMB)`,
+        allowAutoLetter: true,
+      });
+      if (gwRes.ok) {
+        res = gwRes;
       }
     }
 

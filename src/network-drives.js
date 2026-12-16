@@ -1369,6 +1369,135 @@ async function launchRustDeskDirect({ ip, password = '' } = {}) {
   return { ok: true, message: `Abriendo control remoto RustDesk hacia ${cleanIp}...` };
 }
 
+function buildNativeWebDavMountScript({
+  webdavUrl,
+  driveLetter = 'W:',
+  user = 'vc',
+  persistent = true,
+} = {}) {
+  const cleanUrl = String(webdavUrl || '').trim();
+  const cleanLetter = validateDriveLetter(driveLetter, { allowUnc: false }) || 'W:';
+  const cleanUser = String(user || 'vc').trim().replace(/[^A-Za-z0-9_.-]/g, '') || 'vc';
+  const persistFlag = persistent ? '/persistent:yes' : '/persistent:no';
+  const psUrl = cleanUrl.replace(/'/g, "''");
+
+  return [
+    "$ErrorActionPreference = 'Continue'",
+    "$tok = $env:VC_WEBDAV_TOKEN",
+    "if (-not $tok) { Write-Error 'Missing VC_WEBDAV_TOKEN'; exit 2 }",
+    "try {",
+    "  $wcKey = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters'",
+    "  if (Test-Path $wcKey) {",
+    "    $curBal = (Get-ItemProperty -Path $wcKey -Name 'BasicAuthLevel' -ErrorAction SilentlyContinue).BasicAuthLevel",
+    "    if ($curBal -ne 2) { Set-ItemProperty -Path $wcKey -Name 'BasicAuthLevel' -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue }",
+    "    Set-ItemProperty -Path $wcKey -Name 'FileSizeLimitInBytes' -Value 0xffffffff -Type DWord -Force -ErrorAction SilentlyContinue",
+    "  }",
+    "  Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLinkedConnections' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue",
+    "  $svc = Get-Service -Name 'WebClient' -ErrorAction SilentlyContinue",
+    "  if ($svc -and $svc.Status -ne 'Running') {",
+    "    Set-Service -Name 'WebClient' -StartupType Automatic -ErrorAction SilentlyContinue",
+    "    Start-Service -Name 'WebClient' -ErrorAction SilentlyContinue",
+    "  }",
+    "} catch {}",
+    `cmd.exe /c "net use ${cleanLetter} /delete /y >nul 2>&1"`,
+    `$out = & net.exe use ${cleanLetter} '${psUrl}' $tok '/user:${cleanUser}' '${persistFlag}' 2>&1 | Out-String`,
+    "$code = $LASTEXITCODE",
+    "if ($code -ne 0) { Write-Output $out.Trim(); exit $code }",
+    `Write-Output "OK_${cleanLetter}"`,
+  ].join('\n');
+}
+
+async function mountNativeWebDavDrive({
+  webdavUrl,
+  token,
+  driveLetter = 'W:',
+  user = 'vc',
+  persistent = true,
+  allowAutoLetter = true,
+} = {}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, message: 'El montaje WebDAV nativo de Windows solo está disponible en Windows.' };
+  }
+  const cleanUrl = String(webdavUrl || '').trim();
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
+    return { ok: false, message: 'URL WebDAV inválida para el montaje nativo de Windows.' };
+  }
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) {
+    return { ok: false, message: 'Falta el token del Gateway Anti-SMB.' };
+  }
+
+  const requestedLetter = validateDriveLetter(driveLetter, { allowUnc: false }) || 'W:';
+  const usedLetters = await getUsedDriveLettersFromSystem().catch(() => new Set());
+
+  let targetLetter = requestedLetter;
+  let reassignedLetter = false;
+  if (usedLetters.has(requestedLetter) || fs.existsSync(`${requestedLetter}\\`)) {
+    if (!allowAutoLetter) {
+      return {
+        ok: false,
+        letter: requestedLetter,
+        message: `La letra ${requestedLetter} ya está ocupada en Windows.`,
+      };
+    }
+    const occupied = new Set(usedLetters);
+    occupied.add(requestedLetter);
+    const nextFree = findNextAvailableDriveLetter(occupied, requestedLetter);
+    if (!nextFree) {
+      return {
+        ok: false,
+        message: 'No quedan letras de unidad libres en Windows para el disco WebDAV.',
+      };
+    }
+    targetLetter = nextFree;
+    reassignedLetter = true;
+  }
+
+  const script = buildNativeWebDavMountScript({
+    webdavUrl: cleanUrl,
+    driveLetter: targetLetter,
+    user,
+    persistent,
+  });
+
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      {
+        timeout: 20000,
+        windowsHide: true,
+        env: { ...process.env, VC_WEBDAV_TOKEN: cleanToken },
+      }
+    );
+    const ready = fs.existsSync(`${targetLetter}\\`);
+    if (!ready) {
+      return {
+        ok: false,
+        letter: targetLetter,
+        message: String(stdout || '').trim() || `WebClient completó pero ${targetLetter} no quedó visible.`,
+      };
+    }
+    return {
+      ok: true,
+      letter: targetLetter,
+      reassignedLetter,
+      requestedLetter,
+      mode: 'windows_webdav',
+      message: reassignedLetter
+        ? `Disco ${targetLetter} montado vía WebDAV nativo de Windows (sin Rclone) porque ${requestedLetter} ya estaba ocupado.`
+        : `Disco ${targetLetter} montado vía WebDAV nativo de Windows (WebClient Anti-SMB).`,
+    };
+  } catch (err) {
+    const rawMsg = String(err?.stdout || err?.stderr || err?.message || '').trim();
+    return {
+      ok: false,
+      letter: targetLetter,
+      message: translateWindowsSmbError(rawMsg) || rawMsg || 'Error montando disco WebDAV nativo en Windows.',
+    };
+  }
+}
+
 function launchWindowsRdp({ ip } = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'Escritorio remoto RDP solo está disponible en Windows.' };
@@ -1436,6 +1565,8 @@ module.exports = {
   mountSmbShortcut,
   mountSmbDriveSmart,
   unmountSmbDrive,
+  buildNativeWebDavMountScript,
+  mountNativeWebDavDrive,
   getRustDeskCliPath,
   detectLocalRustDeskInstalled,
   detectLocalParsecPeerId,

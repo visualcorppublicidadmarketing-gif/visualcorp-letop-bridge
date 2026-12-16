@@ -20,6 +20,10 @@ const {
   formatRcloneError,
   buildRcloneMountArgs,
 } = require('../src/rclone-mount');
+const {
+  buildNativeWebDavMountScript,
+  mountNativeWebDavDrive,
+} = require('../src/network-drives');
 const { executeRemoteScript } = require('../src/remote-script-runner');
 
 test('v2.31.0 approved packages include winfsp and rclone for Anti-SMB mount', () => {
@@ -314,4 +318,23 @@ test('v2.31.1 executeRemoteScript outputs clean UTF-8 Spanish accents without mo
   assert.equal(res.status, 'completed');
   assert.equal(res.exitCode, 0);
   assert.match(res.stdout, /Configuración IP · caché vacío/);
+});
+
+test('v2.31.2 buildNativeWebDavMountScript and mountNativeWebDavDrive integrate Windows WebClient backup', async () => {
+  const script = buildNativeWebDavMountScript({
+    webdavUrl: 'http://100.108.44.121:17946/webdav',
+    driveLetter: 'w',
+    user: 'vc',
+  });
+  assert.match(script, /BasicAuthLevel/);
+  assert.match(script, /WebClient/);
+  assert.match(script, /\$env:VC_WEBDAV_TOKEN/);
+  assert.match(script, /net\.exe use W: 'http:\/\/100\.108\.44\.121:17946\/webdav'/);
+
+  const badUrl = await mountNativeWebDavDrive({ webdavUrl: 'ftp://invalid', token: 'abc', driveLetter: 'W:' });
+  assert.equal(badUrl.ok, false);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /mountNativeWebDavDrive/);
+  assert.match(mainSrc, /mountGatewayAntiSmbDrive/);
 });
