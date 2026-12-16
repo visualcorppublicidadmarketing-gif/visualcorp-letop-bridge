@@ -236,9 +236,128 @@ function readRecentRipDiskLogs(options = {}) {
   };
 }
 
+function isLikelyNetworkPath(rawPath) {
+  const s = String(rawPath || '').trim();
+  if (!s) return false;
+  return s.startsWith('\\\\');
+}
+
+async function readTailTextAsync(filePath, maxBytes = 65536) {
+  const st = await fs.promises.stat(filePath);
+  const size = st.size;
+  if (size <= 0) return '';
+  const readSize = Math.min(size, maxBytes);
+  const fh = await fs.promises.open(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(readSize);
+    await fh.read(buf, 0, readSize, size - readSize);
+    return buf.toString('utf8');
+  } finally {
+    await fh.close();
+  }
+}
+
+async function readRecentRipDiskLogsAsync(options = {}) {
+  const maxEntries = Math.max(5, Math.min(100, Number(options.maxEntries) || 30));
+  const nowMs = Date.now();
+  const logMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
+  const prnMaxAgeMs = 48 * 60 * 60 * 1000;
+
+  const { logDirs, prnDirs } = discoverRipLogPaths({
+    exePath: isLikelyNetworkPath(options.exePath) ? '' : options.exePath,
+    watchFolders: (Array.isArray(options.watchFolders) ? options.watchFolders : []).filter((p) => !isLikelyNetworkPath(p)),
+  });
+
+  const candidateLogFiles = [];
+  const prnFiles = [];
+  const seenPrn = new Set();
+
+  for (const dir of logDirs) {
+    if (isLikelyNetworkPath(dir)) continue;
+    try {
+      const dirents = (await fs.promises.readdir(dir, { withFileTypes: true })).slice(0, 200);
+      for (const d of dirents) {
+        if (!d.isFile()) continue;
+        const ext = path.extname(d.name).toLowerCase();
+        if (!['.log', '.txt', '.csv'].includes(ext)) continue;
+        const fullPath = path.join(dir, d.name);
+        try {
+          const st = await fs.promises.stat(fullPath);
+          if (st.size <= 0 || nowMs - st.mtimeMs > logMaxAgeMs) continue;
+          candidateLogFiles.push({ fullPath, mtimeMs: st.mtimeMs, source: inferSourceLabel(fullPath) });
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const dir of prnDirs) {
+    if (isLikelyNetworkPath(dir)) continue;
+    try {
+      const dirents = (await fs.promises.readdir(dir, { withFileTypes: true })).slice(0, 200);
+      for (const d of dirents) {
+        if (!d.isFile()) continue;
+        if (path.extname(d.name).toLowerCase() !== '.prn') continue;
+        const fullPath = path.join(dir, d.name);
+        if (seenPrn.has(fullPath.toLowerCase())) continue;
+        seenPrn.add(fullPath.toLowerCase());
+        try {
+          const st = await fs.promises.stat(fullPath);
+          if (nowMs - st.mtimeMs > prnMaxAgeMs) continue;
+          prnFiles.push({
+            name: d.name,
+            fullPath,
+            sizeBytes: st.size,
+            modifiedAt: new Date(st.mtimeMs).toISOString(),
+            mtimeMs: st.mtimeMs,
+          });
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  candidateLogFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  prnFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const entries = [];
+  const sourcesSet = new Set();
+  for (const lf of candidateLogFiles.slice(0, 4)) {
+    sourcesSet.add(lf.source);
+    try {
+      const text = await readTailTextAsync(lf.fullPath);
+      const lines = text.split(/\r?\n/).reverse();
+      for (const line of lines) {
+        const parsed = parseRipLogLine(line, lf.source);
+        if (!parsed) continue;
+        parsed.logFile = path.basename(lf.fullPath);
+        entries.push(parsed);
+        if (entries.length >= maxEntries) break;
+      }
+    } catch {
+      // ignore
+    }
+    if (entries.length >= maxEntries) break;
+  }
+
+  return {
+    scannedDirs: logDirs,
+    sourcesFound: Array.from(sourcesSet),
+    entries: entries.slice(0, maxEntries),
+    prnFiles: prnFiles.slice(0, 20).map(({ mtimeMs, ...rest }) => rest),
+  };
+}
+
 module.exports = {
   STANDARD_RIP_ROOTS,
   parseRipLogLine,
   discoverRipLogPaths,
   readRecentRipDiskLogs,
+  readRecentRipDiskLogsAsync,
 };

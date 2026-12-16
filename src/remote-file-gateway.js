@@ -484,7 +484,7 @@ function createRemoteFileGateway({
 
         if (pathname === '/api/pc-fs/drives' && req.method === 'GET') {
           onPcExplorerAudit('drives', '');
-          sendJson(res, 200, listPcDrivesAndQuickPaths({ artQueueDirPath: baseDir }));
+          sendJson(res, 200, await listPcDrivesAndQuickPaths({ artQueueDirPath: baseDir }));
           return;
         }
         if (pathname === '/api/pc-fs/list' && req.method === 'GET') {

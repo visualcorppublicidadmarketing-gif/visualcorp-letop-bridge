@@ -35,7 +35,7 @@ const SUPERADMIN_DEVICE_IDS = new Set(['6125555e-80f3-4975-a6e4-b6e858f7d6d7']);
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const { exportDailyReport } = require('./report-exporter');
-const { readRecentRipDiskLogs } = require('./rip-log-reader');
+const { readRecentRipDiskLogsAsync } = require('./rip-log-reader');
 const {
   matchPrnFilesToArts,
   computeMaterialWasteReport,
@@ -8574,6 +8574,18 @@ function bootstrap() {
     return table;
   })();
 
+  function getWindowIconPath() {
+    try {
+      const icoPath = path.join(__dirname, '..', 'build', 'icon.ico');
+      if (process.platform === 'win32' && fs.existsSync(icoPath)) return icoPath;
+      const pngPath = path.join(__dirname, '..', 'build', 'icon.png');
+      if (fs.existsSync(pngPath)) return pngPath;
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
   function createBrandTrayIcon() {
     try {
       const iconPngPath = path.join(__dirname, '..', 'build', 'icon.png');
@@ -8838,7 +8850,7 @@ function bootstrap() {
       minHeight: 620,
       show: false,
       title: APP_DISPLAY_NAME,
-      icon: trayIcon || undefined,
+      icon: getWindowIconPath() || trayIcon || undefined,
       autoHideMenuBar: true,
       backgroundColor: '#07080d',
       webPreferences: {
@@ -9484,54 +9496,66 @@ function bootstrap() {
   }
 
   let cachedRipIntel = { at: 0, ripDiskLogs: { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] }, alerts: [] };
+  let ripIntelPromise = null;
   const reportedRipAlertSignatures = new Map();
 
-  function getCachedRipIntelligence({ force = false, notifyNew = false } = {}) {
+  async function getCachedRipIntelligenceAsync({ force = false, notifyNew = false } = {}) {
     const now = Date.now();
-    if (!force && now - cachedRipIntel.at < 25_000) {
+    if (!force && now - cachedRipIntel.at < 60_000) {
       return cachedRipIntel;
     }
-    const watchFolders = [
-      config.artQueueDirPath || '',
-      ...(Array.isArray(config.hotFolders)
-        ? config.hotFolders.map((h) => (typeof h === 'string' ? h : (h?.path || h?.dirPath || h?.folderPath || '')))
-        : []),
-    ].filter(Boolean);
-    const ripDiskLogs = readRecentRipDiskLogs({
-      exePath: config.targetProfile?.exePath || config.letopExePath || '',
-      watchFolders,
-      maxEntries: 35,
-    });
-    const alerts = extractCriticalRipAlerts(ripDiskLogs);
-    cachedRipIntel = { at: now, ripDiskLogs, alerts };
+    if (ripIntelPromise && !force) {
+      return ripIntelPromise;
+    }
+    ripIntelPromise = (async () => {
+      try {
+        const watchFolders = (Array.isArray(config.hotFolders)
+          ? config.hotFolders.map((h) => (typeof h === 'string' ? h : (h?.path || h?.dirPath || h?.folderPath || '')))
+          : []
+        ).filter(Boolean);
+        const ripDiskLogs = await readRecentRipDiskLogsAsync({
+          exePath: config.targetProfile?.exePath || config.letopExePath || '',
+          watchFolders,
+          maxEntries: 35,
+        });
+        const alerts = extractCriticalRipAlerts(ripDiskLogs);
+        cachedRipIntel = { at: Date.now(), ripDiskLogs, alerts };
 
-    if (notifyNew && alerts.length > 0) {
-      for (const al of alerts) {
-        const prevAt = reportedRipAlertSignatures.get(al.signature) || 0;
-        if (now - prevAt < 10 * 60_000) continue;
-        reportedRipAlertSignatures.set(al.signature, now);
-        appendLog('warn', `[Alerta RIP ${al.category}] ${al.source}: ${al.message}`);
-        if (al.severity === 'critical' && Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
-          try {
-            new Notification({
-              title: `Alerta RIP: ${al.category}`,
-              body: `${al.source}: ${al.message.slice(0, 140)}`,
-              silent: false,
-            }).show();
-          } catch {
-            // Non-fatal toast failure
+        if (notifyNew && alerts.length > 0) {
+          const checkNow = Date.now();
+          for (const al of alerts) {
+            const prevAt = reportedRipAlertSignatures.get(al.signature) || 0;
+            if (checkNow - prevAt < 10 * 60_000) continue;
+            reportedRipAlertSignatures.set(al.signature, checkNow);
+            appendLog('warn', `[Alerta RIP ${al.category}] ${al.source}: ${al.message}`);
+            if (al.severity === 'critical' && Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+              try {
+                new Notification({
+                  title: `Alerta RIP: ${al.category}`,
+                  body: `${al.source}: ${al.message.slice(0, 140)}`,
+                  silent: false,
+                }).show();
+              } catch {
+                // Non-fatal toast failure
+              }
+            }
           }
         }
+        return cachedRipIntel;
+      } finally {
+        ripIntelPromise = null;
       }
-    }
-    return cachedRipIntel;
+    })();
+    return ripIntelPromise;
   }
 
   function enrichSnapshotWithPrnMatches(snap) {
     if (!snap || !Array.isArray(snap.items) || !snap.items.length) return snap;
     try {
-      const { ripDiskLogs } = getCachedRipIntelligence();
-      const prnFiles = Array.isArray(ripDiskLogs?.prnFiles) ? ripDiskLogs.prnFiles : [];
+      if (Date.now() - cachedRipIntel.at >= 60_000) {
+        void getCachedRipIntelligenceAsync().catch(() => {});
+      }
+      const prnFiles = Array.isArray(cachedRipIntel?.ripDiskLogs?.prnFiles) ? cachedRipIntel.ripDiskLogs.prnFiles : [];
       if (!prnFiles.length) return snap;
       const matched = matchPrnFilesToArts(snap.items, prnFiles);
       if (!matched.matchedCount) return snap;
@@ -9700,7 +9724,7 @@ function bootstrap() {
         }
         let ripDiskLogs = { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] };
         try {
-          ripDiskLogs = getCachedRipIntelligence({ force: true }).ripDiskLogs;
+          ripDiskLogs = (await getCachedRipIntelligenceAsync({ force: true })).ripDiskLogs;
         } catch {
           // Keep empty disk logs when unreadable
         }
@@ -12257,9 +12281,10 @@ function bootstrap() {
     ipcMain.handle('bridge:get-art-queue', async (_event, options = {}) => {
       try {
         if (!artQueueService) return { ok: true, items: [], activeWorkers: [], pcRoleMappings: [] };
-        const snap = options?.includePreviousDays
-          ? await artQueueService.scanAndProcessOnce({ includePreviousDays: true })
-          : await artQueueService.getSnapshot();
+        const snap = await artQueueService.getSnapshot();
+        if (options?.includePreviousDays) {
+          void artQueueService.scanAndProcessOnce({ includePreviousDays: true }).catch(() => {});
+        }
         return enrichSnapshotWithPrnMatches(snap);
       } catch (error) {
         return { ok: false, message: error.message, items: [] };
@@ -14542,7 +14567,7 @@ function bootstrap() {
       ]);
       let ripAlertSummary = [];
       try {
-        ripAlertSummary = getCachedRipIntelligence({ notifyNew: true }).alerts.slice(0, 6);
+        ripAlertSummary = (await getCachedRipIntelligenceAsync({ notifyNew: true })).alerts.slice(0, 6);
       } catch {
         ripAlertSummary = [];
       }

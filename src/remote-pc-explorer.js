@@ -3,6 +3,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 
 let cachedSharp = null;
 function loadSharpSafe() {
@@ -80,18 +83,40 @@ function sanitizePcEntryName(rawName) {
   return { ok: true, name: clean };
 }
 
-function listPcDrivesAndQuickPaths({ artQueueDirPath = '' } = {}) {
+async function listPcDrivesAndQuickPaths({ artQueueDirPath = '' } = {}) {
   const drives = [];
   if (process.platform === 'win32') {
-    for (let code = 67; code <= 90; code += 1) {
-      const letter = `${String.fromCharCode(code)}:`;
-      const rootPath = `${letter}\\`;
+    let loaded = false;
+    try {
+      const { stdout } = await execFileAsync(
+        'fsutil.exe',
+        ['fsinfo', 'drives'],
+        { timeout: 2000, windowsHide: true }
+      );
+      const matches = String(stdout || '').match(/\b[A-Z]:(?=\\)/gi) || [];
+      for (const match of matches) {
+        const letter = match.toUpperCase();
+        drives.push({ label: letter, path: `${letter}\\`, kind: 'drive' });
+      }
+      loaded = drives.length > 0;
+    } catch {
+      // Fallback below
+    }
+    if (!loaded) {
       try {
-        if (fs.existsSync(rootPath)) {
-          drives.push({ label: letter, path: rootPath, kind: 'drive' });
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', '[System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0,2) }'],
+          { timeout: 3000, windowsHide: true }
+        );
+        for (const line of String(stdout || '').split(/\r?\n/)) {
+          const letter = line.trim().toUpperCase();
+          if (/^[A-Z]:$/.test(letter)) {
+            drives.push({ label: letter, path: `${letter}\\`, kind: 'drive' });
+          }
         }
       } catch {
-        // Ignore locked/unready drives
+        drives.push({ label: 'C:', path: 'C:\\', kind: 'drive' });
       }
     }
   } else {
@@ -116,7 +141,8 @@ function listPcDrivesAndQuickPaths({ artQueueDirPath = '' } = {}) {
     const clean = normalizeWinPath(item.path);
     if (!clean || seen.has(clean.toLowerCase())) continue;
     try {
-      if (fs.existsSync(clean) && fs.statSync(clean).isDirectory()) {
+      const st = await fs.promises.stat(clean);
+      if (st.isDirectory()) {
         seen.add(clean.toLowerCase());
         quickPaths.push({ label: item.label, path: clean, kind: 'quick' });
       }

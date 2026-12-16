@@ -601,59 +601,43 @@ function invalidateSmbMappingsCache() {
   smbMappingsCache = { at: 0, value: null };
 }
 
+function parseNetUseOutput(rawStdout) {
+  const lines = String(rawStdout || '').split(/\r?\n/);
+  const rows = [];
+  for (const rawLine of lines) {
+    const m = rawLine.match(/^\s*([A-Za-zÁÉÍÓÚÑáéíóúñ\s]{0,20}?)\s*([A-Z]:)\s+(\\\\[^\r\n]+)$/i);
+    if (!m) continue;
+    const rawStatus = String(m[1] || '').trim();
+    const letter = String(m[2] || '').trim().toUpperCase();
+    let uncPath = String(m[3] || '')
+      .replace(/\s{2,}(?:Microsoft\s+Windows\s+Network|Red\s+de\s+Microsoft\s+Windows|Web\s+Client\s+Network|Red\s+de\s+Web\s+Client|Cliente\s+Web|WinFsp\.Np|VirtualBox.*|VMware.*)$/i, '')
+      .replace(/\s{3,}.*$/, '')
+      .trim();
+    if (!letter || !uncPath) continue;
+    rows.push({
+      letter,
+      uncPath,
+      status: rawStatus || 'OK',
+    });
+  }
+  return rows;
+}
+
 async function listActiveSmbMappings({ forceRefresh = false } = {}) {
   if (process.platform !== 'win32') return [];
-  if (!forceRefresh && smbMappingsCache.value && Date.now() - smbMappingsCache.at < 8_000) {
+  if (!forceRefresh && smbMappingsCache.value && Date.now() - smbMappingsCache.at < 12_000) {
     return smbMappingsCache.value;
   }
   if (smbMappingsInFlight) return smbMappingsInFlight;
 
   smbMappingsInFlight = (async () => {
     try {
-      const psScript = [
-        '$list = New-Object System.Collections.Generic.List[object]',
-        '$seen = @{}',
-        'try {',
-        '  foreach ($m in @(Get-SmbMapping -ErrorAction SilentlyContinue)) {',
-        '    if ($m -and $m.LocalPath) {',
-        '      $k = ([string]$m.LocalPath).Trim().ToUpper()',
-        '      $seen[$k] = $true',
-        '      $list.Add([PSCustomObject]@{ LocalPath=$k; RemotePath=[string]$m.RemotePath; Status=[string]$m.Status })',
-        '    }',
-        '  }',
-        '} catch {}',
-        'try {',
-        '  foreach ($d in @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=4" -ErrorAction SilentlyContinue)) {',
-        '    if ($d -and $d.DeviceID -and $d.ProviderName) {',
-        '      $k = ([string]$d.DeviceID).Trim().ToUpper()',
-        '      if (-not $seen.ContainsKey($k)) {',
-        '        $seen[$k] = $true',
-        '        $list.Add([PSCustomObject]@{ LocalPath=$k; RemotePath=[string]$d.ProviderName; Status="OK" })',
-        '      }',
-        '    }',
-        '  }',
-        '} catch {}',
-        '$list | ConvertTo-Json -Compress',
-      ].join('; ');
       const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', psScript],
-        { timeout: 7000, windowsHide: true, maxBuffer: 512 * 1024 },
+        'net.exe',
+        ['use'],
+        { timeout: 3000, windowsHide: true, maxBuffer: 512 * 1024 },
       );
-      const trimmed = String(stdout || '').trim();
-      if (!trimmed) {
-        smbMappingsCache = { at: Date.now(), value: [] };
-        return [];
-      }
-      const parsed = JSON.parse(trimmed);
-      const rows = Array.isArray(parsed) ? parsed : [parsed];
-      const mapped = rows
-        .filter((r) => r && r.LocalPath)
-        .map((r) => ({
-          letter: String(r.LocalPath || '').trim().toUpperCase(),
-          uncPath: String(r.RemotePath || '').trim(),
-          status: String(r.Status || 'OK').trim(),
-        }));
+      const mapped = parseNetUseOutput(stdout);
       smbMappingsCache = { at: Date.now(), value: mapped };
       return mapped;
     } catch {
@@ -872,14 +856,50 @@ async function unmountSmbDrive(letter) {
   }
 }
 
+let usedDriveLettersCache = { at: 0, letters: [] };
+
 async function getUsedDriveLettersFromSystem() {
   const used = new Set(['A:', 'B:', 'C:', 'D:']);
   if (process.platform !== 'win32') return used;
   try {
-    for (const letter of ALL_ASSIGNABLE_LETTERS) {
-      if (fs.existsSync(`${letter}\\`)) {
-        used.add(letter);
+    const now = Date.now();
+    let sysLetters = usedDriveLettersCache.letters;
+    if (now - usedDriveLettersCache.at >= 15_000) {
+      let loaded = false;
+      try {
+        const { stdout } = await execFileAsync(
+          'fsutil.exe',
+          ['fsinfo', 'drives'],
+          { timeout: 2000, windowsHide: true }
+        );
+        const matches = String(stdout || '').match(/\b[A-Z]:(?=\\)/gi) || [];
+        if (matches.length > 0) {
+          sysLetters = matches.map((d) => d.toUpperCase());
+          usedDriveLettersCache = { at: Date.now(), letters: sysLetters };
+          loaded = true;
+        }
+      } catch {
+        // Fallback below if fsutil is restricted for non-admin
       }
+      if (!loaded) {
+        try {
+          const { stdout } = await execFileAsync(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', '[System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0,2) }'],
+            { timeout: 3000, windowsHide: true }
+          );
+          sysLetters = String(stdout || '')
+            .split(/\r?\n/)
+            .map((line) => line.trim().toUpperCase())
+            .filter((d) => /^[A-Z]:$/.test(d));
+          usedDriveLettersCache = { at: Date.now(), letters: sysLetters };
+        } catch {
+          // Keep activeMappings fallback below
+        }
+      }
+    }
+    for (const d of sysLetters) {
+      used.add(d);
     }
     const activeMappings = await listActiveSmbMappings();
     for (const m of activeMappings) {
@@ -1600,6 +1620,7 @@ module.exports = {
   runTailscaleUp,
   waitForTailscaleOnline,
   listActiveSmbMappings,
+  parseNetUseOutput,
   getUsedDriveLettersFromSystem,
   saveSmbCredentialLocal,
   mountSmbDrive,

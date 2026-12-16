@@ -20,17 +20,20 @@ function buildWrappedSvg(rawSvg) {
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <defs>
     <linearGradient id="vc-bg-grad" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#111827" />
-      <stop offset="100%" stop-color="#05070e" />
+      <stop offset="0%" stop-color="#17254a" />
+      <stop offset="100%" stop-color="#090e1d" />
     </linearGradient>
-    <linearGradient id="vc-ring-grad" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#069cdb" stop-opacity="0.55" />
-      <stop offset="50%" stop-color="#e5007e" stop-opacity="0.45" />
-      <stop offset="100%" stop-color="#ffec00" stop-opacity="0.45" />
+    <linearGradient id="vc-ring-grad" x1="12" y1="12" x2="244" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00b4ff" stop-opacity="0.95" />
+      <stop offset="50%" stop-color="#ff1a9b" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#ffef26" stop-opacity="0.95" />
     </linearGradient>
+    <filter id="vc-glow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#009ee2" flood-opacity="0.45" />
+    </filter>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#vc-bg-grad)" stroke="url(#vc-ring-grad)" stroke-width="6" />
-  <g transform="translate(36, 42) scale(2.85)">
+  <rect x="6" y="6" width="244" height="244" rx="56" fill="url(#vc-bg-grad)" stroke="url(#vc-ring-grad)" stroke-width="11" />
+  <g transform="translate(13, 18) scale(3.58)" filter="url(#vc-glow)">
     ${innerContent}
   </g>
 </svg>`.trim();

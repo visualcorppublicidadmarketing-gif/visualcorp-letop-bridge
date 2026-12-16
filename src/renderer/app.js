@@ -2372,7 +2372,7 @@
       els.allowRemotePcExplorerCheckbox.checked = config.allowRemotePcExplorer !== false;
     }
     if (els.settingsResourceSummary) {
-      const m = state.metrics || {};
+      const m = appState?.metrics || {};
       const cpu = Number.isFinite(Number(m.cpuPercent)) ? `${Math.round(Number(m.cpuPercent))}%` : '--';
       const ram = Number.isFinite(Number(m.ramPercent)) ? `${Math.round(Number(m.ramPercent))}%` : '--';
       els.settingsResourceSummary.textContent = `CPU ${cpu} · RAM ${ram} · Gateway ${config.allowRemotePcExplorer !== false ? 'Habilitado' : 'Restringido'}`;
@@ -8175,6 +8175,11 @@
 
   async function refreshArtQueue({ scanNow = false, includePreviousDays = true } = {}) {
     if (!window.letopBridge?.getArtQueue) return;
+    if (latestArtQueueSnap && !scanNow) {
+      renderArtQueueView(latestArtQueueSnap);
+    } else if (els.artQueueWorkerSummary && (!latestArtQueueSnap || /Esperando configuración/i.test(els.artQueueWorkerSummary.textContent || ''))) {
+      els.artQueueWorkerSummary.textContent = scanNow ? 'Escaneando New Artes Finales…' : 'Cargando Cola de Artes…';
+    }
     const opts = { includePreviousDays: Boolean(includePreviousDays) };
     const snap = scanNow
       ? await window.letopBridge.scanArtQueueNow(opts)

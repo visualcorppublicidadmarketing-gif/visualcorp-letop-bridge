@@ -20,6 +20,7 @@ const {
   buildNativeWebDavMountScript,
   mountNativeWebDavDrive,
   findExistingMappingForShare,
+  parseNetUseOutput,
 } = require('../src/network-drives');
 const { executeRemoteScript } = require('../src/remote-script-runner');
 const {
@@ -27,7 +28,7 @@ const {
   resolveRemotePlaybook,
 } = require('../src/remote-playbooks');
 const { buildDailyReportHtml, summarizeReportItems } = require('../src/report-exporter');
-const { parseRipLogLine, readRecentRipDiskLogs } = require('../src/rip-log-reader');
+const { parseRipLogLine, readRecentRipDiskLogs, readRecentRipDiskLogsAsync } = require('../src/rip-log-reader');
 const {
   isWindowsDriveStatusHealthy,
   isWingetAlreadyInstalledOutput,
@@ -383,7 +384,7 @@ test('v2.32.0 remote playbooks catalog and WebDAV active mapping detection', () 
   const netDrivesSrc = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
   const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
-  assert.match(netDrivesSrc, /Win32_LogicalDisk/);
+  assert.match(netDrivesSrc, /parseNetUseOutput/);
   assert.match(mainSrc, /remotePlaybooks:\s*listRemotePlaybooks\(\)/);
   assert.match(mainSrc, /script_body/);
   assert.match(mainSrc, /gateway_enabled,gateway_host,gateway_port,gateway_token/);
@@ -668,5 +669,52 @@ test('v2.33.0 Remote PC File Explorer (AnyDesk-style) enforces permissions, syst
   } finally {
     await gw.stop();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('v2.33.1 non-blocking Art Queue batch URL signing, async RIP disk scanner & sharp Windows taskbar icon', async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.ok(Array.isArray(pkg.build?.files) && pkg.build.files.includes('build/icon.ico'), 'build/icon.ico debe estar empaquetado');
+
+  const workerSrc = fs.readFileSync(path.join(ROOT, 'src', 'art-queue-worker.js'), 'utf8');
+  assert.match(workerSrc, /createSignedUrls/);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /getCachedRipIntelligenceAsync/);
+  assert.match(mainSrc, /getWindowIconPath/);
+  assert.match(mainSrc, /const snap = await artQueueService\.getSnapshot\(\)/);
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.doesNotMatch(appSrc, /els\.settingsResourceSummary[\s\S]{0,120}\bstate\.metrics\b/);
+  assert.match(appSrc, /appState\?\.metrics/);
+
+  const netSrc = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
+  assert.doesNotMatch(netSrc, /async function getUsedDriveLettersFromSystem[\s\S]{0,260}fs\.existsSync/);
+  assert.doesNotMatch(netSrc, /async function listActiveSmbMappings[\s\S]{0,600}Win32_LogicalDisk/);
+
+  const parsedNetUse = parseNetUseOutput([
+    'Conectado    R:        \\\\Visualdesing1\\R         Microsoft Windows Network',
+    '             U:        \\\\server\\Disco_R (Anti-SMB)',
+    'Conectado    W:        \\\\Esteban\\NEW ARTES FINALES',
+  ].join('\n'));
+  assert.equal(parsedNetUse.length, 3);
+  assert.equal(parsedNetUse[0].letter, 'R:');
+  assert.equal(parsedNetUse[0].uncPath, '\\\\Visualdesing1\\R');
+  assert.equal(parsedNetUse[1].uncPath, '\\\\server\\Disco_R (Anti-SMB)');
+  assert.equal(parsedNetUse[1].status, 'OK');
+  assert.equal(parsedNetUse[2].uncPath, '\\\\Esteban\\NEW ARTES FINALES');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-riplog-async-'));
+  try {
+    const logDir = path.join(tmpDir, 'BYHX', 'Log');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(path.join(logDir, 'PrintLog.txt'), '2026-12-16 11:00:00 Job lona_async.prn completed\n', 'utf8');
+    const disk = await readRecentRipDiskLogsAsync({
+      exePath: path.join(tmpDir, 'BYHX', 'PrintManager.exe'),
+      watchFolders: [],
+    });
+    assert.ok(disk.entries.some((e) => e.fileName === 'lona_async.prn'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

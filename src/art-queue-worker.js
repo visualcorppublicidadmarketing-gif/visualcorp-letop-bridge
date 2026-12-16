@@ -872,10 +872,7 @@ function autoDetectArtQueueDir(activeMappings = [], smbMounts = []) {
     candidates.push(clean);
   };
 
-  for (const preferredLetter of ['W:', 'Z:', 'Y:', 'X:', 'V:', 'U:']) {
-    pushCandidate(`${preferredLetter}\\New Artes Finales`);
-    pushCandidate(`${preferredLetter}\\`);
-  }
+  // Prioritize known healthy active mappings and explicit mounts FIRST so stale WinFsp/FUSE letters (e.g. U:/V:) never stall fs.existsSync
   for (const m of Array.isArray(activeMappings) ? activeMappings : []) {
     if (m?.letter && /^[A-Z]:$/i.test(String(m.letter).trim())) {
       const ltr = String(m.letter).trim().toUpperCase();
@@ -898,6 +895,12 @@ function autoDetectArtQueueDir(activeMappings = [], smbMounts = []) {
       const unc = String(m.uncPath).replace(/\\+$/, '');
       pushCandidate(`${unc}\\New Artes Finales`);
       pushCandidate(unc);
+    }
+  }
+  if (!Array.isArray(activeMappings) || activeMappings.length === 0) {
+    for (const preferredLetter of ['W:', 'Z:', 'Y:', 'X:']) {
+      pushCandidate(`${preferredLetter}\\New Artes Finales`);
+      pushCandidate(`${preferredLetter}\\`);
     }
   }
 
@@ -1899,6 +1902,48 @@ function createArtQueueService({
 
     const todayKey = getLocalQueueDateKey();
     const workersMap = new Map();
+
+    // Batch-sign missing thumbnail URLs instead of 300 sequential network roundtrips
+    const uncachedPaths = [];
+    const seenUncached = new Set();
+    const nowMs = Date.now();
+    for (const row of data) {
+      if (!row?.thumb_path) continue;
+      const cached = signedUrlCache.get(row.thumb_path);
+      if (cached && cached.expiresAt > nowMs + 30000) continue;
+      if (seenUncached.has(row.thumb_path)) continue;
+      seenUncached.add(row.thumb_path);
+      uncachedPaths.push(row.thumb_path);
+    }
+
+    if (uncachedPaths.length > 0 && typeof sb.storage?.from === 'function') {
+      const storageBucket = sb.storage.from('art-queue-thumbs');
+      const chunkPromises = [];
+      for (let i = 0; i < uncachedPaths.length; i += 100) {
+        const chunk = uncachedPaths.slice(i, i + 100);
+        chunkPromises.push(
+          Promise.resolve(
+            typeof storageBucket.createSignedUrls === 'function'
+              ? storageBucket.createSignedUrls(chunk, 3600)
+              : { data: null }
+          )
+            .then(({ data: signedList }) => {
+              if (!Array.isArray(signedList)) return;
+              for (const entry of signedList) {
+                if (entry?.path && entry?.signedUrl) {
+                  signedUrlCache.set(entry.path, {
+                    url: entry.signedUrl,
+                    expiresAt: Date.now() + 3600000,
+                  });
+                }
+              }
+            })
+            .catch(() => {})
+        );
+      }
+      await Promise.all(chunkPromises);
+    }
+
     const out = [];
     for (const row of data) {
       if (row.worker_hostname) {
@@ -1908,37 +1953,19 @@ function createArtQueueService({
         workersMap.set(row.worker_hostname, prev);
       }
 
-      let thumbUrl = '';
-      if (row.thumb_path) {
-        const cached = signedUrlCache.get(row.thumb_path);
-        if (cached && cached.expiresAt > Date.now() + 30000) {
-          thumbUrl = cached.url;
-        } else {
-          try {
-            const { data: signed } = await sb.storage
-              .from('art-queue-thumbs')
-              .createSignedUrl(row.thumb_path, 3600);
-            if (signed?.signedUrl) {
-              thumbUrl = signed.signedUrl;
-              signedUrlCache.set(row.thumb_path, { url: thumbUrl, expiresAt: Date.now() + 3600000 });
-            }
-          } catch {
-            // Fall back to local disk cache
-          }
-        }
-      }
-
+      const thumbUrl = row.thumb_path ? (signedUrlCache.get(row.thumb_path)?.url || '') : '';
       const localMatch = localItemsByKey.get(row.file_key);
-      let localThumbHit = null;
-      if (localMatch?.localThumbPath && fs.existsSync(localMatch.localThumbPath)) {
-        localThumbHit = { path: localMatch.localThumbPath, contentType: 'image/webp' };
-      } else {
-        localThumbHit = findLocalThumbFile(cacheRootDir, row.file_key, row.queue_date || todayKey);
-      }
-
       let thumbDataUrl = '';
-      if (localThumbHit?.path) {
-        thumbDataUrl = await readLocalThumbDataUrl(localThumbHit.path, localThumbHit.contentType);
+      if (!thumbUrl) {
+        let localThumbHit = null;
+        if (localMatch?.localThumbPath && fs.existsSync(localMatch.localThumbPath)) {
+          localThumbHit = { path: localMatch.localThumbPath, contentType: 'image/webp' };
+        } else {
+          localThumbHit = findLocalThumbFile(cacheRootDir, row.file_key, row.queue_date || todayKey);
+        }
+        if (localThumbHit?.path) {
+          thumbDataUrl = await readLocalThumbDataUrl(localThumbHit.path, localThumbHit.contentType);
+        }
       }
 
       const aging = computeArtAging(row.detected_at, row.status, Boolean(row.is_urgent));
