@@ -995,6 +995,14 @@ async function mountSmbDriveSmart({
 
   const existing = findExistingMappingForShare({ targetUncs: allTargetUncs, activeMappings });
   if (existing && existing.healthy) {
+    await mirrorDriveToUserSessionAsync({
+      driveLetter: existing.letter,
+      targetPath: existing.uncPath,
+      label,
+      user: username,
+      password,
+      persistent,
+    }).catch(() => {});
     return {
       ok: true,
       alreadyMounted: true,
@@ -1058,6 +1066,17 @@ async function mountSmbDriveSmart({
     password,
     persistent,
   });
+
+  if (res.ok) {
+    await mirrorDriveToUserSessionAsync({
+      driveLetter: targetLetter,
+      targetPath: validUnc,
+      label,
+      user: username,
+      password,
+      persistent,
+    }).catch(() => {});
+  }
 
   if (res.ok && reassignedLetter) {
     return {
@@ -1430,17 +1449,169 @@ async function launchRustDeskDirect({ ip, password = '' } = {}) {
   return { ok: true, message: `Abriendo control remoto RustDesk hacia ${cleanIp}...` };
 }
 
+function toWebDavUncForExplorer(webdavUrl) {
+  const cleanUrl = String(webdavUrl || '').trim();
+  if (!cleanUrl) return '';
+  let parsed;
+  try {
+    parsed = new URL(cleanUrl);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '';
+  }
+  const host = String(parsed.hostname || '').trim().replace(/^\[|\]$/g, '');
+  if (!host || /[\r\n\s\\/<>:"'|?*]/.test(host)) return '';
+  const isHttps = parsed.protocol === 'https:';
+  const explicitPort = String(parsed.port || '').trim();
+  const sslSuffix = isHttps ? '@SSL' : '';
+  const portSuffix = explicitPort ? `@${explicitPort}` : '';
+  const cleanPath = String(parsed.pathname || '')
+    .replace(/\/+$/g, '')
+    .replace(/\//g, '\\');
+  return `\\\\${host}${sslSuffix}${portSuffix}\\DavWWWRoot${cleanPath}`;
+}
+
+function buildUserSessionDriveMirrorSnippet({
+  driveLetter = 'W:',
+  targetPath = '',
+  label = '',
+  user = '',
+  passwordEnvVar = '',
+  persistent = true,
+} = {}) {
+  const cleanLetter = validateDriveLetter(driveLetter, { allowUnc: true }) || 'W:';
+  const cleanTarget = String(targetPath || '').trim();
+  const explorerUnc = toWebDavUncForExplorer(cleanTarget) || normalizeUncPath(cleanTarget) || cleanTarget;
+  const fallbackLabel = cleanLetter === 'UNC' ? 'Visual Corp' : `Disco_${cleanLetter.replace(':', '')}`;
+  const cleanLabel = String(label || fallbackLabel)
+    .replace(/[<>:"/\\|?*\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64) || fallbackLabel;
+  const cleanUser = String(user || '').trim().replace(/[^A-Za-z0-9_.@-]/g, '').slice(0, 64);
+  const cleanPassEnv = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(passwordEnvVar || '').trim())
+    ? String(passwordEnvVar || '').trim()
+    : '';
+  const persistFlag = persistent ? '/persistent:yes' : '/persistent:no';
+
+  const psTarget = cleanTarget.replace(/'/g, "''");
+  const psExplorerUnc = explorerUnc.replace(/'/g, "''");
+  const psLabel = cleanLabel.replace(/'/g, "''");
+  const psUser = cleanUser.replace(/'/g, "''");
+
+  return [
+    'try {',
+    `  $env:VC_UM_TARGET = '${psTarget}'`,
+    `  $env:VC_UM_UNC = '${psExplorerUnc}'`,
+    `  $env:VC_UM_LABEL = '${psLabel}'`,
+    `  $env:VC_UM_LETTER = '${cleanLetter}'`,
+    `  $env:VC_UM_USER = '${psUser}'`,
+    `  $env:VC_UM_PERSIST = '${persistFlag}'`,
+    `  $env:VC_UM_PASS_ENV = '${cleanPassEnv}'`,
+    "  $vcInner = @'",
+    "  $ErrorActionPreference = 'SilentlyContinue'",
+    "  $t = $env:VC_UM_TARGET",
+    "  $u = $env:VC_UM_UNC",
+    "  $lbl = $env:VC_UM_LABEL",
+    "  $drv = $env:VC_UM_LETTER",
+    "  $usr = $env:VC_UM_USER",
+    "  $per = $env:VC_UM_PERSIST",
+    "  $penv = $env:VC_UM_PASS_ENV",
+    "  $pw = if ($penv) { [Environment]::GetEnvironmentVariable($penv) } else { '' }",
+    "  if ($drv -and $drv -ne 'UNC' -and $t) {",
+    "    if ($usr -and $pw) { & net.exe use $drv $t $pw \"/user:$usr\" $per 2>&1 | Out-Null }",
+    "    elseif ($pw) { & net.exe use $drv $t $pw $per 2>&1 | Out-Null }",
+    "    else { & net.exe use $drv $u $per 2>&1 | Out-Null }",
+    "  }",
+    "  if ($u -and $lbl -and $env:APPDATA) {",
+    "    $nsRoot = Join-Path $env:APPDATA 'Microsoft\\Windows\\Network Shortcuts'",
+    "    $nsDir = Join-Path $nsRoot $lbl",
+    "    New-Item -ItemType Directory -Path $nsDir -Force | Out-Null",
+    "    $iniPath = Join-Path $nsDir 'desktop.ini'",
+    "    [IO.File]::WriteAllText($iniPath, \"[.ShellClassInfo]`r`nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}`r`nFlags=2`r`n\", [Text.Encoding]::ASCII)",
+    "    $wsh = New-Object -ComObject WScript.Shell",
+    "    $lnk = $wsh.CreateShortcut((Join-Path $nsDir 'target.lnk'))",
+    "    $lnk.TargetPath = $u",
+    "    $lnk.Save()",
+    "    try { (Get-Item $iniPath -Force).Attributes = 'Hidden,System' } catch {}",
+    "    try { (Get-Item $nsDir -Force).Attributes = 'ReadOnly' } catch {}",
+    "  }",
+    "'@",
+    "  $vcB64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($vcInner))",
+    '  & runas.exe /trustlevel:0x20000 "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $vcB64" 2>&1 | Out-Null',
+    '} catch {} finally {',
+    "  'VC_UM_TARGET','VC_UM_UNC','VC_UM_LABEL','VC_UM_LETTER','VC_UM_USER','VC_UM_PERSIST','VC_UM_PASS_ENV' | ForEach-Object { Remove-Item \"Env:$_\" -ErrorAction SilentlyContinue }",
+    '}',
+  ].join('\n');
+}
+
+async function mirrorDriveToUserSessionAsync({
+  driveLetter = 'W:',
+  targetPath = '',
+  label = '',
+  user = '',
+  password = '',
+  persistent = true,
+} = {}) {
+  if (process.platform !== 'win32') return { ok: false, skipped: true };
+  const hasPassword = Boolean(String(password || ''));
+  const snippet = buildUserSessionDriveMirrorSnippet({
+    driveLetter,
+    targetPath,
+    label,
+    user,
+    passwordEnvVar: hasPassword ? 'VC_MIRROR_PASS' : '',
+    persistent,
+  });
+  try {
+    const env = hasPassword ? { ...process.env, VC_MIRROR_PASS: String(password) } : process.env;
+    await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', snippet],
+      { timeout: 10000, windowsHide: true, env }
+    );
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function buildNativeWebDavMountScript({
   webdavUrl,
   driveLetter = 'W:',
   user = 'vc',
   persistent = true,
+  label = '',
 } = {}) {
   const cleanUrl = String(webdavUrl || '').trim();
   const cleanLetter = validateDriveLetter(driveLetter, { allowUnc: false }) || 'W:';
   const cleanUser = String(user || 'vc').trim().replace(/[^A-Za-z0-9_.-]/g, '') || 'vc';
   const persistFlag = persistent ? '/persistent:yes' : '/persistent:no';
   const psUrl = cleanUrl.replace(/'/g, "''");
+  let cmdkeyHost = '';
+  let cmdkeyHostPort = '';
+  try {
+    const parsed = new URL(cleanUrl);
+    cmdkeyHost = String(parsed.hostname || '').trim();
+    const portPart = String(parsed.port || '').trim();
+    if (cmdkeyHost && portPart) {
+      cmdkeyHostPort = parsed.protocol === 'https:' ? `${cmdkeyHost}@SSL@${portPart}` : `${cmdkeyHost}@${portPart}`;
+    } else if (cmdkeyHost && parsed.protocol === 'https:') {
+      cmdkeyHostPort = `${cmdkeyHost}@SSL`;
+    }
+  } catch {
+    // URL already validated in caller; omit cmdkey when empty
+  }
+  const userMirrorSnippet = buildUserSessionDriveMirrorSnippet({
+    driveLetter: cleanLetter,
+    targetPath: cleanUrl,
+    label: label || (cleanLetter === 'W:' ? 'NEW ARTES FINALES' : ''),
+    user: cleanUser,
+    passwordEnvVar: 'VC_WEBDAV_TOKEN',
+    persistent,
+  });
 
   return [
     "$ErrorActionPreference = 'Continue'",
@@ -1460,10 +1631,17 @@ function buildNativeWebDavMountScript({
     "    Start-Service -Name 'WebClient' -ErrorAction SilentlyContinue",
     "  }",
     "} catch {}",
+    ...(cmdkeyHost
+      ? [`try { & cmdkey.exe '/add:${cmdkeyHost.replace(/'/g, "''")}' '/user:${cleanUser}' ('/pass:' + $tok) 2>&1 | Out-Null } catch {}`]
+      : []),
+    ...(cmdkeyHostPort
+      ? [`try { & cmdkey.exe '/add:${cmdkeyHostPort.replace(/'/g, "''")}' '/user:${cleanUser}' ('/pass:' + $tok) 2>&1 | Out-Null } catch {}`]
+      : []),
     `cmd.exe /c "net use ${cleanLetter} /delete /y >nul 2>&1"`,
     `$out = & net.exe use ${cleanLetter} '${psUrl}' $tok '/user:${cleanUser}' '${persistFlag}' 2>&1 | Out-String`,
     "$code = $LASTEXITCODE",
     "if ($code -ne 0) { Write-Output $out.Trim(); exit $code }",
+    userMirrorSnippet,
     `Write-Output "OK_${cleanLetter}"`,
   ].join('\n');
 }
@@ -1475,6 +1653,7 @@ async function mountNativeWebDavDrive({
   user = 'vc',
   persistent = true,
   allowAutoLetter = true,
+  label = '',
 } = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, message: 'El montaje WebDAV nativo de Windows solo está disponible en Windows.' };
@@ -1519,6 +1698,7 @@ async function mountNativeWebDavDrive({
     driveLetter: targetLetter,
     user,
     persistent,
+    label,
   });
 
   try {
@@ -1628,6 +1808,8 @@ module.exports = {
   mountSmbShortcut,
   mountSmbDriveSmart,
   unmountSmbDrive,
+  toWebDavUncForExplorer,
+  buildUserSessionDriveMirrorSnippet,
   buildNativeWebDavMountScript,
   mountNativeWebDavDrive,
   getRustDeskCliPath,

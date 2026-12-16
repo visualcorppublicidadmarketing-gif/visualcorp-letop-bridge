@@ -30,6 +30,8 @@ const {
   buildRcloneMountArgs,
 } = require('../src/rclone-mount');
 const {
+  toWebDavUncForExplorer,
+  buildUserSessionDriveMirrorSnippet,
   buildNativeWebDavMountScript,
   mountNativeWebDavDrive,
   findExistingMappingForShare,
@@ -1022,4 +1024,41 @@ test('v2.35.0 decimal progress parsing, RIP mode normalizers, self-learning prin
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('v2.35.1 Explorer non-elevated drive mirror (runas 0x20000) & WebDAV Network Shortcuts', () => {
+  assert.equal(
+    toWebDavUncForExplorer('http://100.108.44.121:17946/webdav'),
+    '\\\\100.108.44.121@17946\\DavWWWRoot\\webdav'
+  );
+  assert.equal(
+    toWebDavUncForExplorer('https://files.visualcorp.ec/share'),
+    '\\\\files.visualcorp.ec@SSL\\DavWWWRoot\\share'
+  );
+  assert.equal(toWebDavUncForExplorer('ftp://invalid'), '');
+
+  const snippet = buildUserSessionDriveMirrorSnippet({
+    driveLetter: 'W:',
+    targetPath: 'http://100.108.44.121:17946/webdav',
+    label: 'NEW ARTES FINALES',
+    user: 'vc',
+    passwordEnvVar: 'VC_WEBDAV_TOKEN',
+  });
+  assert.match(snippet, /runas\.exe \/trustlevel:0x20000/);
+  assert.match(snippet, /Network Shortcuts/);
+  assert.match(snippet, /desktop\.ini/);
+  assert.match(snippet, /0AFACED1-E828-11D1-9187-B532F1E9575D/);
+  assert.match(snippet, /VC_WEBDAV_TOKEN/);
+  assert.doesNotMatch(snippet, /schtasks\.exe/i);
+
+  const webdavScript = buildNativeWebDavMountScript({
+    webdavUrl: 'http://100.108.44.121:17946/webdav',
+    driveLetter: 'W:',
+    user: 'vc',
+  });
+  assert.match(webdavScript, /EnableLinkedConnections/);
+  assert.match(webdavScript, /cmdkey\.exe/);
+  assert.match(webdavScript, /runas\.exe \/trustlevel:0x20000/);
+  assert.match(webdavScript, /Network Shortcuts/);
+  assert.doesNotMatch(webdavScript, /schtasks\.exe/i);
 });
