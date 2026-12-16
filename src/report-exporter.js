@@ -1,0 +1,542 @@
+const fs = require('fs');
+const path = require('path');
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizeMaterialCode(raw) {
+  const clean = String(raw || '').trim().toUpperCase();
+  if (!clean) return 'OTRO';
+  return clean.replace(/_/g, ' ').slice(0, 12);
+}
+
+function estimateItemSqm(item) {
+  const direct = Number(item?.totalSqm);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const w = Number(item?.widthCm ?? item?.width_cm);
+  const h = Number(item?.heightCm ?? item?.height_cm);
+  const copies = Math.max(1, Number(item?.copies) || 1);
+  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+    return (w * h * copies) / 10000;
+  }
+  return 0;
+}
+
+function resolveLocalThumbDataUrl(item) {
+  if (!item) return '';
+  if (typeof item.thumbDataUrl === 'string' && item.thumbDataUrl.startsWith('data:image/')) {
+    return item.thumbDataUrl;
+  }
+  const rawPath = String(item.thumbPath || '').trim();
+  if (!rawPath) return '';
+  try {
+    if (!fs.existsSync(rawPath)) return '';
+    const stat = fs.statSync(rawPath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > 400_000) return '';
+    const ext = path.extname(rawPath).toLowerCase();
+    const mime = ext === '.png'
+      ? 'image/png'
+      : (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/webp');
+    const b64 = fs.readFileSync(rawPath).toString('base64');
+    return `data:${mime};base64,${b64}`;
+  } catch {
+    return '';
+  }
+}
+
+function summarizeReportItems(items = []) {
+  const list = Array.isArray(items) ? items : [];
+  let totalCopies = 0;
+  let totalSqm = 0;
+  let urgentCount = 0;
+  const byMaterial = new Map();
+
+  for (const item of list) {
+    const copies = Math.max(1, Number(item?.copies) || 1);
+    const sqm = estimateItemSqm(item);
+    totalCopies += copies;
+    totalSqm += sqm;
+    if (item?.isUrgent) urgentCount += 1;
+
+    const mat = normalizeMaterialCode(item?.materialCode || item?.material_code || item?.progressText);
+    const prev = byMaterial.get(mat) || { code: mat, count: 0, copies: 0, sqm: 0 };
+    prev.count += 1;
+    prev.copies += copies;
+    prev.sqm += sqm;
+    byMaterial.set(mat, prev);
+  }
+
+  return {
+    totalJobs: list.length,
+    totalCopies,
+    totalSqm,
+    urgentCount,
+    materials: Array.from(byMaterial.values()).sort((a, b) => (b.sqm - a.sqm) || (b.count - a.count)),
+  };
+}
+
+function buildDailyReportHtml(payload = {}) {
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  const includeThumbs = payload.includeThumbs !== false;
+  const title = String(payload.title || 'Reporte de Producción e Impresión').trim();
+  const subtitle = String(payload.subtitle || 'Visual Corp Control').trim();
+  const branchLabel = String(payload.branchLabel || 'Visual Corp · Milagro').trim();
+  const deviceLabel = String(payload.deviceLabel || 'Estación local').trim();
+  const dateLabel = String(payload.dateLabel || new Date().toLocaleString('es-EC')).trim();
+
+  const summary = summarizeReportItems(items);
+  const maxThumbItems = 40;
+
+  const materialChipsHtml = summary.materials
+    .filter((m) => m.code !== 'OTRO' || summary.materials.length === 1)
+    .slice(0, 8)
+    .map((m) => {
+      const areaText = m.sqm > 0 ? ` · ${m.sqm.toFixed(2)} m²` : '';
+      return `<span class="mat-chip"><strong>${escapeHtml(m.code)}</strong> ${m.count} art · ${m.copies}V${escapeHtml(areaText)}</span>`;
+    })
+    .join('');
+
+  const rowsHtml = items.length
+    ? items.map((item, idx) => {
+      const thumbUrl = includeThumbs && idx < maxThumbItems ? resolveLocalThumbDataUrl(item) : '';
+      const timeText = String(item.timeText || item.observedAt || item.detected_at || '—');
+      const sourceText = String(item.sourceText || item.printerName || item.designerName || '—');
+      const jobText = String(item.jobText || item.jobTitle || item.fileName || 'Sin nombre');
+      const sizeText = String(item.sizeText || (item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : '—'));
+      const copiesVal = Math.max(1, Number(item?.copies) || 1);
+      const sqmVal = estimateItemSqm(item);
+      const materialText = String(item.materialText || item.materialCode || item.material_code || '—');
+      const statusText = String(item.statusText || item.status || 'Registrado');
+      const urgentBadge = item.isUrgent ? '<span class="badge-urgent">URGENTE</span>' : '';
+
+      const thumbCell = includeThumbs
+        ? `<td class="thumb-cell">${thumbUrl ? `<img class="thumb-img" src="${escapeHtml(thumbUrl)}" alt="" />` : '<span class="thumb-empty">Sin vista</span>'}</td>`
+        : '';
+
+      return `<tr>
+        <td class="num-col">${idx + 1}</td>
+        ${thumbCell}
+        <td class="time-col">${escapeHtml(timeText)}</td>
+        <td>${escapeHtml(sourceText)}</td>
+        <td><div class="job-title">${escapeHtml(jobText)} ${urgentBadge}</div><div class="job-sub">${escapeHtml(sizeText)}${sqmVal > 0 ? ` · ${sqmVal.toFixed(2)} m²` : ''}</div></td>
+        <td><span class="pill-mat">${escapeHtml(materialText)}</span></td>
+        <td class="num-col">${copiesVal}V</td>
+        <td><span class="pill-status">${escapeHtml(statusText)}</span></td>
+      </tr>`;
+    }).join('\n')
+    : `<tr><td colspan="${includeThumbs ? 8 : 7}" class="empty-row">No hay registros en la selección actual.</td></tr>`;
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(title)}</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: #ffffff;
+    color: #0f172a;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    padding: 24px 28px 30px;
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+  }
+  .banner {
+    background: linear-gradient(135deg, #0b1020 0%, #111a33 70%, #182342 100%);
+    color: #f8fafc;
+    border-radius: 14px;
+    padding: 18px 22px;
+    position: relative;
+    overflow: hidden;
+    margin-bottom: 16px;
+  }
+  .banner::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: linear-gradient(90deg, #06b6d4 0%, #8b5cf6 52%, #ec4899 100%);
+  }
+  .banner-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+  }
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #06b6d4, #ec4899);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 13px;
+    color: #fff;
+  }
+  .brand-name {
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #93c5fd;
+    font-weight: 700;
+  }
+  h1 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .subtitle {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .meta-box {
+    text-align: right;
+    font-size: 11px;
+    color: #cbd5e1;
+    line-height: 1.5;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .kpi-card {
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+  }
+  .kpi-val {
+    font-size: 20px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .mat-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .mat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    color: #1e293b;
+    font-size: 11px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  thead th {
+    background: #f1f5f9;
+    color: #334155;
+    text-align: left;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 8px 9px;
+    border-top: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+  }
+  tbody td {
+    padding: 7px 9px;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: middle;
+  }
+  tbody tr:nth-child(even) {
+    background: #fafcff;
+  }
+  .num-col {
+    width: 44px;
+    text-align: center;
+    color: #475569;
+    font-weight: 600;
+  }
+  .time-col {
+    white-space: nowrap;
+    color: #475569;
+    font-size: 11px;
+  }
+  .thumb-cell {
+    width: 68px;
+  }
+  .thumb-img {
+    width: 56px;
+    height: 42px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    display: block;
+    background: #0f172a;
+  }
+  .thumb-empty {
+    display: inline-block;
+    width: 56px;
+    padding: 6px 4px;
+    text-align: center;
+    font-size: 10px;
+    color: #94a3b8;
+    border: 1px dashed #cbd5e1;
+    border-radius: 6px;
+  }
+  .job-title {
+    font-weight: 600;
+    color: #0f172a;
+    word-break: break-word;
+  }
+  .job-sub {
+    font-size: 11px;
+    color: #64748b;
+    margin-top: 2px;
+  }
+  .pill-mat {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: #e0f2fe;
+    color: #0369a1;
+    font-weight: 600;
+    font-size: 11px;
+  }
+  .pill-status {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #334155;
+    font-size: 11px;
+  }
+  .badge-urgent {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #fef3c7;
+    color: #b45309;
+    border: 1px solid #fcd34d;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .empty-row {
+    text-align: center;
+    padding: 24px;
+    color: #64748b;
+  }
+  .footer {
+    margin-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: #64748b;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 8px;
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <div class="banner">
+      <div class="banner-top">
+        <div>
+          <div class="brand-row">
+            <span class="brand-mark">V</span>
+            <span class="brand-name">VISUAL CORP · CONTROL DE PRODUCCIÓN</span>
+          </div>
+          <h1>${escapeHtml(title)}</h1>
+          <p class="subtitle">${escapeHtml(subtitle)}</p>
+        </div>
+        <div class="meta-box">
+          <div><strong>Sucursal:</strong> ${escapeHtml(branchLabel)}</div>
+          <div><strong>Estación:</strong> ${escapeHtml(deviceLabel)}</div>
+          <div><strong>Generado:</strong> ${escapeHtml(dateLabel)}</div>
+          <div><strong>Miniaturas:</strong> ${includeThumbs ? 'Incluidas' : 'Omitidas'}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Trabajos en lista</div>
+        <div class="kpi-val">${summary.totalJobs}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Copias totales</div>
+        <div class="kpi-val">${summary.totalCopies}V</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Área estimada</div>
+        <div class="kpi-val">${summary.totalSqm.toFixed(2)} m²</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Urgentes</div>
+        <div class="kpi-val">${summary.urgentCount}</div>
+      </div>
+    </div>
+
+    ${materialChipsHtml ? `<div class="mat-bar">${materialChipsHtml}</div>` : ''}
+
+    <table>
+      <thead>
+        <tr>
+          <th class="num-col">#</th>
+          ${includeThumbs ? '<th class="thumb-cell">Vista</th>' : ''}
+          <th>Hora / Fecha</th>
+          <th>Origen / Impresora</th>
+          <th>Trabajo / Medidas</th>
+          <th>Material</th>
+          <th class="num-col">Copias</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+    </table>
+
+    <div class="footer">
+      <span>Generado automáticamente desde Visual Corp Control</span>
+      <span>Total: ${summary.totalJobs} registro(s) · ${summary.totalCopies}V · ${summary.totalSqm.toFixed(2)} m²</span>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+async function exportDailyReport(payload = {}, deps = {}) {
+  const { BrowserWindow, dialog, shell, parentWindow = null } = deps;
+  if (!BrowserWindow || !dialog) {
+    throw new Error('Dependencias de Electron no disponibles para exportar reportes.');
+  }
+
+  let format = String(payload.format || 'pdf').trim().toLowerCase();
+  if (format === 'jpeg') format = 'jpg';
+  if (!['pdf', 'png', 'jpg'].includes(format)) {
+    throw new Error(`Formato de reporte no soportado: ${format}`);
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const baseName = String(payload.defaultFileName || `VisualCorp-Reporte-Impresion-${today}`)
+    .replace(/[<>:"/\\|?*]+/g, '-');
+
+  const filtersByFormat = {
+    pdf: [{ name: 'Documento PDF', extensions: ['pdf'] }],
+    png: [{ name: 'Imagen PNG', extensions: ['png'] }],
+    jpg: [{ name: 'Imagen JPG', extensions: ['jpg', 'jpeg'] }],
+  };
+
+  const saveDialogOpts = {
+    title: `Guardar reporte (${format.toUpperCase()})`,
+    defaultPath: `${baseName}.${format}`,
+    filters: filtersByFormat[format],
+  };
+
+  const dlgResult = parentWindow
+    ? await dialog.showSaveDialog(parentWindow, saveDialogOpts)
+    : await dialog.showSaveDialog(saveDialogOpts);
+
+  if (dlgResult.canceled || !dlgResult.filePath) {
+    return { ok: false, canceled: true, message: 'Exportación cancelada.' };
+  }
+
+  const targetFile = dlgResult.filePath;
+  const html = buildDailyReportHtml(payload);
+
+  const win = new BrowserWindow({
+    show: false,
+    width: 1120,
+    height: 1400,
+    backgroundColor: '#ffffff',
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  try {
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    await new Promise((r) => setTimeout(r, 180));
+
+    let outBuffer;
+    if (format === 'pdf') {
+      outBuffer = await win.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        margins: { top: 0.3, bottom: 0.3, left: 0.3, right: 0.3 },
+      });
+    } else {
+      const measuredHeight = await win.webContents.executeJavaScript(
+        'Math.min(Math.max(document.documentElement.scrollHeight, 720), 6000)'
+      );
+      const safeHeight = Number.isFinite(Number(measuredHeight)) ? Number(measuredHeight) : 1200;
+      win.setContentSize(1120, Math.max(720, Math.min(6000, Math.ceil(safeHeight))));
+      await new Promise((r) => setTimeout(r, 120));
+      const image = await win.webContents.capturePage();
+      outBuffer = format === 'png' ? image.toPNG() : image.toJPEG(92);
+    }
+
+    await fs.promises.writeFile(targetFile, outBuffer);
+    if (shell && typeof shell.openPath === 'function') {
+      void shell.openPath(targetFile).catch(() => {});
+    }
+    return {
+      ok: true,
+      filePath: targetFile,
+      format,
+      bytes: outBuffer.length,
+      itemCount: Array.isArray(payload.items) ? payload.items.length : 0,
+      message: `Reporte ${format.toUpperCase()} guardado en ${path.basename(targetFile)}.`,
+    };
+  } finally {
+    if (!win.isDestroyed()) {
+      win.destroy();
+    }
+  }
+}
+
+module.exports = {
+  buildDailyReportHtml,
+  exportDailyReport,
+  summarizeReportItems,
+  estimateItemSqm,
+};

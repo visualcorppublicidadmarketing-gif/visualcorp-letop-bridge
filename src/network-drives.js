@@ -5,6 +5,7 @@ const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { withWindowsAuthKeyPipe } = require('./tailscale-key-pipe');
+const { isWindowsDriveStatusHealthy, translateWindowsSystemError } = require('./locale-parser');
 
 const execFileAsync = promisify(execFile);
 
@@ -69,27 +70,11 @@ function translateWindowsSmbError(rawMsg) {
   const msg = String(rawMsg || '').trim();
   const low = msg.toLowerCase();
   if (!msg) return 'No se pudo conectar al recurso compartido de Windows.';
-  if (/\b1219\b/.test(low) || low.includes('multiple connections')) {
-    return 'Conflicto de sesión SMB (Error 1219): ya existe otra conexión abierta al servidor con otro usuario. Usa el mismo usuario o limpia sesiones colgadas.';
-  }
-  if (/\b1326\b|\b86\b/.test(low) || low.includes('logon failure') || low.includes('bad username') || low.includes('wrong password') || low.includes('contraseña')) {
-    return 'Usuario o contraseña incorrectos (Error 1326/86). Verifica las credenciales de Windows del servidor.';
-  }
   if (isWin11SmbGuestOrSigningError(low)) {
     return 'Windows 11 bloqueó el acceso SMB sin firma o de invitado (Error 1272/3227320323). Ingresa el usuario/clave Windows del servidor en Bóveda o acepta habilitar compatibilidad SMB.';
   }
-  if (low.includes('access is denied') || low.includes('acceso denegado') || /\berror\s*5\b|\(5\)/.test(low)) {
-    return 'Acceso denegado en la carpeta compartida. Verifica los permisos del recurso compartido para este usuario.';
-  }
-  if (/\b53\b/.test(low) || low.includes('network path was not found') || low.includes('no se encuentra la ruta') || low.includes('timed out') || low.includes('timeout')) {
-    return 'Servidor inalcanzable por red o apagado (Error 53). Si estás fuera de la oficina, verifica que Tailscale esté activo.';
-  }
-  if (/\b67\b/.test(low) || low.includes('network name cannot be found') || low.includes('no se encuentra el nombre de red')) {
-    return 'El servidor respondió, pero la carpeta compartida no existe con ese nombre (Error 67).';
-  }
-  if (/\b58\b/.test(low) || low.includes('specified server cannot perform')) {
-    return 'El servidor rechazó la negociación SMB (Error 58). Revisa el firewall o servicio Servidor en la PC destino.';
-  }
+  const translated = translateWindowsSystemError(msg);
+  if (translated) return translated;
   return msg.slice(0, 240);
 }
 
@@ -228,7 +213,7 @@ function findExistingMappingForShare({ targetUncs = [], activeMappings = [] } = 
       letter: String(mapping.letter || '').trim().toUpperCase() || 'UNC',
       uncPath: mapping.uncPath,
       status: statusStr || 'OK',
-      healthy: !statusStr || /^ok$/i.test(statusStr),
+      healthy: isWindowsDriveStatusHealthy(statusStr),
     };
   }
   return null;
@@ -796,7 +781,7 @@ async function mountSmbDrive({ letter, uncPath, username = '', password = '', pe
   const script = [
     '$ErrorActionPreference = "Stop"',
     '$existing = Get-SmbMapping -LocalPath $env:VC_DRIVE -ErrorAction SilentlyContinue',
-    'if ($existing) { if ($existing.RemotePath.TrimEnd("\\") -ieq $env:VC_UNC.TrimEnd("\\") -and $existing.Status -eq "OK") { Write-Output "ALREADY_MOUNTED"; exit 0 }; throw "La letra ya esta asignada a otro recurso o su conexion no esta activa. Elige otra letra." }',
+    'if ($existing) { if ($existing.RemotePath.TrimEnd("\\") -ieq $env:VC_UNC.TrimEnd("\\") -and ([string]$existing.Status) -match "^(OK|Connected|Conectado|Available|Disponible|0)$") { Write-Output "ALREADY_MOUNTED"; exit 0 }; throw "La letra ya esta asignada a otro recurso o su conexion no esta activa. Elige otra letra." }',
     'if (Test-Path -LiteralPath ($env:VC_DRIVE + "\\")) { throw "La letra ya esta ocupada. Elige otra letra." }',
     `New-SmbMapping -LocalPath $env:VC_DRIVE -RemotePath $env:VC_UNC -Persistent ${persistentFlag} | Out-Null`,
     'Write-Output "MOUNTED"',

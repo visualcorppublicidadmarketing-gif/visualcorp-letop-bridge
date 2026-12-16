@@ -41,10 +41,20 @@
     // Art Queue & Fleet Tower
     artCacheCleanBtn: document.getElementById('artCacheCleanBtn'),
     artQueueRefreshBtn: document.getElementById('artQueueRefreshBtn'),
+    artQueueExportThumbs: document.getElementById('artQueueExportThumbs'),
+    artQueueExportPdfBtn: document.getElementById('artQueueExportPdfBtn'),
+    artQueueExportPngBtn: document.getElementById('artQueueExportPngBtn'),
+    artQueueExportJpgBtn: document.getElementById('artQueueExportJpgBtn'),
+    artQueueSummaryStrip: document.getElementById('artQueueSummaryStrip'),
+    artSummaryCountVal: document.getElementById('artSummaryCountVal'),
+    artSummaryCopiesVal: document.getElementById('artSummaryCopiesVal'),
+    artSummarySqmVal: document.getElementById('artSummarySqmVal'),
+    artSummaryMaterialsBar: document.getElementById('artSummaryMaterialsBar'),
     artQueueWorkerSummary: document.getElementById('artQueueWorkerSummary'),
     artQueueCountPill: document.getElementById('artQueueCountPill'),
     artQueueUrgentPill: document.getElementById('artQueueUrgentPill'),
     artQueueWorkerToggle: document.getElementById('artQueueWorkerToggle'),
+    artQueueWorkerProfileSelect: document.getElementById('artQueueWorkerProfileSelect'),
     artQueueWorkersBar: document.getElementById('artQueueWorkersBar'),
     artQueueAlertsBar: document.getElementById('artQueueAlertsBar'),
     artScopePendingCount: document.getElementById('artScopePendingCount'),
@@ -238,6 +248,21 @@
 
     // Daily observations
     dailyPrintRefresh: document.getElementById('dailyPrintRefresh'),
+    dailyReportIncludeThumbs: document.getElementById('dailyReportIncludeThumbs'),
+    dailyExportPdfBtn: document.getElementById('dailyExportPdfBtn'),
+    dailyExportPngBtn: document.getElementById('dailyExportPngBtn'),
+    dailyExportJpgBtn: document.getElementById('dailyExportJpgBtn'),
+    ripDiskLogsCard: document.getElementById('ripDiskLogsCard'),
+    ripDiskLogsMeta: document.getElementById('ripDiskLogsMeta'),
+    ripDiskPrnBar: document.getElementById('ripDiskPrnBar'),
+    ripDiskLogsList: document.getElementById('ripDiskLogsList'),
+    ripCriticalAlertsBanner: document.getElementById('ripCriticalAlertsBanner'),
+    ripCriticalAlertsText: document.getElementById('ripCriticalAlertsText'),
+    ripWasteAuditCard: document.getElementById('ripWasteAuditCard'),
+    ripWasteSummaryText: document.getElementById('ripWasteSummaryText'),
+    ripWasteLevelPill: document.getElementById('ripWasteLevelPill'),
+    ripWasteMaterialsBar: document.getElementById('ripWasteMaterialsBar'),
+    ripWasteRepeatsList: document.getElementById('ripWasteRepeatsList'),
     dailyPrintCurrentFile: document.getElementById('dailyPrintCurrentFile'),
     dailyPrintCurrentStatus: document.getElementById('dailyPrintCurrentStatus'),
     dailyPrintCurrentProgress: document.getElementById('dailyPrintCurrentProgress'),
@@ -435,6 +460,33 @@
     modRipControlCheckbox: document.getElementById('modRipControlCheckbox'),
     modLanServerCheckbox: document.getElementById('modLanServerCheckbox'),
     saveModulesBtn: document.getElementById('saveModulesBtn'),
+    settingsSubTabs: document.getElementById('settingsSubTabs'),
+    settingsWorkerProfileSelect: document.getElementById('settingsWorkerProfileSelect'),
+    allowRemotePcExplorerCheckbox: document.getElementById('allowRemotePcExplorerCheckbox'),
+    settingsResourceSummary: document.getElementById('settingsResourceSummary'),
+    savePerformancePermsBtn: document.getElementById('savePerformancePermsBtn'),
+    remotePcFsTargetSelect: document.getElementById('remotePcFsTargetSelect'),
+    remotePcFsConnectBtn: document.getElementById('remotePcFsConnectBtn'),
+    remotePcFsStatusPill: document.getElementById('remotePcFsStatusPill'),
+    remotePcFsDrivesBar: document.getElementById('remotePcFsDrivesBar'),
+    remotePcFsUpBtn: document.getElementById('remotePcFsUpBtn'),
+    remotePcFsPathText: document.getElementById('remotePcFsPathText'),
+    remotePcFsRefreshBtn: document.getElementById('remotePcFsRefreshBtn'),
+    remotePcFsSearchInput: document.getElementById('remotePcFsSearchInput'),
+    remotePcFsTypeFilter: document.getElementById('remotePcFsTypeFilter'),
+    remotePcFsSortSelect: document.getElementById('remotePcFsSortSelect'),
+    remotePcFsGroupSelect: document.getElementById('remotePcFsGroupSelect'),
+    remotePcFsCopyBtn: document.getElementById('remotePcFsCopyBtn'),
+    remotePcFsCutBtn: document.getElementById('remotePcFsCutBtn'),
+    remotePcFsPasteBtn: document.getElementById('remotePcFsPasteBtn'),
+    remotePcFsNameInput: document.getElementById('remotePcFsNameInput'),
+    remotePcFsMkdirBtn: document.getElementById('remotePcFsMkdirBtn'),
+    remotePcFsRenameBtn: document.getElementById('remotePcFsRenameBtn'),
+    remotePcFsUploadBtn: document.getElementById('remotePcFsUploadBtn'),
+    remotePcFsDownloadBtn: document.getElementById('remotePcFsDownloadBtn'),
+    remotePcFsDeleteBtn: document.getElementById('remotePcFsDeleteBtn'),
+    remotePcFsList: document.getElementById('remotePcFsList'),
+    remotePcFsPreviewPane: document.getElementById('remotePcFsPreviewPane'),
     ripOnlyEls: Array.from(document.querySelectorAll('.rip-only-ui')),
     hwChangeBanner: document.getElementById('hwChangeBanner'),
     hwChangeSummaryText: document.getElementById('hwChangeSummaryText'),
@@ -942,6 +994,7 @@
     }
     const printerName = state.config?.deviceName || state.config?.printerName || state.machineName || 'Impresora local';
     els.sidebarPrinterName.textContent = printerName;
+    els.sidebarPrinterName.title = printerName;
     els.machineSubtitle.textContent = state.config?.operatorName
       ? `${state.config.operatorName} · ${state.machineName || 'PC local'}`
       : (state.config?.deviceName || state.machineName || 'PC local');
@@ -1653,6 +1706,207 @@
 
   let dailyPrintContext = null;
   let dailyPrintRequest = 0;
+  let latestDailyPrintReportItems = [];
+  let latestFilteredArtItems = [];
+
+  function renderRipCriticalAlerts(alerts = []) {
+    if (!els.ripCriticalAlertsBanner || !els.ripCriticalAlertsText) return;
+    const list = Array.isArray(alerts) ? alerts : [];
+    if (!list.length) {
+      els.ripCriticalAlertsBanner.classList.add('hidden');
+      return;
+    }
+    const top = list[0];
+    els.ripCriticalAlertsText.textContent = `${list.length} alerta(s) detectada(s) · Principal [${top.category} · ${top.source}]: ${top.message}`;
+    els.ripCriticalAlertsBanner.classList.remove('hidden');
+  }
+
+  function renderRipWasteAudit(report) {
+    if (!els.ripWasteAuditCard) return;
+    if (!report) {
+      if (els.ripWasteSummaryText) els.ripWasteSummaryText.textContent = 'Sin datos de consumo o POS disponibles aún.';
+      if (els.ripWasteLevelPill) {
+        els.ripWasteLevelPill.className = 'pill pill-neutral';
+        els.ripWasteLevelPill.textContent = 'Sin datos';
+      }
+      els.ripWasteMaterialsBar?.replaceChildren();
+      els.ripWasteRepeatsList?.replaceChildren();
+      return;
+    }
+    if (els.ripWasteSummaryText) els.ripWasteSummaryText.textContent = report.summaryText || '';
+    if (els.ripWasteLevelPill) {
+      const lvl = report.wasteAlertLevel || 'ok';
+      els.ripWasteLevelPill.className = lvl === 'high' ? 'pill pill-danger' : (lvl === 'warn' ? 'pill pill-amber' : 'pill pill-success');
+      els.ripWasteLevelPill.textContent = lvl === 'high' ? 'Merma / Repetición alta' : (lvl === 'warn' ? 'Revisar repeticiones' : 'Consumo normal');
+    }
+    if (els.ripWasteMaterialsBar) {
+      const frag = document.createDocumentFragment();
+      for (const m of report.byMaterial || []) {
+        const pill = document.createElement('span');
+        pill.className = 'pill pill-cyan';
+        pill.textContent = `${m.code}: ${m.count} trabajos · ${m.copies}V · ${Number(m.sqm || 0).toFixed(2)} m²`;
+        frag.appendChild(pill);
+      }
+      els.ripWasteMaterialsBar.replaceChildren(frag);
+    }
+    if (els.ripWasteRepeatsList) {
+      const repeats = Array.isArray(report.suspectedRepeats) ? report.suspectedRepeats : [];
+      if (!repeats.length) {
+        els.ripWasteRepeatsList.replaceChildren();
+      } else {
+        const fragRep = document.createDocumentFragment();
+        for (const r of repeats) {
+          const row = document.createElement('div');
+          row.className = 'rip-waste-repeat-row';
+          const left = document.createElement('strong');
+          left.textContent = `Posible repetición (${r.count}×): ${r.label}`;
+          const right = document.createElement('span');
+          right.className = 'pill pill-amber';
+          right.textContent = `${r.materialCode} · ${Number(r.sqmTotal || 0).toFixed(2)} m²`;
+          row.append(left, right);
+          fragRep.appendChild(row);
+        }
+        els.ripWasteRepeatsList.replaceChildren(fragRep);
+      }
+    }
+  }
+
+  function renderRipDiskLogs(ripDiskLogs) {
+    if (!els.ripDiskLogsList || !els.ripDiskLogsMeta) return;
+    const data = ripDiskLogs || {};
+    const entries = Array.isArray(data.entries) ? data.entries : [];
+    const prnFiles = Array.isArray(data.prnFiles) ? data.prnFiles : [];
+    const scannedDirs = Array.isArray(data.scannedDirs) ? data.scannedDirs : [];
+    const sources = Array.isArray(data.sourcesFound) ? data.sourcesFound : [];
+
+    if (!scannedDirs.length && !entries.length && !prnFiles.length) {
+      els.ripDiskLogsMeta.textContent = 'No se encontraron carpetas locales de PrintExp / BYHX / Maintop en esta PC.';
+      els.ripDiskPrnBar?.classList.add('hidden');
+      els.ripDiskLogsList.replaceChildren();
+      return;
+    }
+
+    const sourceSummary = sources.length ? sources.join(', ') : `${scannedDirs.length} carpeta(s) analizada(s)`;
+    els.ripDiskLogsMeta.textContent = `${sourceSummary} · ${entries.length} línea(s) de log · ${prnFiles.length} archivo(s) .prn recientes (48h).`;
+
+    if (els.ripDiskPrnBar) {
+      if (prnFiles.length) {
+        const fragPrn = document.createDocumentFragment();
+        for (const prn of prnFiles.slice(0, 12)) {
+          const pill = document.createElement('span');
+          pill.className = 'pill pill-cyan';
+          const mb = (Number(prn.sizeBytes || 0) / (1024 * 1024)).toFixed(1);
+          pill.textContent = `${prn.name} (${mb} MB)`;
+          pill.title = `${prn.fullPath || prn.name} · Modificado: ${observedDate(prn.modifiedAt)}`;
+          fragPrn.appendChild(pill);
+        }
+        els.ripDiskPrnBar.replaceChildren(fragPrn);
+        els.ripDiskPrnBar.classList.remove('hidden');
+      } else {
+        els.ripDiskPrnBar.replaceChildren();
+        els.ripDiskPrnBar.classList.add('hidden');
+      }
+    }
+
+    if (!entries.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = 'Carpetas detectadas en disco, sin líneas recientes de log (.log/.txt/.csv) en los últimos 7 días.';
+      els.ripDiskLogsList.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of entries.slice(0, 25)) {
+      const row = document.createElement('div');
+      row.className = `rip-disk-log-item${item.level === 'error' ? ' is-error' : (item.level === 'warn' ? ' is-warn' : '')}`;
+
+      const head = document.createElement('div');
+      head.className = 'rip-disk-log-head';
+      const left = document.createElement('strong');
+      left.textContent = `${item.source || 'RIP'} · ${item.logFile || 'log'}`;
+      const right = document.createElement('span');
+      const extras = [item.timestampText, item.dimensionsText, item.areaText].filter((v) => v && v !== '—').join(' · ');
+      right.textContent = extras || 'Registro local';
+      head.append(left, right);
+
+      const raw = document.createElement('div');
+      raw.className = 'rip-disk-log-raw';
+      raw.textContent = item.fileName ? `${item.fileName} — ${item.raw}` : item.raw;
+
+      row.append(head, raw);
+      frag.appendChild(row);
+    }
+    els.ripDiskLogsList.replaceChildren(frag);
+  }
+
+  async function handleExportDailyOrArtReport(format, source) {
+    if (!window.letopBridge?.exportDailyReport) {
+      showToast('Exportación de reportes no disponible en este contexto.', 'error');
+      return;
+    }
+    const isArtSource = source === 'art_queue';
+    const includeThumbs = isArtSource
+      ? Boolean(els.artQueueExportThumbs ? els.artQueueExportThumbs.checked : true)
+      : Boolean(els.dailyReportIncludeThumbs ? els.dailyReportIncludeThumbs.checked : true);
+
+    const rawItems = isArtSource ? latestFilteredArtItems : latestDailyPrintReportItems;
+    if (!Array.isArray(rawItems) || !rawItems.length) {
+      showToast('No hay trabajos visibles en la lista para exportar.', 'warn');
+      return;
+    }
+
+    const items = rawItems.map((it) => {
+      if (isArtSource) {
+        return {
+          timeText: observedDate(it.printedAt || it.detectedAt),
+          sourceText: it.designerName
+            ? `Diseño: ${it.designerName}${it.advisorName ? ` · Asesor: ${it.advisorName}` : ''}`
+            : (it.advisorName || it.sourceHostname || 'New Artes Finales'),
+          jobText: it.jobTitle || it.fileName || 'Arte',
+          sizeText: it.widthCm && it.heightCm ? `${it.widthCm}×${it.heightCm} cm` : '—',
+          widthCm: it.widthCm,
+          heightCm: it.heightCm,
+          copies: it.copies || 1,
+          totalSqm: it.totalSqm,
+          materialCode: it.materialCode || '',
+          materialText: (it.materialCode || 'OTRO').toUpperCase().replace(/_/g, ' '),
+          statusText: it.status === 'printed' ? 'Impreso' : (it.status === 'ready' ? 'Listo WebP' : 'Pendiente'),
+          isUrgent: Boolean(it.isUrgent),
+          thumbPath: it.thumbPath || '',
+          thumbDataUrl: it.thumbDataUrl || '',
+        };
+      }
+      return it;
+    });
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const title = isArtSource
+      ? 'Reporte de Cola de Artes Finales'
+      : 'Reporte de Cola de Impresión Diaria';
+    const subtitle = isArtSource
+      ? `Alcance: ${activeArtScope} · Total filtrado: ${items.length} trabajo(s)`
+      : `Registros observados y artes del día (${todayStr})`;
+    const defaultFileName = isArtSource
+      ? `VisualCorp-Cola-Artes-${todayStr}`
+      : `VisualCorp-Impresion-Diaria-${todayStr}`;
+
+    try {
+      const res = await window.letopBridge.exportDailyReport({
+        format,
+        includeThumbs,
+        title,
+        subtitle,
+        dateLabel: new Date().toLocaleString('es-EC'),
+        defaultFileName,
+        items,
+      });
+      if (res?.canceled) return;
+      showToast(res?.message || (res?.ok ? 'Reporte exportado.' : 'No se pudo exportar.'), res?.ok ? 'success' : 'error');
+    } catch (err) {
+      showToast(err?.message || 'Error exportando reporte.', 'error');
+    }
+  }
 
   async function refreshDailyPrintLog() {
     const request = ++dailyPrintRequest;
@@ -1663,6 +1917,7 @@
       const result = await window.letopBridge.getDailyPrintLog();
       if (request !== dailyPrintRequest) return;
       if (!result || result.error || !Array.isArray(result.entries)) throw new Error('invalid response');
+      const reportItems = [];
       const fragment = document.createDocumentFragment();
       for (const entry of result.entries) {
         const row = document.createElement('tr');
@@ -1672,6 +1927,15 @@
           row.appendChild(cell);
         }
         fragment.appendChild(row);
+        reportItems.push({
+          timeText: observedDate(entry.observedAt),
+          sourceText: entry.printerName || 'RIP Local',
+          jobText: observedFile(entry.jobFile),
+          sizeText: '—',
+          copies: 1,
+          materialText: observedProgress(entry.progressPercent),
+          statusText: 'Lectura RIP',
+        });
       }
       const qEntries = Array.isArray(result.queueEntries) ? result.queueEntries : [];
       for (const q of qEntries) {
@@ -1679,21 +1943,46 @@
         const label = q.job_title || q.file_name || 'Arte en cola';
         const sizeNote = q.width_cm && q.height_cm ? ` (${q.width_cm}×${q.height_cm} cm${q.copies ? ` · ${q.copies}V` : ''})` : '';
         const statusText = q.status === 'ready' ? 'Miniatura WebP' : q.status === 'failed' ? 'Error lectura' : q.status === 'processing' ? 'Procesando' : 'En cola';
-        for (const value of [observedDate(q.detected_at), q.designer_name ? `Diseño: ${q.designer_name}` : 'New Artes Finales', `${label}${sizeNote}`, q.material_code || '—', statusText]) {
+        const sourceText = q.designer_name ? `Diseño: ${q.designer_name}` : 'New Artes Finales';
+        for (const value of [observedDate(q.detected_at), sourceText, `${label}${sizeNote}`, q.material_code || '—', statusText]) {
           const cell = document.createElement('td');
           cell.textContent = String(value);
           row.appendChild(cell);
         }
         fragment.appendChild(row);
+        reportItems.push({
+          timeText: observedDate(q.detected_at),
+          sourceText,
+          jobText: label,
+          sizeText: q.width_cm && q.height_cm ? `${q.width_cm}×${q.height_cm} cm` : '—',
+          widthCm: q.width_cm,
+          heightCm: q.height_cm,
+          copies: q.copies || 1,
+          totalSqm: q.totalSqm,
+          materialCode: q.material_code || '',
+          materialText: q.material_code || '—',
+          statusText,
+          isUrgent: Boolean(q.isUrgent),
+          thumbPath: q.thumbPath || '',
+          thumbDataUrl: q.thumbDataUrl || '',
+        });
       }
+      latestDailyPrintReportItems = reportItems;
       els.dailyPrintRows.replaceChildren(fragment);
+      renderRipDiskLogs(result.ripDiskLogs);
+      renderRipCriticalAlerts(result.ripAlerts);
+      renderRipWasteAudit(result.wasteReport);
       const totalCount = result.entries.length + qEntries.length;
       els.dailyPrintMessage.textContent = totalCount
         ? `${result.entries.length} observación(es) RIP · ${qEntries.length} arte(s) detectado(s) hoy.`
         : 'Todavía no hay observaciones ni artes registrados hoy.';
     } catch {
       if (request !== dailyPrintRequest) return;
+      latestDailyPrintReportItems = [];
       els.dailyPrintRows.replaceChildren();
+      renderRipDiskLogs(null);
+      renderRipCriticalAlerts([]);
+      renderRipWasteAudit(null);
       els.dailyPrintMessage.textContent = 'No se pudo consultar el historial local. Intenta actualizar.';
     } finally {
       if (request === dailyPrintRequest) els.dailyPrintRefresh.disabled = false;
@@ -2072,6 +2361,21 @@
     }
     if (els.modLanServerCheckbox) {
       els.modLanServerCheckbox.checked = Boolean(config.lanServerEnabled);
+    }
+    if (els.artQueueWorkerProfileSelect) {
+      els.artQueueWorkerProfileSelect.value = config.artQueueWorkerProfile || 'balanced';
+    }
+    if (els.settingsWorkerProfileSelect) {
+      els.settingsWorkerProfileSelect.value = config.artQueueWorkerProfile || 'balanced';
+    }
+    if (els.allowRemotePcExplorerCheckbox) {
+      els.allowRemotePcExplorerCheckbox.checked = config.allowRemotePcExplorer !== false;
+    }
+    if (els.settingsResourceSummary) {
+      const m = state.metrics || {};
+      const cpu = Number.isFinite(Number(m.cpuPercent)) ? `${Math.round(Number(m.cpuPercent))}%` : '--';
+      const ram = Number.isFinite(Number(m.ramPercent)) ? `${Math.round(Number(m.ramPercent))}%` : '--';
+      els.settingsResourceSummary.textContent = `CPU ${cpu} · RAM ${ram} · Gateway ${config.allowRemotePcExplorer !== false ? 'Habilitado' : 'Restringido'}`;
     }
     if (els.pcUsageNotesInput) {
       els.pcUsageNotesInput.value = config.pcUsageNotes || '';
@@ -2920,6 +3224,12 @@
       } catch { /* Keep the last observed telemetry visible. */ }
       await refreshDailyPrintLog();
     });
+    els.dailyExportPdfBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('pdf', 'daily_print'); });
+    els.dailyExportPngBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('png', 'daily_print'); });
+    els.dailyExportJpgBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('jpg', 'daily_print'); });
+    els.artQueueExportPdfBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('pdf', 'art_queue'); });
+    els.artQueueExportPngBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('png', 'art_queue'); });
+    els.artQueueExportJpgBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('jpg', 'art_queue'); });
     // Sidebar view switching & View Mode selector
     for (const btn of els.navItems) {
       btn.addEventListener('click', () => setActiveView(btn.dataset.view));
@@ -5836,6 +6146,9 @@
       els.workOrdersStatusText.textContent = `${filtered.length} orden(es) mostradas (${openCount} abiertas en total)`;
     }
 
+    latestFilteredArtItems = filtered;
+    renderArtQueueSummary(filtered);
+
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-box';
@@ -6346,6 +6659,13 @@
       addPill(`Esperando · ${item.waitingLabel}`, 'is-overdue');
     }
 
+    if (item.sentToRip) {
+      const ripPill = addPill(`Enviado a RIP${item.ripPrnName ? ` · ${item.ripPrnName}` : ''}`, 'pill-rip-sent');
+      if (ripPill && item.ripPrnModifiedAt) {
+        ripPill.title = `Archivo .prn detectado: ${item.ripPrnName || ''} (${observedDate(item.ripPrnModifiedAt)})`;
+      }
+    }
+
     if (item.orderCode) {
       const codePill = addPill(`#${item.orderCode}`, 'is-pos-order');
       if (codePill) {
@@ -6804,6 +7124,7 @@
     const isExplorer = activeArtScope === 'explorer';
     els.artQueueToolbar?.classList.toggle('hidden', isExplorer);
     els.artQueueViewSwitcher?.classList.toggle('hidden', isExplorer);
+    els.artQueueSummaryStrip?.classList.toggle('hidden', isExplorer);
     els.artQueueGrid?.classList.toggle('hidden', isExplorer);
     els.artExplorerPane?.classList.toggle('hidden', !isExplorer);
   }
@@ -7573,6 +7894,55 @@
     }
   }
 
+  function renderArtQueueSummary(items = []) {
+    const list = Array.isArray(items) ? items : [];
+    let totalCopies = 0;
+    let totalSqm = 0;
+    const byMaterial = new Map();
+
+    for (const item of list) {
+      const copies = Math.max(1, Number(item?.copies) || 1);
+      totalCopies += copies;
+      let sqm = Number(item?.totalSqm);
+      if (!Number.isFinite(sqm) || sqm <= 0) {
+        const w = Number(item?.widthCm);
+        const h = Number(item?.heightCm);
+        sqm = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? (w * h * copies) / 10000 : 0;
+      }
+      totalSqm += sqm;
+
+      const matKey = String(item?.materialCode || 'OTRO').trim().toUpperCase().replace(/_/g, ' ');
+      const prev = byMaterial.get(matKey) || { code: matKey, count: 0, sqm: 0 };
+      prev.count += 1;
+      prev.sqm += sqm;
+      byMaterial.set(matKey, prev);
+    }
+
+    if (els.artSummaryCountVal) els.artSummaryCountVal.textContent = String(list.length);
+    if (els.artSummaryCopiesVal) els.artSummaryCopiesVal.textContent = `${totalCopies}V`;
+    if (els.artSummarySqmVal) els.artSummarySqmVal.textContent = `${totalSqm.toFixed(2)} m²`;
+
+    if (els.artSummaryMaterialsBar) {
+      const entries = Array.from(byMaterial.values()).sort((a, b) => (b.sqm - a.sqm) || (b.count - a.count));
+      if (!entries.length) {
+        const span = document.createElement('span');
+        span.className = 'meta-muted';
+        span.textContent = 'Sin materiales filtrados aún';
+        els.artSummaryMaterialsBar.replaceChildren(span);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const m of entries.slice(0, 8)) {
+        const pill = document.createElement('span');
+        pill.className = 'pill pill-cyan';
+        const areaNote = m.sqm > 0 ? ` · ${m.sqm.toFixed(2)} m²` : '';
+        pill.textContent = `${m.code}: ${m.count}${areaNote}`;
+        frag.appendChild(pill);
+      }
+      els.artSummaryMaterialsBar.replaceChildren(frag);
+    }
+  }
+
   function renderArtQueueView(snap, { force = false } = {}) {
     if (!snap || !els.artQueueGrid) return;
     latestArtQueueSnap = snap;
@@ -7643,13 +8013,25 @@
 
     renderArtAlertsBar(allItems, snap.notifications);
 
+    if (els.artQueueWorkerProfileSelect && snap.workerProfile) {
+      els.artQueueWorkerProfileSelect.value = snap.workerProfile;
+    }
+
     if (els.artQueueWorkersBar) {
       const wFrag = document.createDocumentFragment();
+      if (Number.isFinite(Number(snap.localCpuPercent))) {
+        const resPill = document.createElement('span');
+        resPill.className = snap.workerThrottleReason ? 'pill pill-amber' : 'pill pill-neutral';
+        resPill.textContent = snap.workerThrottleReason
+          ? `${snap.workerThrottleReason} · RAM ${snap.localRamPercent ?? '--'}%`
+          : `${snap.workerProfileLabel || 'Balanceado'} · CPU ${snap.localCpuPercent}% · RAM ${snap.localRamPercent ?? '--'}%`;
+        wFrag.appendChild(resPill);
+      }
       if (!workers.length) {
         const p = document.createElement('span');
         p.className = 'pill pill-neutral';
         p.textContent = snap.workerEnabled
-          ? 'Esta PC lista para procesar miniaturas WebP (CPU < 75%)'
+          ? 'Worker listo para compartir miniaturas WebP'
           : 'Worker local pausado en esta PC';
         wFrag.appendChild(p);
       } else {
@@ -7751,6 +8133,9 @@
       if (sortBy === 'designer') return String(a.designerName || 'zzz').localeCompare(String(b.designerName || 'zzz'), 'es');
       return String(b.printedAt || b.detectedAt || '').localeCompare(String(a.printedAt || a.detectedAt || ''));
     });
+
+    latestFilteredArtItems = filtered;
+    renderArtQueueSummary(filtered);
 
     if (!filtered.length) {
       const empty = document.createElement('div');
@@ -8256,10 +8641,12 @@
       return;
     }
 
+    const currentVersion = String(appState?.appVersion || '').trim();
     const frag = document.createDocumentFragment();
     for (const node of nodes) {
+      const health = computeNodeHealth(node, currentVersion);
       const card = document.createElement('article');
-      card.className = 'fleet-node-card';
+      card.className = `fleet-node-card is-${health.level}`;
 
       const head = document.createElement('div');
       head.className = 'card-head';
@@ -8292,12 +8679,19 @@
         node.cpuPercent !== null ? `CPU ${node.cpuPercent}%` : null,
         node.ramPercent !== null ? `RAM ${node.ramPercent}%` : null,
         node.diskFreeGb !== null ? `Disco libre ${node.diskFreeGb} GB` : null,
+        Array.isArray(node.mountedDrives) && node.mountedDrives.length ? `Discos: ${node.mountedDrives.map((d) => d.letter).join(' ')}` : null,
         node.updatedAt ? `Última señal ${formatTime(node.updatedAt)}` : null,
       ].filter(Boolean)) {
         const chip = document.createElement('span');
         chip.className = 'art-tag-pill';
         chip.textContent = label;
         metricsRow.appendChild(chip);
+      }
+      for (const al of health.alerts) {
+        const aChip = document.createElement('span');
+        aChip.className = `fleet-health-chip is-${al.severity}`;
+        aChip.textContent = al.text;
+        metricsRow.appendChild(aChip);
       }
       card.appendChild(metricsRow);
 
@@ -8382,8 +8776,7 @@
             });
             showToast(res?.message || (res?.ok ? 'Diagnóstico enviado.' : 'Error enviando diagnóstico.'), res?.ok ? 'success' : 'error');
             if (res?.ok) {
-              setTimeout(() => void refreshRemoteScriptsHistory(), 4000);
-              void refreshRemoteScriptsHistory();
+              scheduleRemoteHistoryAutoRefresh();
             }
           } finally {
             diag360Btn.disabled = false;
@@ -8408,14 +8801,54 @@
             });
             showToast(res?.message || (res?.ok ? 'Autocorrección enviada.' : 'Error enviando autocorrección.'), res?.ok ? 'success' : 'error');
             if (res?.ok) {
-              setTimeout(() => void refreshRemoteScriptsHistory(), 4000);
-              void refreshRemoteScriptsHistory();
+              scheduleRemoteHistoryAutoRefresh();
             }
           } finally {
             fixWebdavBtn.disabled = false;
           }
         });
         remoteBar.appendChild(fixWebdavBtn);
+
+        const doctorBtn = document.createElement('button');
+        doctorBtn.type = 'button';
+        doctorBtn.className = 'btn btn-sm btn-doctor';
+        doctorBtn.textContent = 'Auto-Reparar PC';
+        doctorBtn.title = 'Ejecutar Auto-Reparar PC (Doctor 1-Clic): Tailscale, WebClient WebDAV, Spooler, Updater y TEMP';
+        doctorBtn.addEventListener('click', async () => {
+          doctorBtn.disabled = true;
+          try {
+            const pb = getRemotePlaybooksList().find((p) => p.id === 'auto_doctor') || REMOTE_SCRIPT_PRESETS.smbDiag;
+            const res = await window.letopBridge.dispatchAdminRemoteScript({
+              targetDeviceId: node.deviceId,
+              shell: pb.shell || 'powershell',
+              title: `${pb.shortLabel || pb.title} · ${node.displayName || node.hostname || 'PC'}`,
+              scriptBody: pb.body,
+            });
+            showToast(res?.message || (res?.ok ? 'Doctor 1-Clic enviado.' : 'Error enviando Auto-Reparar PC.'), res?.ok ? 'success' : 'error');
+            if (res?.ok) {
+              scheduleRemoteHistoryAutoRefresh();
+            }
+          } finally {
+            doctorBtn.disabled = false;
+          }
+        });
+        remoteBar.appendChild(doctorBtn);
+
+        if (node.online && window.letopBridge?.remotePcFsDrives) {
+          const fsBtn = document.createElement('button');
+          fsBtn.type = 'button';
+          fsBtn.className = 'btn btn-ghost btn-sm';
+          fsBtn.textContent = 'Explorar archivos';
+          fsBtn.title = node.pcExplorerAllowed === false
+            ? 'Explorador Remoto desactivado en esa PC'
+            : 'Explorar discos y archivos de esta PC (estilo AnyDesk)';
+          fsBtn.addEventListener('click', () => {
+            if (els.remotePcFsTargetSelect) els.remotePcFsTargetSelect.value = node.deviceId;
+            document.getElementById('remotePcExplorerCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            void connectRemotePcFs(node.deviceId);
+          });
+          remoteBar.appendChild(fsBtn);
+        }
 
         if ((node.tailscaleIp || node.lanIp) && window.letopBridge?.launchRemoteDesktop) {
           const rdBtn = document.createElement('button');
@@ -8907,6 +9340,34 @@
     els.adminExecSummaryGrid.replaceChildren(frag);
   }
 
+  function computeNodeHealth(node, currentAppVersion = '') {
+    const alerts = [];
+    if (!node?.online) {
+      alerts.push({ severity: 'warn', text: 'Sin señal reciente' });
+    }
+    if (node?.online && !node?.tailscaleOnline) {
+      alerts.push({ severity: 'critical', text: 'Tailscale desconectado' });
+    }
+    if (node?.ramPercent !== null && Number(node.ramPercent) >= 88) {
+      alerts.push({ severity: 'critical', text: `RAM crítica (${node.ramPercent}%)` });
+    }
+    if (node?.diskFreeGb !== null && Number(node.diskFreeGb) < 20) {
+      alerts.push({ severity: 'warn', text: `Disco C: bajo (${node.diskFreeGb} GB)` });
+    }
+    if (node?.online && (!Array.isArray(node.mountedDrives) || node.mountedDrives.length === 0)) {
+      alerts.push({ severity: 'warn', text: 'Sin discos montados' });
+    }
+    if (currentAppVersion && node?.bridgeVersion && node.bridgeVersion !== currentAppVersion) {
+      alerts.push({ severity: 'warn', text: `Desactualizada (v${node.bridgeVersion})` });
+    }
+    const level = alerts.some((a) => a.severity === 'critical')
+      ? 'critical'
+      : alerts.length > 0
+        ? 'warn'
+        : 'healthy';
+    return { level, alerts };
+  }
+
   let latestFleetNodesMap = new Map();
 
   function getRemotePlaybooksList() {
@@ -8997,22 +9458,319 @@
         els.pkgDispatchSelect.value = prev;
       }
     }
+    if (els.remotePcFsTargetSelect) {
+      const prev = els.remotePcFsTargetSelect.value || '';
+      const frag = document.createDocumentFragment();
+      for (const n of nodes) {
+        if (!n.deviceId) continue;
+        const opt = document.createElement('option');
+        opt.value = n.deviceId;
+        const permHint = n.pcExplorerAllowed === false ? ' · Sin permiso' : '';
+        opt.textContent = `${n.displayName || n.hostname || n.deviceId}${n.assignedPerson ? ` (${n.assignedPerson})` : ''}${n.online ? '' : ' [offline]'}${permHint}`;
+        frag.appendChild(opt);
+      }
+      els.remotePcFsTargetSelect.replaceChildren(frag);
+      if (prev && Array.from(els.remotePcFsTargetSelect.options).some((o) => o.value === prev)) {
+        els.remotePcFsTargetSelect.value = prev;
+      }
+    }
+  }
+
+  const remotePcFsState = {
+    targetDeviceId: '',
+    currentDir: '',
+    parentDir: '',
+    entries: [],
+    selected: new Set(),
+    clipboard: { mode: null, paths: [] },
+    deleteArmedAt: 0,
+  };
+
+  function syncRemotePcFsButtons() {
+    const hasSel = remotePcFsState.selected.size > 0;
+    const hasClip = Boolean(remotePcFsState.clipboard.mode && remotePcFsState.clipboard.paths.length > 0 && remotePcFsState.currentDir);
+    if (els.remotePcFsPasteBtn) els.remotePcFsPasteBtn.disabled = !hasClip;
+    if (els.remotePcFsCopyBtn) els.remotePcFsCopyBtn.disabled = !hasSel;
+    if (els.remotePcFsCutBtn) els.remotePcFsCutBtn.disabled = !hasSel;
+    if (els.remotePcFsRenameBtn) els.remotePcFsRenameBtn.disabled = remotePcFsState.selected.size !== 1;
+    if (els.remotePcFsDeleteBtn) {
+      els.remotePcFsDeleteBtn.disabled = !hasSel;
+      if (remotePcFsState.deleteArmedAt && Date.now() - remotePcFsState.deleteArmedAt < 5000) {
+        els.remotePcFsDeleteBtn.textContent = `Confirmar borrar (${remotePcFsState.selected.size})`;
+      } else {
+        els.remotePcFsDeleteBtn.textContent = 'Eliminar';
+      }
+    }
+    if (els.remotePcFsDownloadBtn) {
+      const selEntry = remotePcFsState.selected.size === 1
+        ? remotePcFsState.entries.find((e) => e.fullPath === Array.from(remotePcFsState.selected)[0])
+        : null;
+      els.remotePcFsDownloadBtn.disabled = !selEntry || selEntry.isDir;
+    }
+    if (els.remotePcFsUpBtn) els.remotePcFsUpBtn.disabled = !remotePcFsState.parentDir;
+  }
+
+  function renderRemotePcFsList() {
+    if (!els.remotePcFsList) return;
+    const list = Array.isArray(remotePcFsState.entries) ? remotePcFsState.entries : [];
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = remotePcFsState.currentDir
+        ? 'Esta carpeta está vacía o no coincide con los filtros actuales.'
+        : 'Elige una PC y haz clic en Conectar / Abrir.';
+      els.remotePcFsList.replaceChildren(empty);
+      syncRemotePcFsButtons();
+      return;
+    }
+
+    const groupBy = els.remotePcFsGroupSelect?.value || 'none';
+    const typeLabels = {
+      folder: 'Carpetas',
+      image: 'Imágenes',
+      design: 'Diseños y RIP (.cdr/.ai/.psd/.prn)',
+      document: 'Documentos y Logs',
+      archive: 'Comprimidos',
+      video: 'Videos',
+      other: 'Otros archivos',
+    };
+
+    const frag = document.createDocumentFragment();
+    let lastGroup = '';
+
+    for (const entry of list) {
+      if (groupBy !== 'none') {
+        const gKey = String(entry.groupKey || 'other');
+        if (gKey !== lastGroup) {
+          lastGroup = gKey;
+          const gHead = document.createElement('div');
+          gHead.className = 'remote-pc-fs-group-head';
+          gHead.textContent = groupBy === 'type' ? (typeLabels[gKey] || gKey) : gKey;
+          frag.appendChild(gHead);
+        }
+      }
+
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `remote-pc-fs-row${remotePcFsState.selected.has(entry.fullPath) ? ' is-selected' : ''}`;
+      row.title = entry.fullPath;
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'remote-pc-fs-row-name';
+      nameEl.textContent = `${entry.isDir ? '📁' : (entry.category === 'image' ? '🖼️' : (entry.category === 'design' ? '🎨' : '📄'))} ${entry.name}`;
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'remote-pc-fs-row-meta';
+      const sizeStr = entry.isDir ? 'Carpeta' : formatBytesCompact(entry.sizeBytes || 0);
+      const dateStr = entry.modifiedAt ? observedDate(entry.modifiedAt) : '';
+      metaEl.textContent = dateStr ? `${sizeStr} · ${dateStr}` : sizeStr;
+
+      row.append(nameEl, metaEl);
+      row.addEventListener('click', (ev) => {
+        remotePcFsState.deleteArmedAt = 0;
+        if (ev.ctrlKey || ev.metaKey) {
+          if (remotePcFsState.selected.has(entry.fullPath)) remotePcFsState.selected.delete(entry.fullPath);
+          else remotePcFsState.selected.add(entry.fullPath);
+        } else {
+          remotePcFsState.selected.clear();
+          remotePcFsState.selected.add(entry.fullPath);
+        }
+        if (els.remotePcFsNameInput && remotePcFsState.selected.size === 1) {
+          els.remotePcFsNameInput.value = entry.name;
+        }
+        renderRemotePcFsList();
+        if (!entry.isDir && remotePcFsState.selected.size === 1) {
+          void loadRemotePcFsPreview(entry.fullPath);
+        }
+      });
+      row.addEventListener('dblclick', () => {
+        if (entry.isDir) {
+          void loadRemotePcFsDir(entry.fullPath);
+        } else {
+          void loadRemotePcFsPreview(entry.fullPath);
+        }
+      });
+      frag.appendChild(row);
+    }
+    els.remotePcFsList.replaceChildren(frag);
+    syncRemotePcFsButtons();
+  }
+
+  async function loadRemotePcFsPreview(filePath) {
+    if (!els.remotePcFsPreviewPane || !window.letopBridge?.remotePcFsPreview || !remotePcFsState.targetDeviceId) return;
+    els.remotePcFsPreviewPane.innerHTML = '<div class="empty-box">Cargando vista previa…</div>';
+    const res = await window.letopBridge.remotePcFsPreview({
+      targetDeviceId: remotePcFsState.targetDeviceId,
+      filePath,
+    });
+    if (!res?.ok) {
+      const box = document.createElement('div');
+      box.className = 'empty-box';
+      box.textContent = res?.message || 'Sin vista previa disponible.';
+      els.remotePcFsPreviewPane.replaceChildren(box);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    const title = document.createElement('strong');
+    title.textContent = res.fileName || 'Archivo';
+    const meta = document.createElement('span');
+    meta.className = 'meta-muted';
+    meta.textContent = `${formatBytesCompact(res.sizeBytes || 0)}${res.truncated ? ' (primeros 16 KB)' : ''}`;
+    frag.append(title, meta);
+
+    if (res.kind === 'image' && res.dataUrl) {
+      const img = document.createElement('img');
+      img.src = res.dataUrl;
+      img.alt = res.fileName || '';
+      frag.appendChild(img);
+    } else if (res.kind === 'text') {
+      const pre = document.createElement('pre');
+      pre.textContent = res.text || '(archivo vacío)';
+      frag.appendChild(pre);
+    } else {
+      const info = document.createElement('p');
+      info.className = 'card-desc';
+      info.textContent = res.message || 'Usa ↓ Descargar para abrir este archivo en tu PC.';
+      frag.appendChild(info);
+    }
+    els.remotePcFsPreviewPane.replaceChildren(frag);
+  }
+
+  async function loadRemotePcFsDir(dirPath) {
+    if (!window.letopBridge?.remotePcFsList || !remotePcFsState.targetDeviceId) return;
+    remotePcFsState.selected.clear();
+    remotePcFsState.deleteArmedAt = 0;
+    if (els.remotePcFsPathText) els.remotePcFsPathText.textContent = dirPath || 'Cargando…';
+
+    const res = await window.letopBridge.remotePcFsList({
+      targetDeviceId: remotePcFsState.targetDeviceId,
+      dirPath,
+      search: els.remotePcFsSearchInput?.value || '',
+      typeFilter: els.remotePcFsTypeFilter?.value || 'all',
+      sortBy: els.remotePcFsSortSelect?.value || 'name',
+      sortDir: 'asc',
+      groupBy: els.remotePcFsGroupSelect?.value || 'none',
+    });
+
+    if (!res?.ok) {
+      if (els.remotePcFsStatusPill) {
+        els.remotePcFsStatusPill.className = 'pill pill-danger';
+        els.remotePcFsStatusPill.textContent = 'Error';
+      }
+      showToast(res?.message || 'No se pudo leer la carpeta remota.', 'error');
+      remotePcFsState.entries = [];
+      renderRemotePcFsList();
+      return;
+    }
+
+    remotePcFsState.currentDir = res.dirPath || dirPath;
+    remotePcFsState.parentDir = res.parentPath || '';
+    remotePcFsState.entries = Array.isArray(res.entries) ? res.entries : [];
+    if (els.remotePcFsPathText) {
+      els.remotePcFsPathText.textContent = `${remotePcFsState.currentDir} (${res.totalCount || remotePcFsState.entries.length} elementos${res.truncated ? ', truncado' : ''})`;
+    }
+    renderRemotePcFsList();
+  }
+
+  async function connectRemotePcFs(explicitDeviceId) {
+    const targetId = String(explicitDeviceId || els.remotePcFsTargetSelect?.value || '').trim();
+    if (!targetId || !window.letopBridge?.remotePcFsDrives) {
+      showToast('Selecciona una PC destino para explorar.', 'warn');
+      return;
+    }
+    remotePcFsState.targetDeviceId = targetId;
+    if (els.remotePcFsStatusPill) {
+      els.remotePcFsStatusPill.className = 'pill pill-cyan';
+      els.remotePcFsStatusPill.textContent = 'Conectando…';
+    }
+    const res = await window.letopBridge.remotePcFsDrives({ targetDeviceId: targetId });
+    if (!res?.ok) {
+      if (els.remotePcFsStatusPill) {
+        els.remotePcFsStatusPill.className = 'pill pill-danger';
+        els.remotePcFsStatusPill.textContent = 'Sin acceso';
+      }
+      els.remotePcFsDrivesBar?.replaceChildren();
+      showToast(res?.message || 'No se pudo conectar al Explorador Remoto.', 'error');
+      return;
+    }
+
+    if (els.remotePcFsStatusPill) {
+      els.remotePcFsStatusPill.className = 'pill pill-success';
+      els.remotePcFsStatusPill.textContent = `Conectado · ${res.hostname || 'PC'}`;
+    }
+    if (els.remotePcFsDrivesBar) {
+      const frag = document.createDocumentFragment();
+      for (const item of [...(res.drives || []), ...(res.quickPaths || [])]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = item.kind === 'drive' ? 'btn btn-ghost btn-sm' : 'btn btn-cyan btn-sm';
+        btn.textContent = item.label;
+        btn.title = item.path;
+        btn.addEventListener('click', () => { void loadRemotePcFsDir(item.path); });
+        frag.appendChild(btn);
+      }
+      els.remotePcFsDrivesBar.replaceChildren(frag);
+    }
+    await loadRemotePcFsDir(res.defaultPath || res.drives?.[0]?.path || '');
+  }
+
+  let remoteHistoryAutoRefreshTimers = [];
+
+  function scheduleRemoteHistoryAutoRefresh() {
+    for (const t of remoteHistoryAutoRefreshTimers) {
+      clearTimeout(t);
+    }
+    remoteHistoryAutoRefreshTimers = [];
+    void refreshRemoteScriptsHistory();
+    for (const delayMs of [2500, 6000, 12000, 20000]) {
+      remoteHistoryAutoRefreshTimers.push(setTimeout(() => {
+        void refreshRemoteScriptsHistory();
+      }, delayMs));
+    }
+  }
+
+  function resolveApprovedPackageLabel(packageId) {
+    const clean = String(packageId || '').trim();
+    if (!clean) return 'Paquete WinGet';
+    const pkgs = Array.isArray(appState?.approvedPackages) ? appState.approvedPackages : [];
+    const found = pkgs.find((p) => p && p.id === clean);
+    return found ? `${found.name}${found.category ? ` (${found.category})` : ''}` : clean;
   }
 
   async function refreshRemoteScriptsHistory() {
     if (!els.remoteScriptHistoryList || !window.letopBridge?.listAdminRemoteScripts) return;
-    const res = await window.letopBridge.listAdminRemoteScripts();
-    let scripts = Array.isArray(res?.scripts) ? res.scripts : [];
+    const [scriptSettled, pkgSettled] = await Promise.allSettled([
+      window.letopBridge.listAdminRemoteScripts(),
+      typeof window.letopBridge.listAdminPackageRequests === 'function'
+        ? window.letopBridge.listAdminPackageRequests()
+        : Promise.resolve({ ok: true, packages: [] }),
+    ]);
+    const scriptRes = scriptSettled.status === 'fulfilled' ? scriptSettled.value : { ok: false, scripts: [] };
+    const pkgRes = pkgSettled.status === 'fulfilled' ? pkgSettled.value : { ok: false, packages: [] };
+
+    const rawScripts = Array.isArray(scriptRes?.scripts) ? scriptRes.scripts : [];
+    const rawPackages = Array.isArray(pkgRes?.packages) ? pkgRes.packages : [];
+
+    let timeline = [
+      ...rawScripts.map((s) => ({ kind: 'script', createdAt: s.created_at || '', data: s })),
+      ...rawPackages.map((p) => ({ kind: 'package', createdAt: p.created_at || '', data: p })),
+    ].sort((a, b) => {
+      const ta = new Date(a.createdAt || 0).getTime() || 0;
+      const tb = new Date(b.createdAt || 0).getTime() || 0;
+      return tb - ta;
+    });
+
     const selectedTarget = els.remoteScriptTargetSelect?.value || 'ALL';
     if (els.remoteHistoryFilterSelected?.checked && selectedTarget && selectedTarget !== 'ALL') {
-      scripts = scripts.filter((s) => s.target_device_id === selectedTarget);
+      timeline = timeline.filter((entry) => entry.data?.target_device_id === selectedTarget);
     }
-    if (!res?.ok || !scripts.length) {
+
+    if ((!scriptRes?.ok && !pkgRes?.ok) || !timeline.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-box';
       empty.textContent = els.remoteHistoryFilterSelected?.checked && selectedTarget !== 'ALL'
-        ? 'Sin ejecuciones recientes para la PC seleccionada.'
-        : 'Sin scripts remotos registrados aún.';
+        ? 'Sin ejecuciones ni paquetes recientes para la PC seleccionada.'
+        : 'Sin scripts ni paquetes remotos registrados aún.';
       els.remoteScriptHistoryList.replaceChildren(empty);
       return;
     }
@@ -9023,20 +9781,75 @@
       user_prompt: 'A elección',
       immediate: '',
     };
-    for (const s of scripts) {
+    const statusLabelMap = {
+      queued: 'En cola',
+      pending: 'Pendiente',
+      running: 'Ejecutando...',
+      completed: 'Completado',
+      succeeded: 'Completado',
+      done: 'Completado',
+      failed: 'Error',
+      error: 'Error',
+      declined: 'Rechazado',
+      cancelled: 'Cancelado',
+    };
+
+    for (const entry of timeline.slice(0, 35)) {
       const row = document.createElement('div');
       row.className = 'remote-script-item';
+
+      if (entry.kind === 'package') {
+        const p = entry.data;
+        const head = document.createElement('div');
+        head.className = 'pos-order-chip-head';
+        const title = document.createElement('strong');
+        const pkgLabel = resolveApprovedPackageLabel(p.package_id);
+        title.textContent = `[PAQUETE WINGET] ${pkgLabel}`;
+
+        const pill = document.createElement('span');
+        const st = String(p.status || 'queued').toLowerCase();
+        pill.className = st === 'completed' || st === 'succeeded' || st === 'done'
+          ? 'pill pill-success'
+          : (st === 'failed' || st === 'error' || st === 'declined' || st === 'cancelled'
+            ? 'pill pill-danger'
+            : (st === 'running' ? 'pill pill-info' : 'pill pill-amber'));
+        pill.textContent = statusLabelMap[st] || st;
+        head.appendChild(title);
+        head.appendChild(pill);
+        row.appendChild(head);
+
+        const meta = document.createElement('span');
+        meta.className = 'meta-muted';
+        const targetName = latestFleetNodesMap.get(p.target_device_id) || p.target_device_id || 'PC destino';
+        const doneAt = p.completed_at ? ` · Fin: ${formatTime(p.completed_at)}` : '';
+        meta.textContent = `PC: ${targetName} · Enviado: ${formatTime(p.created_at)}${doneAt}`;
+        row.appendChild(meta);
+
+        if (p.result_message) {
+          const pre = document.createElement('pre');
+          pre.className = 'remote-script-output';
+          pre.textContent = String(p.result_message).slice(0, 800);
+          row.appendChild(pre);
+        }
+        frag.appendChild(row);
+        continue;
+      }
+
+      const s = entry.data;
       const head = document.createElement('div');
       head.className = 'pos-order-chip-head';
       const title = document.createElement('strong');
       const modeTag = modeBadges[s.execution_mode] ? ` · ${modeBadges[s.execution_mode]}` : '';
-      title.textContent = `${s.title || s.shell || 'Script'} (${String(s.shell || 'ps').toUpperCase()}${modeTag})`;
+      title.textContent = `[SCRIPT] ${s.title || s.shell || 'Script'} (${String(s.shell || 'ps').toUpperCase()}${modeTag})`;
       const pill = document.createElement('span');
-      const st = String(s.status || 'pending');
+      const st = String(s.status || 'pending').toLowerCase();
       pill.className = st === 'completed' || st === 'succeeded' || st === 'done'
         ? 'pill pill-success'
-        : (st === 'failed' || st === 'error' || st === 'declined' || st === 'cancelled' ? 'pill pill-danger' : 'pill pill-amber');
-      pill.textContent = s.exit_code !== null && s.exit_code !== undefined ? `${st} · exit ${s.exit_code}` : st;
+        : (st === 'failed' || st === 'error' || st === 'declined' || st === 'cancelled'
+          ? 'pill pill-danger'
+          : (st === 'running' ? 'pill pill-info' : 'pill pill-amber'));
+      const friendlySt = statusLabelMap[st] || st;
+      pill.textContent = s.exit_code !== null && s.exit_code !== undefined ? `${friendlySt} · exit ${s.exit_code}` : friendlySt;
       head.appendChild(title);
       head.appendChild(pill);
       row.appendChild(head);
@@ -9103,7 +9916,7 @@
                   scriptBody: s.script_body,
                 });
                 showToast(rr?.message || (rr?.ok ? 'Re-enviado.' : 'Error al re-ejecutar.'), rr?.ok ? 'success' : 'error');
-                if (rr?.ok) setTimeout(() => void refreshRemoteScriptsHistory(), 3500);
+                if (rr?.ok) scheduleRemoteHistoryAutoRefresh();
               } finally {
                 rerunBtn.disabled = false;
               }
@@ -9140,6 +9953,46 @@
       if (res?.state) renderState(res.state);
       if (res?.artQueue) renderArtQueueView(res.artQueue);
       showToast(enabled ? 'Esta PC compartirá rendimiento para Cola de Artes.' : 'Worker local pausado.', 'info');
+    });
+    els.artQueueWorkerProfileSelect?.addEventListener('change', async () => {
+      const profile = els.artQueueWorkerProfileSelect.value || 'balanced';
+      const res = await window.letopBridge.saveArtQueueConfig({ artQueueWorkerProfile: profile });
+      if (res?.state) renderState(res.state, { forceForms: true });
+      if (res?.artQueue) renderArtQueueView(res.artQueue, { force: true });
+      showToast(`Perfil de rendimiento compartido cambiado a "${profile}".`, 'success');
+    });
+    els.settingsSubTabs?.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('[data-settings-tab]');
+      if (!btn) return;
+      const tab = btn.dataset.settingsTab || 'all';
+      for (const sibling of els.settingsSubTabs.querySelectorAll('[data-settings-tab]')) {
+        sibling.classList.toggle('is-active', sibling === btn);
+      }
+      const viewSettings = document.getElementById('view-settings');
+      if (!viewSettings) return;
+      for (const card of viewSettings.querySelectorAll('[data-settings-section]')) {
+        const show = tab === 'all' || card.dataset.settingsSection === tab;
+        card.classList.toggle('hidden', !show);
+      }
+    });
+    els.savePerformancePermsBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.saveConfig) return;
+      const artQueueWorkerProfile = els.settingsWorkerProfileSelect?.value || 'balanced';
+      const allowRemotePcExplorer = els.allowRemotePcExplorerCheckbox ? els.allowRemotePcExplorerCheckbox.checked : true;
+      els.savePerformancePermsBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.saveConfig({
+          artQueueWorkerProfile,
+          allowRemotePcExplorer,
+        });
+        if (res?.state) renderState(res.state, { forceForms: true });
+        showToast(
+          res?.ok ? 'Rendimiento compartido y permisos remotos guardados.' : (res?.message || 'Error guardando permisos.'),
+          res?.ok ? 'success' : 'error'
+        );
+      } finally {
+        els.savePerformancePermsBtn.disabled = false;
+      }
     });
     for (const btn of els.artScopeBtns || []) {
       btn.addEventListener('click', () => {
@@ -9892,6 +10745,11 @@
         openRemoteScriptApprovalModal(promptData);
       });
     }
+    if (typeof window.letopBridge?.onNavigateView === 'function') {
+      window.letopBridge.onNavigateView((viewId) => {
+        if (viewId) setActiveView(viewId);
+      });
+    }
 
     els.remoteScriptExecModeSelect?.addEventListener('change', () => {
       const mode = els.remoteScriptExecModeSelect?.value || 'immediate';
@@ -9961,8 +10819,7 @@
         showToast(res?.message || (res?.ok ? 'Script encolado.' : 'Error al enviar script.'), res?.ok ? 'success' : 'error');
         if (els.remoteScriptStatusText) els.remoteScriptStatusText.textContent = res?.message || '';
         if (res?.ok) {
-          void refreshRemoteScriptsHistory();
-          setTimeout(() => void refreshRemoteScriptsHistory(), 3500);
+          scheduleRemoteHistoryAutoRefresh();
         }
       } finally {
         els.remoteScriptRunBtn.disabled = false;
@@ -9980,9 +10837,146 @@
       try {
         const res = await window.letopBridge.dispatchAdminPackage({ targetDeviceId, packageId });
         showToast(res?.message || (res?.ok ? 'Paquete enviado.' : 'Error al enviar paquete.'), res?.ok ? 'success' : 'error');
+        if (els.remoteScriptStatusText) els.remoteScriptStatusText.textContent = res?.message || '';
+        if (res?.ok) {
+          scheduleRemoteHistoryAutoRefresh();
+        }
       } finally {
         els.pkgDispatchRunBtn.disabled = false;
       }
+    });
+    els.remotePcFsConnectBtn?.addEventListener('click', () => { void connectRemotePcFs(); });
+    els.remotePcFsUpBtn?.addEventListener('click', () => {
+      if (remotePcFsState.parentDir) void loadRemotePcFsDir(remotePcFsState.parentDir);
+    });
+    els.remotePcFsRefreshBtn?.addEventListener('click', () => {
+      if (remotePcFsState.currentDir) void loadRemotePcFsDir(remotePcFsState.currentDir);
+      else void connectRemotePcFs();
+    });
+    let remotePcFsSearchTimer = null;
+    els.remotePcFsSearchInput?.addEventListener('input', () => {
+      clearTimeout(remotePcFsSearchTimer);
+      remotePcFsSearchTimer = setTimeout(() => {
+        if (remotePcFsState.currentDir) void loadRemotePcFsDir(remotePcFsState.currentDir);
+      }, 240);
+    });
+    els.remotePcFsTypeFilter?.addEventListener('change', () => {
+      if (remotePcFsState.currentDir) void loadRemotePcFsDir(remotePcFsState.currentDir);
+    });
+    els.remotePcFsSortSelect?.addEventListener('change', () => {
+      if (remotePcFsState.currentDir) void loadRemotePcFsDir(remotePcFsState.currentDir);
+    });
+    els.remotePcFsGroupSelect?.addEventListener('change', () => {
+      if (remotePcFsState.currentDir) void loadRemotePcFsDir(remotePcFsState.currentDir);
+    });
+    els.remotePcFsCopyBtn?.addEventListener('click', () => {
+      if (!remotePcFsState.selected.size) return;
+      remotePcFsState.clipboard = { mode: 'copy', paths: Array.from(remotePcFsState.selected) };
+      syncRemotePcFsButtons();
+      showToast(`${remotePcFsState.clipboard.paths.length} elemento(s) listo(s) para copiar. Navega a destino y pulsa «Pegar aquí».`, 'info');
+    });
+    els.remotePcFsCutBtn?.addEventListener('click', () => {
+      if (!remotePcFsState.selected.size) return;
+      remotePcFsState.clipboard = { mode: 'cut', paths: Array.from(remotePcFsState.selected) };
+      syncRemotePcFsButtons();
+      showToast(`${remotePcFsState.clipboard.paths.length} elemento(s) listo(s) para mover. Navega a destino y pulsa «Pegar aquí».`, 'info');
+    });
+    els.remotePcFsPasteBtn?.addEventListener('click', async () => {
+      if (!remotePcFsState.clipboard.mode || !remotePcFsState.clipboard.paths.length || !remotePcFsState.currentDir) return;
+      els.remotePcFsPasteBtn.disabled = true;
+      try {
+        const fn = remotePcFsState.clipboard.mode === 'cut'
+          ? window.letopBridge.remotePcFsMove
+          : window.letopBridge.remotePcFsCopy;
+        const res = await fn({
+          targetDeviceId: remotePcFsState.targetDeviceId,
+          sourcePaths: remotePcFsState.clipboard.paths,
+          destDir: remotePcFsState.currentDir,
+          conflictPolicy: 'rename',
+        });
+        showToast(res?.message || (res?.ok ? 'Operación completada.' : 'Error al pegar.'), res?.ok ? 'success' : 'error');
+        if (res?.ok && remotePcFsState.clipboard.mode === 'cut') {
+          remotePcFsState.clipboard = { mode: null, paths: [] };
+        }
+        await loadRemotePcFsDir(remotePcFsState.currentDir);
+      } finally {
+        syncRemotePcFsButtons();
+      }
+    });
+    els.remotePcFsMkdirBtn?.addEventListener('click', async () => {
+      const folderName = String(els.remotePcFsNameInput?.value || '').trim();
+      if (!remotePcFsState.currentDir || !folderName) {
+        showToast('Abre una carpeta remota y escribe el nombre de la nueva carpeta en el cuadro superior.', 'warn');
+        els.remotePcFsNameInput?.focus();
+        return;
+      }
+      const res = await window.letopBridge.remotePcFsMkdir({
+        targetDeviceId: remotePcFsState.targetDeviceId,
+        parentDir: remotePcFsState.currentDir,
+        folderName,
+      });
+      showToast(res?.ok ? `Carpeta "${res.name}" creada.` : (res?.message || 'Error creando carpeta.'), res?.ok ? 'success' : 'error');
+      if (res?.ok) {
+        if (els.remotePcFsNameInput) els.remotePcFsNameInput.value = '';
+        await loadRemotePcFsDir(remotePcFsState.currentDir);
+      }
+    });
+    els.remotePcFsRenameBtn?.addEventListener('click', async () => {
+      if (remotePcFsState.selected.size !== 1) return;
+      const targetPath = Array.from(remotePcFsState.selected)[0];
+      const newName = String(els.remotePcFsNameInput?.value || '').trim();
+      if (!newName) {
+        showToast('Escribe el nuevo nombre en el cuadro superior.', 'warn');
+        els.remotePcFsNameInput?.focus();
+        return;
+      }
+      const res = await window.letopBridge.remotePcFsRename({
+        targetDeviceId: remotePcFsState.targetDeviceId,
+        targetPath,
+        newName,
+      });
+      showToast(res?.ok ? `Renombrado a "${res.name}".` : (res?.message || 'Error renombrando.'), res?.ok ? 'success' : 'error');
+      if (res?.ok) await loadRemotePcFsDir(remotePcFsState.currentDir);
+    });
+    els.remotePcFsUploadBtn?.addEventListener('click', async () => {
+      if (!remotePcFsState.currentDir) {
+        showToast('Conecta y abre primero una carpeta destino en la PC remota.', 'warn');
+        return;
+      }
+      const res = await window.letopBridge.remotePcFsUpload({
+        targetDeviceId: remotePcFsState.targetDeviceId,
+        destDir: remotePcFsState.currentDir,
+      });
+      if (res?.canceled) return;
+      showToast(res?.message || (res?.ok ? 'Archivo subido.' : 'Error subiendo archivo.'), res?.ok ? 'success' : 'error');
+      if (res?.ok) await loadRemotePcFsDir(remotePcFsState.currentDir);
+    });
+    els.remotePcFsDownloadBtn?.addEventListener('click', async () => {
+      if (remotePcFsState.selected.size !== 1) return;
+      const filePath = Array.from(remotePcFsState.selected)[0];
+      const res = await window.letopBridge.remotePcFsDownload({
+        targetDeviceId: remotePcFsState.targetDeviceId,
+        filePath,
+      });
+      if (res?.canceled) return;
+      showToast(res?.ok ? `Guardado en ${res.path}` : (res?.message || 'Error descargando.'), res?.ok ? 'success' : 'error');
+    });
+    els.remotePcFsDeleteBtn?.addEventListener('click', async () => {
+      if (!remotePcFsState.selected.size) return;
+      const now = Date.now();
+      if (!remotePcFsState.deleteArmedAt || now - remotePcFsState.deleteArmedAt >= 5000) {
+        remotePcFsState.deleteArmedAt = now;
+        syncRemotePcFsButtons();
+        showToast(`Pulsa «Confirmar borrar (${remotePcFsState.selected.size})» de nuevo antes de 5s para eliminar permanentemente.`, 'warn');
+        return;
+      }
+      remotePcFsState.deleteArmedAt = 0;
+      const res = await window.letopBridge.remotePcFsDelete({
+        targetDeviceId: remotePcFsState.targetDeviceId,
+        targetPaths: Array.from(remotePcFsState.selected),
+      });
+      showToast(res?.message || (res?.ok ? 'Eliminado.' : 'Error eliminando.'), res?.ok ? 'success' : 'error');
+      await loadRemotePcFsDir(remotePcFsState.currentDir);
     });
     els.saveModulesBtn?.addEventListener('click', async () => {
       if (!window.letopBridge?.saveConfig) return;

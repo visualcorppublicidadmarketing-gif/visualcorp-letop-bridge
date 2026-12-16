@@ -85,12 +85,41 @@ code {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: 18px 14px 16px;
+  gap: 10px;
+  padding: 14px 12px 14px;
   background: rgba(10, 12, 19, 0.96);
   border-right: 1px solid var(--glass-border);
   min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+.sidebar::-webkit-scrollbar,
+.remote-script-history::-webkit-scrollbar,
+.remote-script-output::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sidebar::-webkit-scrollbar-track,
+.remote-script-history::-webkit-scrollbar-track,
+.remote-script-output::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb,
+.remote-script-history::-webkit-scrollbar-thumb,
+.remote-script-output::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.26);
+  border-radius: 999px;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover,
+.remote-script-history::-webkit-scrollbar-thumb:hover,
+.remote-script-output::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.48);
 }
 
 .sidebar-brand {
@@ -120,6 +149,8 @@ code {
 
 .brand-sub {
   display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
@@ -149,14 +180,15 @@ code {
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -177,10 +209,10 @@ code {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 7px 10px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -2860,6 +2892,43 @@ code {
   min-width: 0;
 }
 
+.fleet-node-card.is-healthy {
+  border-color: rgba(16, 185, 129, 0.36);
+}
+
+.fleet-node-card.is-warn {
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.fleet-node-card.is-critical {
+  border-color: rgba(239, 68, 68, 0.62);
+}
+
+.fleet-health-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.fleet-health-chip.is-warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+
+.fleet-health-chip.is-critical {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+.btn-doctor {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 156, 219, 0.2));
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #a7f3d0;
+}
+
 .fleet-printer-row {
   display: flex;
   flex-direction: column;
@@ -4336,5 +4405,300 @@ code {
   padding: 1px 5px;
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+
+.export-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.art-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.art-summary-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.art-summary-card-wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 900px) {
+  .art-summary-card-wide {
+    grid-column: span 1;
+  }
+}
+
+.art-summary-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted-dim);
+}
+
+.art-summary-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.art-summary-mats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.rip-disk-logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.rip-disk-log-item {
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rip-disk-log-item.is-error {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.rip-disk-log-item.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.rip-disk-log-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.rip-disk-log-raw {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.alert-banner.alert-danger {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.rip-waste-repeats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.rip-waste-repeat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 12px;
+}
+
+.pill-rip-sent {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.settings-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+
+.remote-pc-fs-drives,
+.remote-pc-fs-pathbar,
+.remote-pc-fs-toolbar,
+.remote-pc-fs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.remote-pc-fs-path {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-border);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remote-pc-fs-toolbar > * {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.remote-pc-fs-name-input {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+
+.remote-pc-fs-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (max-width: 1020px) {
+  .remote-pc-fs-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.remote-pc-fs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 390px;
+  overflow-y: auto;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(8, 11, 20, 0.55);
+  border: 1px solid var(--glass-border);
+}
+
+.remote-pc-fs-group-head {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted-dim);
+  padding: 6px 8px 2px;
+}
+
+.remote-pc-fs-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.remote-pc-fs-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.remote-pc-fs-row.is-selected {
+  background: rgba(0, 158, 226, 0.16);
+  border-color: rgba(0, 158, 226, 0.5);
+}
+
+.remote-pc-fs-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.remote-pc-fs-row-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.remote-pc-fs-preview {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: 390px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(8, 11, 20, 0.55);
+  border: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remote-pc-fs-preview img {
+  max-width: 100%;
+  max-height: 290px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #05070d;
+}
+
+.remote-pc-fs-preview pre {
+  margin: 0;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
   color: var(--ink);
 }

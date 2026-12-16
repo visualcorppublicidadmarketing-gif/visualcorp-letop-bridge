@@ -34,6 +34,13 @@ const {
 const SUPERADMIN_DEVICE_IDS = new Set(['6125555e-80f3-4975-a6e4-b6e858f7d6d7']);
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
+const { exportDailyReport } = require('./report-exporter');
+const { readRecentRipDiskLogs } = require('./rip-log-reader');
+const {
+  matchPrnFilesToArts,
+  computeMaterialWasteReport,
+  extractCriticalRipAlerts,
+} = require('./rip-intelligence');
 const {
   ALL_ASSIGNABLE_LETTERS,
   isTailscaleIp,
@@ -136,6 +143,7 @@ const {
   DEFAULT_GATEWAY_PORT,
   createRemoteFileGateway,
   createRemoteExplorerClient,
+  createRemotePcExplorerClient,
 } = require('./remote-file-gateway');
 const {
   findRcloneExe,
@@ -812,9 +820,11 @@ const DEFAULT_CONFIG = {
   artQueueDirPath: '',
   artQueueEnabled: true,
   artQueueWorkerEnabled: true,
+  artQueueWorkerProfile: 'balanced',
   artQueueDesignerName: '',
   artQueueDefaultAdvisor: '',
   artQueuePcMappings: [],
+  allowRemotePcExplorer: true,
   remoteGatewayEnabled: false,
   remoteGatewayPort: DEFAULT_GATEWAY_PORT,
   remoteGatewayToken: '',
@@ -2168,9 +2178,13 @@ function bootstrap() {
       artQueueDirPath: normalizeSafeFolderPath(src.artQueueDirPath),
       artQueueEnabled: src.artQueueEnabled === undefined ? true : Boolean(src.artQueueEnabled),
       artQueueWorkerEnabled: src.artQueueWorkerEnabled === undefined ? true : Boolean(src.artQueueWorkerEnabled),
+      artQueueWorkerProfile: ['eco', 'balanced', 'turbo'].includes(String(src.artQueueWorkerProfile || '').trim().toLowerCase())
+        ? String(src.artQueueWorkerProfile).trim().toLowerCase()
+        : 'balanced',
       artQueueDesignerName: String(src.artQueueDesignerName || '').trim().slice(0, 60),
       artQueueDefaultAdvisor: String(src.artQueueDefaultAdvisor || '').trim().slice(0, 60),
       artQueuePcMappings: sanitizeArtPcMappings(src.artQueuePcMappings),
+      allowRemotePcExplorer: src.allowRemotePcExplorer === undefined ? true : Boolean(src.allowRemotePcExplorer),
       remoteGatewayEnabled: Boolean(src.remoteGatewayEnabled),
       remoteGatewayPort:
         Number.isInteger(Number(src.remoteGatewayPort)) && Number(src.remoteGatewayPort) >= 1024 && Number(src.remoteGatewayPort) <= 65535
@@ -2178,7 +2192,7 @@ function bootstrap() {
           : DEFAULT_GATEWAY_PORT,
       remoteGatewayToken: /^[0-9a-f]{32,64}$/i.test(String(src.remoteGatewayToken || '').trim())
         ? String(src.remoteGatewayToken).trim().toLowerCase()
-        : '',
+        : crypto.randomBytes(24).toString('hex'),
       gatewayExtraShares: Array.isArray(src.gatewayExtraShares)
         ? src.gatewayExtraShares
             .filter((s) => s && typeof s === 'object' && s.slug && s.folderPath)
@@ -2385,6 +2399,58 @@ function bootstrap() {
     return config;
   }
 
+  function ensureElevatedWatchdogTask(enabled) {
+    try {
+      if (process.platform !== 'win32' || !app.isPackaged) return;
+      if (enabled) {
+        const exePath = String(process.execPath || '').replace(/'/g, "''");
+        const watchdogPs = `if (-not (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*Visual Corp Control*' })) { Start-Process -FilePath '${exePath}' -ArgumentList '--hidden' }`;
+        const trCmd = `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "${watchdogPs.replace(/"/g, '\\"')}"`;
+        execFile(
+          'schtasks.exe',
+          ['/Create', '/TN', 'VisualCorpControlWatchdog', '/TR', trCmd, '/SC', 'MINUTE', '/MO', '5', '/RL', 'HIGHEST', '/F'],
+          { windowsHide: true, timeout: 8000 },
+          () => {}
+        );
+      } else {
+        execFile(
+          'schtasks.exe',
+          ['/Delete', '/TN', 'VisualCorpControlWatchdog', '/F'],
+          { windowsHide: true, timeout: 5000 },
+          () => {}
+        );
+      }
+    } catch {
+      // Ignore watchdog task registration failure
+    }
+  }
+
+  let adminPrereqsApplied = false;
+  async function ensureAdminWindowsPlatformPrereqs() {
+    if (process.platform !== 'win32' || adminPrereqsApplied) return;
+    adminPrereqsApplied = true;
+    const ps = [
+      '$isAdm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+      'if (-not $isAdm) { exit 0 }',
+      "$wcKey = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters'",
+      'if (-not (Test-Path $wcKey)) { New-Item -Path $wcKey -Force | Out-Null }',
+      "if ((Get-ItemProperty $wcKey -Name 'BasicAuthLevel' -ErrorAction SilentlyContinue).BasicAuthLevel -ne 2) { Set-ItemProperty -Path $wcKey -Name 'BasicAuthLevel' -Value 2 -Type DWord -Force }",
+      "Set-ItemProperty -Path $wcKey -Name 'FileSizeLimitInBytes' -Value 0xffffffff -Type DWord -Force -ErrorAction SilentlyContinue",
+      "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLinkedConnections' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue",
+      "$svc = Get-Service -Name 'WebClient' -ErrorAction SilentlyContinue",
+      "if ($svc -and ($svc.StartType -ne 'Automatic' -or $svc.Status -ne 'Running')) {",
+      "  Set-Service -Name 'WebClient' -StartupType Automatic -ErrorAction SilentlyContinue",
+      "  Restart-Service -Name 'WebClient' -Force -ErrorAction SilentlyContinue",
+      '}',
+    ].join('; ');
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+      { windowsHide: true, timeout: 12000 },
+      () => {}
+    );
+  }
+
   function applyAutoLaunch(enabled) {
     try {
       if (process.platform !== 'win32') {
@@ -2421,6 +2487,7 @@ function bootstrap() {
               }
             }
           );
+          ensureElevatedWatchdogTask(true);
         } else {
           execFile(
             'schtasks.exe',
@@ -2428,6 +2495,7 @@ function bootstrap() {
             { windowsHide: true, timeout: 5000 },
             () => {}
           );
+          ensureElevatedWatchdogTask(false);
           app.setLoginItemSettings({ openAtLogin: false });
         }
       }
@@ -8507,6 +8575,17 @@ function bootstrap() {
   })();
 
   function createBrandTrayIcon() {
+    try {
+      const iconPngPath = path.join(__dirname, '..', 'build', 'icon.png');
+      if (fs.existsSync(iconPngPath) && nativeImage) {
+        const loaded = nativeImage.createFromPath(iconPngPath);
+        if (loaded && !loaded.isEmpty()) {
+          return loaded;
+        }
+      }
+    } catch {
+      // Fall back to procedural badge icon
+    }
     // Authentic Visual Corp rounded obsidian badge with tricolor V mark (#009ee2 -> #e5007e -> #ffec00)
     const size = 32;
     const raw = Buffer.alloc((size * 4 + 1) * size);
@@ -8627,6 +8706,100 @@ function bootstrap() {
     mainWindow.focus();
   }
 
+  let lastTrayMenuSignature = '';
+
+  function navigateTrayToView(viewId) {
+    showMainWindow();
+    const target = String(viewId || '').trim();
+    if (!target) return;
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('bridge:navigate-view', target);
+      }
+    }, 60);
+  }
+
+  function rebuildTrayMenu({ force = false } = {}) {
+    if (!tray || tray.isDestroyed()) return;
+    const connText =
+      supabaseState === 'connected'
+        ? 'En línea'
+        : supabaseState === 'connecting'
+          ? 'Conectando...'
+          : supabaseState === 'error' || supabaseState === 'disconnected'
+            ? 'Reconectando...'
+            : 'Sin emparejar';
+    const privText = appStatus.uipiBlocked ? 'Requiere Admin' : 'Admin Nativo';
+    const devLabel = String(config.deviceName || config.printerName || os.hostname()).slice(0, 32);
+    const sig = `${app.getVersion()}|${devLabel}|${connText}|${privText}`;
+    if (!force && sig === lastTrayMenuSignature) return;
+    lastTrayMenuSignature = sig;
+
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: `Visual Corp Control v${app.getVersion()} · ${devLabel}`,
+        enabled: false,
+      },
+      {
+        label: `${connText} · ${privText}`,
+        enabled: false,
+      },
+      { type: 'separator' },
+      {
+        label: 'Abrir panel',
+        click: () => showMainWindow(),
+      },
+      {
+        label: 'Ir a Cola de Artes',
+        click: () => navigateTrayToView('art-queue'),
+      },
+      {
+        label: 'Ir a Torre de Control',
+        click: () => navigateTrayToView('fleet-tower'),
+      },
+      {
+        label: 'Ir a Red y Discos',
+        click: () => navigateTrayToView('network'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Montar todos los discos (Auto)',
+        click: () => {
+          void autoMountCloudShares({ includeManual: true }).catch(() => {});
+        },
+      },
+      {
+        label: 'Reconectar ahora',
+        click: () => {
+          reconnectAttempts = 0;
+          if (hasPairingConfig()) {
+            connectSupabase().catch((err) => {
+              appendLog('warn', `Reconexión manual desde bandeja falló: ${err.message}`);
+            });
+          } else {
+            showMainWindow();
+          }
+        },
+      },
+      {
+        label: 'Reiniciar y actualizar',
+        click: () => {
+          void forceRestartAndUpdate({ allowPlainRestart: true });
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Salir',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+
+    tray.setContextMenu(contextMenu);
+  }
+
   function updateTrayTooltip() {
     if (!tray || tray.isDestroyed()) {
       return;
@@ -8645,48 +8818,13 @@ function bootstrap() {
         ? `Programa activo (${appStatus.processName || 'detectado'})`
         : 'Programa cerrado';
     tray.setToolTip(`${APP_DISPLAY_NAME} (${config.deviceName || config.printerName}) · ${connText} · ${appText}`);
+    rebuildTrayMenu();
   }
 
   function setupTray() {
     trayIcon = createBrandTrayIcon();
     tray = new Tray(trayIcon);
-
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Abrir panel',
-        click: () => showMainWindow(),
-      },
-      {
-        label: 'Reconectar ahora',
-        click: () => {
-          reconnectAttempts = 0;
-          if (hasPairingConfig()) {
-            connectSupabase().catch((err) => {
-              appendLog('warn', `Reconexión manual desde bandeja falló: ${err.message}`);
-            });
-          } else {
-            showMainWindow();
-          }
-        },
-      },
-      {
-        label: 'Buscar actualizaciones',
-        click: () => {
-          showMainWindow();
-          triggerUpdateCheck(true);
-        },
-      },
-      { type: 'separator' },
-      {
-        label: 'Salir',
-        click: () => {
-          isQuitting = true;
-          app.quit();
-        },
-      },
-    ]);
-
-    tray.setContextMenu(contextMenu);
+    rebuildTrayMenu({ force: true });
     tray.on('click', () => showMainWindow());
     tray.on('double-click', () => showMainWindow());
     updateTrayTooltip();
@@ -8694,8 +8832,8 @@ function bootstrap() {
 
   function createWindow() {
     mainWindow = new BrowserWindow({
-      width: 1040,
-      height: 820,
+      width: 1220,
+      height: 840,
       minWidth: 360,
       minHeight: 620,
       show: false,
@@ -9345,6 +9483,173 @@ function bootstrap() {
     return Array.from(byTargetId.values());
   }
 
+  let cachedRipIntel = { at: 0, ripDiskLogs: { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] }, alerts: [] };
+  const reportedRipAlertSignatures = new Map();
+
+  function getCachedRipIntelligence({ force = false, notifyNew = false } = {}) {
+    const now = Date.now();
+    if (!force && now - cachedRipIntel.at < 25_000) {
+      return cachedRipIntel;
+    }
+    const watchFolders = [
+      config.artQueueDirPath || '',
+      ...(Array.isArray(config.hotFolders)
+        ? config.hotFolders.map((h) => (typeof h === 'string' ? h : (h?.path || h?.dirPath || h?.folderPath || '')))
+        : []),
+    ].filter(Boolean);
+    const ripDiskLogs = readRecentRipDiskLogs({
+      exePath: config.targetProfile?.exePath || config.letopExePath || '',
+      watchFolders,
+      maxEntries: 35,
+    });
+    const alerts = extractCriticalRipAlerts(ripDiskLogs);
+    cachedRipIntel = { at: now, ripDiskLogs, alerts };
+
+    if (notifyNew && alerts.length > 0) {
+      for (const al of alerts) {
+        const prevAt = reportedRipAlertSignatures.get(al.signature) || 0;
+        if (now - prevAt < 10 * 60_000) continue;
+        reportedRipAlertSignatures.set(al.signature, now);
+        appendLog('warn', `[Alerta RIP ${al.category}] ${al.source}: ${al.message}`);
+        if (al.severity === 'critical' && Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          try {
+            new Notification({
+              title: `Alerta RIP: ${al.category}`,
+              body: `${al.source}: ${al.message.slice(0, 140)}`,
+              silent: false,
+            }).show();
+          } catch {
+            // Non-fatal toast failure
+          }
+        }
+      }
+    }
+    return cachedRipIntel;
+  }
+
+  function enrichSnapshotWithPrnMatches(snap) {
+    if (!snap || !Array.isArray(snap.items) || !snap.items.length) return snap;
+    try {
+      const { ripDiskLogs } = getCachedRipIntelligence();
+      const prnFiles = Array.isArray(ripDiskLogs?.prnFiles) ? ripDiskLogs.prnFiles : [];
+      if (!prnFiles.length) return snap;
+      const matched = matchPrnFilesToArts(snap.items, prnFiles);
+      if (!matched.matchedCount) return snap;
+      return {
+        ...snap,
+        ripPrnMatchedCount: matched.matchedCount,
+        items: snap.items.map((item) => {
+          const hit = (item.fileKey && matched.byFileKey[item.fileKey])
+            || (item.fileName && matched.byFileName[item.fileName.toLowerCase()]);
+          return hit ? { ...item, ...hit } : item;
+        }),
+      };
+    } catch {
+      return snap;
+    }
+  }
+
+  async function resolveRemotePcClient(targetDeviceId) {
+    const cleanId = String(targetDeviceId || '').trim();
+    if (!isUuid(cleanId)) {
+      return { ok: false, message: 'Selecciona una PC destino válida.' };
+    }
+    if (cleanId === config.deviceId) {
+      if (config.allowRemotePcExplorer === false) {
+        return { ok: false, message: 'El Explorador Remoto de Archivos está desactivado en Ajustes de esta PC.' };
+      }
+      const port = Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT;
+      const token = String(config.remoteGatewayToken || '').trim();
+      if (!token) return { ok: false, message: 'Gateway local sin token configurado.' };
+      if (remoteFileGateway) {
+        await remoteFileGateway.start(port);
+      }
+      return {
+        ok: true,
+        host: '127.0.0.1',
+        client: createRemotePcExplorerClient({ baseUrl: `http://127.0.0.1:${port}`, token }),
+      };
+    }
+
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+      return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+    }
+
+    const { data: userData } = await supabaseClient.auth.getUser().catch(() => ({ data: null }));
+    const isLocalSuperadminDevice = SUPERADMIN_DEVICE_IDS.has(String(config.deviceId || '').trim());
+    const senderEmail = String(
+      config.googleProfile?.userEmail
+      || (isLocalSuperadminDevice ? 'estebanico10@gmail.com' : '')
+      || userData?.user?.email
+      || ''
+    ).trim();
+
+    const [{ data: targetDev }, { data: tel }] = await Promise.all([
+      supabaseClient
+        .from('printer_controller_devices')
+        .select('id, display_name, owner_email')
+        .eq('id', cleanId)
+        .maybeSingle(),
+      supabaseClient
+        .from('fleet_device_telemetry')
+        .select('device_id, hostname, lan_ip, tailscale_ip, tailscale_online, gateway_port, gateway_token, pc_explorer_allowed, updated_at')
+        .eq('device_id', cleanId)
+        .maybeSingle(),
+    ]);
+
+    const perm = canSenderDispatchToTarget({
+      senderEmail,
+      targetOwnerEmail: targetDev?.owner_email || '',
+      targetDeviceId: cleanId,
+      superadminDeviceIds: SUPERADMIN_DEVICE_IDS,
+    });
+    if (!perm.allowed) {
+      return { ok: false, message: perm.message };
+    }
+    if (!tel) {
+      return { ok: false, message: 'La PC seleccionada aún no reporta telemetría en línea.' };
+    }
+    if (tel.pc_explorer_allowed === false) {
+      return {
+        ok: false,
+        message: `${targetDev?.display_name || tel.hostname || 'Esa PC'} desactivó el permiso de Explorador Remoto en Ajustes.`,
+      };
+    }
+
+    const port = Number(tel.gateway_port) || DEFAULT_GATEWAY_PORT;
+    const token = String(tel.gateway_token || '').trim();
+    if (!token) {
+      return {
+        ok: false,
+        message: `${targetDev?.display_name || tel.hostname || 'Esa PC'} aún usa una versión anterior sin Explorador Remoto o no publicó token.`,
+      };
+    }
+
+    const candidates = [tel.lan_ip, tel.tailscale_ip]
+      .map((h) => String(h || '').trim())
+      .filter(Boolean);
+    if (!candidates.length) {
+      return { ok: false, message: 'La PC destino no reporta IP LAN ni Tailscale.' };
+    }
+
+    let chosenHost = '';
+    const probes = await Promise.all(
+      candidates.map(async (h) => ({ host: h, probe: await checkTcpPort(h, port, 900) }))
+    );
+    const reachable = probes
+      .filter((p) => p.probe?.reachable || p.probe?.open)
+      .sort((a, b) => Number(a.probe?.latencyMs || 999) - Number(b.probe?.latencyMs || 999));
+    chosenHost = reachable[0]?.host || candidates[0];
+
+    return {
+      ok: true,
+      host: chosenHost,
+      port,
+      pcName: targetDev?.display_name || tel.hostname || 'PC Remota',
+      client: createRemotePcExplorerClient({ baseUrl: `http://${chosenHost}:${port}`, token }),
+    };
+  }
+
   function registerIpcHandlers() {
     ipcMain.handle('bridge:get-daily-print-log', async () => {
       try {
@@ -9369,9 +9674,93 @@ function bootstrap() {
             // Keep local entries when network queue query fails
           }
         }
-        return { entries, queueEntries };
+        try {
+          if (artQueueService && typeof artQueueService.getSnapshot === 'function') {
+            const snap = await artQueueService.getSnapshot();
+            const localItems = Array.isArray(snap?.items) ? snap.items : [];
+            const byName = new Map();
+            for (const it of localItems) {
+              const k = String(it?.fileName || '').trim().toLowerCase();
+              if (k && (it.thumbPath || it.thumbDataUrl)) byName.set(k, it);
+            }
+            queueEntries = queueEntries.map((q) => {
+              const hit = byName.get(String(q?.file_name || '').trim().toLowerCase());
+              if (!hit) return q;
+              return {
+                ...q,
+                thumbPath: hit.thumbPath || '',
+                thumbDataUrl: hit.thumbDataUrl || '',
+                totalSqm: hit.totalSqm ?? undefined,
+                isUrgent: Boolean(hit.isUrgent),
+              };
+            });
+          }
+        } catch {
+          // Non-fatal thumbnail enrichment
+        }
+        let ripDiskLogs = { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] };
+        try {
+          ripDiskLogs = getCachedRipIntelligence({ force: true }).ripDiskLogs;
+        } catch {
+          // Keep empty disk logs when unreadable
+        }
+        const ripMatches = matchPrnFilesToArts(queueEntries, ripDiskLogs.prnFiles);
+        queueEntries = queueEntries.map((q) => {
+          const hit = ripMatches.byFileName?.[String(q?.file_name || '').trim().toLowerCase()];
+          return hit ? { ...q, ...hit } : q;
+        });
+
+        let posOrders = [];
+        if (supabaseClient && isUuid(config.organizationId)) {
+          try {
+            const { data: posData } = await supabaseClient.rpc('get_pos_recent_orders_for_bridge', {
+              p_organization_id: config.organizationId,
+              p_branch_id: isUuid(config.branchId) ? config.branchId : null,
+              p_limit: 50,
+            });
+            if (Array.isArray(posData?.orders)) {
+              const todayKey = getLocalDateKey();
+              posOrders = posData.orders.filter((o) => {
+                const rawDt = String(o?.created_at || o?.order_date || '');
+                return !rawDt || rawDt.slice(0, 10) === todayKey;
+              });
+            }
+          } catch {
+            // Optional POS comparison
+          }
+        }
+        const wasteReport = computeMaterialWasteReport(queueEntries, posOrders);
+        const ripAlerts = extractCriticalRipAlerts(ripDiskLogs);
+        return { entries, queueEntries, ripDiskLogs, wasteReport, ripAlerts };
       } catch (error) {
-        return { entries: [], queueEntries: [], error: 'No se pudo leer el historial local.' };
+        return {
+          entries: [],
+          queueEntries: [],
+          ripDiskLogs: { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] },
+          wasteReport: null,
+          ripAlerts: [],
+          error: 'No se pudo leer el historial local.',
+        };
+      }
+    });
+
+    ipcMain.handle('bridge:export-daily-report', async (_event, payload = {}) => {
+      try {
+        return await exportDailyReport(
+          {
+            ...payload,
+            branchLabel: payload?.branchLabel || config.branchName || 'Visual Corp · Milagro',
+            deviceLabel: payload?.deviceLabel || config.deviceName || os.hostname() || 'Estación local',
+          },
+          {
+            BrowserWindow,
+            dialog,
+            shell,
+            parentWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+          }
+        );
+      } catch (error) {
+        return { ok: false, message: error?.message || 'No se pudo exportar el reporte.' };
       }
     });
     ipcMain.handle('bridge:get-state', async () => {
@@ -9587,6 +9976,12 @@ function bootstrap() {
             partial.autoSwitchProfile !== undefined ? Boolean(partial.autoSwitchProfile) : config.autoSwitchProfile,
           artQueueEnabled:
             partial.artQueueEnabled !== undefined ? Boolean(partial.artQueueEnabled) : config.artQueueEnabled,
+          artQueueWorkerEnabled:
+            partial.artQueueWorkerEnabled !== undefined ? Boolean(partial.artQueueWorkerEnabled) : config.artQueueWorkerEnabled,
+          artQueueWorkerProfile:
+            partial.artQueueWorkerProfile !== undefined ? partial.artQueueWorkerProfile : config.artQueueWorkerProfile,
+          allowRemotePcExplorer:
+            partial.allowRemotePcExplorer !== undefined ? Boolean(partial.allowRemotePcExplorer) : config.allowRemotePcExplorer,
           lanServerEnabled:
             partial.lanServerEnabled !== undefined ? Boolean(partial.lanServerEnabled) : config.lanServerEnabled,
         };
@@ -9601,6 +9996,13 @@ function bootstrap() {
 
         const candidate = persistConfig(rawCandidate);
         applyActiveModulesRuntime();
+        if (remoteFileGateway) {
+          if (candidate.allowRemotePcExplorer !== false || candidate.remoteGatewayEnabled) {
+            void remoteFileGateway.start(Number(candidate.remoteGatewayPort) || DEFAULT_GATEWAY_PORT);
+          } else if (!candidate.remoteGatewayEnabled) {
+            void remoteFileGateway.stop();
+          }
+        }
         appendLog('info', 'Configuración guardada en userData/config.json.');
 
         let deviceNameSyncWarning = '';
@@ -11855,10 +12257,10 @@ function bootstrap() {
     ipcMain.handle('bridge:get-art-queue', async (_event, options = {}) => {
       try {
         if (!artQueueService) return { ok: true, items: [], activeWorkers: [], pcRoleMappings: [] };
-        if (options?.includePreviousDays) {
-          return await artQueueService.scanAndProcessOnce({ includePreviousDays: true });
-        }
-        return await artQueueService.getSnapshot();
+        const snap = options?.includePreviousDays
+          ? await artQueueService.scanAndProcessOnce({ includePreviousDays: true })
+          : await artQueueService.getSnapshot();
+        return enrichSnapshotWithPrnMatches(snap);
       } catch (error) {
         return { ok: false, message: error.message, items: [] };
       }
@@ -11867,9 +12269,10 @@ function bootstrap() {
     ipcMain.handle('bridge:scan-art-queue-now', async (_event, options = {}) => {
       try {
         if (!artQueueService) return { ok: false, message: 'Servicio de Cola de Artes no iniciado.', items: [] };
-        return await artQueueService.scanAndProcessOnce({
+        const snap = await artQueueService.scanAndProcessOnce({
           includePreviousDays: Boolean(options?.includePreviousDays),
         });
+        return enrichSnapshotWithPrnMatches(snap);
       } catch (error) {
         return { ok: false, message: error.message, items: [] };
       }
@@ -11955,6 +12358,7 @@ function bootstrap() {
           artQueueDirPath: nextDir,
           artQueueEnabled: payload.artQueueEnabled !== undefined ? Boolean(payload.artQueueEnabled) : config.artQueueEnabled,
           artQueueWorkerEnabled: payload.artQueueWorkerEnabled !== undefined ? Boolean(payload.artQueueWorkerEnabled) : config.artQueueWorkerEnabled,
+          artQueueWorkerProfile: payload.artQueueWorkerProfile !== undefined ? payload.artQueueWorkerProfile : config.artQueueWorkerProfile,
           artQueueDesignerName: payload.artQueueDesignerName !== undefined
             ? String(payload.artQueueDesignerName || '').trim().slice(0, 60)
             : config.artQueueDesignerName,
@@ -12859,9 +13263,21 @@ function bootstrap() {
           const updatedAt = tel.updated_at || dev.last_seen_at || null;
           const ts = updatedAt ? Date.parse(updatedAt) : 0;
           const online = Boolean(ts && now - ts < 3 * 60_000);
+          const pcName = dev.display_name || tel.hostname || 'PC Taller';
+          const ripAlertSummary = Array.isArray(tel.rip_alert_summary) ? tel.rip_alert_summary : [];
+          if (online && ripAlertSummary.length > 0) {
+            const topAlert = ripAlertSummary[0];
+            warnings.push({
+              targetId: '',
+              printerName: pcName,
+              severity: topAlert.severity === 'critical' ? 'danger' : 'warn',
+              title: `[Log RIP · ${topAlert.category || 'Error'}] ${pcName}`,
+              action: String(topAlert.message || 'Revisa PrintExp / BYHX Log/.').slice(0, 180),
+            });
+          }
           return {
             deviceId: dev.id,
-            displayName: dev.display_name || tel.hostname || 'PC Taller',
+            displayName: pcName,
             assignedPerson: dev.assigned_person || '',
             assignedArea: dev.assigned_area || '',
             stationRole: dev.station_role || '',
@@ -12873,9 +13289,13 @@ function bootstrap() {
             ramPercent: tel.ram_percent ?? null,
             diskFreeGb: tel.disk_free_gb ?? null,
             diskFreePercent: tel.disk_free_percent ?? null,
+            mountedDrives: Array.isArray(tel.mounted_drives) ? tel.mounted_drives : [],
             bridgeVersion: tel.bridge_version || '',
             rustdeskInstalled: Boolean(tel.rustdesk_installed),
             parsecPeerId: String(tel.parsec_peer_id || ''),
+            pcExplorerAllowed: tel.pc_explorer_allowed !== false,
+            hasRemoteExplorer: Boolean(tel.gateway_token && tel.pc_explorer_allowed !== false),
+            ripAlertSummary,
             updatedAt,
             online,
             printers: targetsByDevice.get(dev.id) || [],
@@ -12885,6 +13305,162 @@ function bootstrap() {
         return { ok: true, nodes, printers, warnings, totalNodes: nodes.length };
       } catch (error) {
         return { ok: false, message: error.message, nodes: [], printers: [], warnings: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-drives', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.listDrives();
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error consultando unidades remotas.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-list', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.listDirectory({
+          dirPath: payload?.dirPath || '',
+          search: payload?.search || '',
+          typeFilter: payload?.typeFilter || 'all',
+          sortBy: payload?.sortBy || 'name',
+          sortDir: payload?.sortDir || 'asc',
+          groupBy: payload?.groupBy || 'none',
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error listando carpeta remota.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-preview', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.getPreview({
+          filePath: payload?.filePath || '',
+          maxWidth: Number(payload?.maxWidth) || 480,
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error cargando vista previa remota.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-mkdir', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.createFolder({
+          parentDir: payload?.parentDir || '',
+          folderName: payload?.folderName || '',
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error creando carpeta remota.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-rename', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.renameEntry({
+          targetPath: payload?.targetPath || '',
+          newName: payload?.newName || '',
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error renombrando elemento remoto.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-copy', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.copyEntries({
+          sourcePaths: payload?.sourcePaths || [],
+          destDir: payload?.destDir || '',
+          conflictPolicy: payload?.conflictPolicy || 'rename',
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error copiando elementos remotos.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-move', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.moveEntries({
+          sourcePaths: payload?.sourcePaths || [],
+          destDir: payload?.destDir || '',
+          conflictPolicy: payload?.conflictPolicy || 'rename',
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error moviendo elementos remotos.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-delete', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        return await resolved.client.deleteEntries({
+          targetPaths: payload?.targetPaths || [],
+        });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error eliminando elementos remotos.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-download', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        const remoteFilePath = String(payload?.filePath || '').trim();
+        if (!remoteFilePath) return { ok: false, message: 'Selecciona un archivo para descargar.' };
+        const fileName = path.basename(remoteFilePath);
+        const dlg = await dialog.showSaveDialog(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+          title: 'Guardar archivo de PC remota',
+          defaultPath: fileName,
+        });
+        if (dlg.canceled || !dlg.filePath) return { ok: false, canceled: true, message: 'Descarga cancelada.' };
+        const dl = await resolved.client.downloadToFile(remoteFilePath, dlg.filePath);
+        if (dl?.ok && shell) void shell.showItemInFolder(dlg.filePath);
+        return dl;
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error descargando archivo remoto.' };
+      }
+    });
+
+    ipcMain.handle('bridge:remote-pc-fs-upload', async (_event, payload = {}) => {
+      try {
+        const resolved = await resolveRemotePcClient(payload?.targetDeviceId);
+        if (!resolved.ok) return resolved;
+        const destDir = String(payload?.destDir || '').trim();
+        if (!destDir) return { ok: false, message: 'Abre primero una carpeta destino en la PC remota.' };
+        const dlg = await dialog.showOpenDialog(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+          title: 'Elegir archivo(s) para subir a PC remota',
+          properties: ['openFile', 'multiSelections'],
+        });
+        if (dlg.canceled || !Array.isArray(dlg.filePaths) || !dlg.filePaths.length) {
+          return { ok: false, canceled: true, message: 'Subida cancelada.' };
+        }
+        let uploadedCount = 0;
+        for (const fp of dlg.filePaths) {
+          const up = await resolved.client.uploadFromFile(fp, destDir, path.basename(fp));
+          if (up?.ok) uploadedCount += 1;
+        }
+        return {
+          ok: uploadedCount > 0,
+          uploadedCount,
+          message: uploadedCount > 0
+            ? `${uploadedCount} archivo(s) subido(s) a ${destDir}.`
+            : 'No se pudo subir ningún archivo.',
+        };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error subiendo archivo remoto.' };
       }
     });
 
@@ -13406,6 +13982,25 @@ function bootstrap() {
         return { ok: true, scripts: Array.isArray(data) ? data : [] };
       } catch (error) {
         return { ok: false, message: error.message, scripts: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:admin-list-package-requests', async () => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, packages: [] };
+        }
+        const { data, error } = await supabaseClient
+          .from('fleet_package_requests')
+          .select('id,target_device_id,package_id,custom_app_id,status,result_message,requested_by,created_at,started_at,completed_at')
+          .eq('organization_id', config.organizationId)
+          .eq('branch_id', config.branchId)
+          .order('created_at', { ascending: false })
+          .limit(15);
+        if (error) return { ok: false, message: error.message, packages: [] };
+        return { ok: true, packages: Array.isArray(data) ? data : [] };
+      } catch (error) {
+        return { ok: false, message: error.message, packages: [] };
       }
     });
 
@@ -13945,6 +14540,12 @@ function bootstrap() {
         listActiveSmbMappings(),
         getSystemDriveSpace(),
       ]);
+      let ripAlertSummary = [];
+      try {
+        ripAlertSummary = getCachedRipIntelligence({ notifyNew: true }).alerts.slice(0, 6);
+      } catch {
+        ripAlertSummary = [];
+      }
       const metrics = getLiveSystemMetrics();
       const firstLan = Array.isArray(network?.lanIps) && network.lanIps[0] ? network.lanIps[0].address : null;
       const clampPct = (val) => Math.min(100, Math.max(0, Math.round(Number(val || 0))));
@@ -13968,6 +14569,10 @@ function bootstrap() {
         bridge_version: app ? app.getVersion() : '2.11.0',
         rustdesk_installed: detectLocalRustDeskInstalled(),
         parsec_peer_id: detectLocalParsecPeerId(),
+        gateway_port: Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT,
+        gateway_token: String(config.remoteGatewayToken || '').trim() || null,
+        pc_explorer_allowed: config.allowRemotePcExplorer !== false,
+        rip_alert_summary: ripAlertSummary,
         mounted_drives: activeMappings.slice(0, 24).map((m) => ({
           letter: m.letter,
           uncPath: m.uncPath,
@@ -14819,11 +15424,14 @@ function bootstrap() {
       },
     });
     setupTray();
+    void ensureAdminWindowsPlatformPrereqs();
     remoteFileGateway = createRemoteFileGateway({
       getBaseDir: () => normalizeSafeFolderPath(config.artQueueDirPath),
       getExtraShares: () => (Array.isArray(config.gatewayExtraShares) ? config.gatewayExtraShares : []),
       getCacheRootDir: () => path.join(app.getPath('userData'), 'art-cache'),
       getToken: () => config.remoteGatewayToken,
+      isPcExplorerAllowed: () => config.allowRemotePcExplorer !== false,
+      onPcExplorerAudit: (op, target) => appendLog('info', `[Explorador Remoto PC] ${op}: ${String(target || '').slice(0, 140)}`),
       port: Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT,
       appendLog,
     });
@@ -14832,9 +15440,11 @@ function bootstrap() {
       appendLog,
     });
     if (
-      config.remoteGatewayEnabled
-      && config.remoteGatewayToken
-      && (normalizeSafeFolderPath(config.artQueueDirPath) || (config.gatewayExtraShares || []).length > 0)
+      config.remoteGatewayToken
+      && (
+        config.allowRemotePcExplorer !== false
+        || (config.remoteGatewayEnabled && (normalizeSafeFolderPath(config.artQueueDirPath) || (config.gatewayExtraShares || []).length > 0))
+      )
     ) {
       void remoteFileGateway.start(Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT);
     }

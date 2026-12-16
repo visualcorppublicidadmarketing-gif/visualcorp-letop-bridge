@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { isWingetAlreadyInstalledOutput } = require('./locale-parser');
 
 const execFileAsync = promisify(execFile);
 
@@ -165,7 +166,8 @@ async function installApprovedPackage(packageId) {
     };
   } catch (err) {
     const combined = `${err?.stdout || ''}\n${err?.stderr || ''}\n${err?.message || ''}`.trim();
-    const alreadyInstalled = /already installed|no available upgrade found|no applicable update/i.test(combined);
+    const numericCode = err?.code ?? err?.status;
+    const alreadyInstalled = isWingetAlreadyInstalledOutput(combined, numericCode);
     if (alreadyInstalled) {
       return {
         ok: true,
@@ -173,7 +175,7 @@ async function installApprovedPackage(packageId) {
         packageId: pkg.id,
         wingetId: pkg.wingetId,
         name: pkg.name,
-        message: `${pkg.name} ya estaba instalado y actualizado en esta PC.`,
+        message: `"${pkg.name}" ya está instalado y actualizado en esta PC.`,
         outputTail: combined.slice(-400),
       };
     }

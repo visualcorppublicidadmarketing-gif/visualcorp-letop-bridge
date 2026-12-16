@@ -3,6 +3,38 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
+
+const WORKER_PERFORMANCE_PROFILES = Object.freeze({
+  eco: {
+    id: 'eco',
+    label: 'Ahorro (PC ocupada)',
+    maxCpuPercent: 55,
+    maxRamPercent: 82,
+    sharpConcurrency: 1,
+    maxConcurrentPerShare: 1,
+  },
+  balanced: {
+    id: 'balanced',
+    label: 'Balanceado (Recomendado)',
+    maxCpuPercent: 75,
+    maxRamPercent: 88,
+    sharpConcurrency: 2,
+    maxConcurrentPerShare: 2,
+  },
+  turbo: {
+    id: 'turbo',
+    label: 'Turbo (PC libre / potente)',
+    maxCpuPercent: 88,
+    maxRamPercent: 92,
+    sharpConcurrency: 4,
+    maxConcurrentPerShare: 4,
+  },
+});
+
+function resolveWorkerProfile(rawProfile) {
+  const key = String(rawProfile || '').trim().toLowerCase();
+  return WORKER_PERFORMANCE_PROFILES[key] || WORKER_PERFORMANCE_PROFILES.balanced;
+}
 const {
   getLocalQueueDateKey,
   evaluateArtPreflight,
@@ -1695,9 +1727,20 @@ function createArtQueueService({
     if (!sb || !organizationId || !branchId) return false;
 
     const metrics = getSystemMetrics?.() || {};
+    const profile = resolveWorkerProfile(cfg.artQueueWorkerProfile);
+    const sharp = getSharp();
+    if (sharp && typeof sharp.concurrency === 'function') {
+      try {
+        sharp.concurrency(profile.sharpConcurrency);
+      } catch {
+        // non-fatal
+      }
+    }
     const cpuPct = Number(metrics.cpuPercent || 0);
-    if (cpuPct >= 75) return false;
-    if (isPrinterBusy?.() && cpuPct >= 45) return false;
+    const ramPct = Number(metrics.ramPercent || 0);
+    if (cpuPct >= profile.maxCpuPercent) return false;
+    if (ramPct >= profile.maxRamPercent) return false;
+    if (isPrinterBusy?.() && cpuPct >= Math.min(45, profile.maxCpuPercent - 10)) return false;
 
     workerBusy = true;
     try {
@@ -1709,7 +1752,7 @@ function createArtQueueService({
         p_device_id: deviceId || null,
         p_hostname: hostname,
         p_share_key: shareKey,
-        p_max_concurrent_per_share: 2,
+        p_max_concurrent_per_share: profile.maxConcurrentPerShare,
         p_lease_seconds: 180,
       });
       if (claimErr || !Array.isArray(claimedRows) || !claimedRows.length) return false;
@@ -1993,12 +2036,32 @@ function createArtQueueService({
               })
           );
 
+    const profile = resolveWorkerProfile(cfg.artQueueWorkerProfile);
+    const metrics = getSystemMetrics?.() || {};
+    const cpuPct = Number(metrics.cpuPercent || 0);
+    const ramPct = Number(metrics.ramPercent || 0);
+    let workerThrottleReason = '';
+    if (cfg.artQueueWorkerEnabled === false) {
+      workerThrottleReason = 'Pausado manualmente en esta PC';
+    } else if (cpuPct >= profile.maxCpuPercent) {
+      workerThrottleReason = `En pausa automática por CPU alta (${Math.round(cpuPct)}% >= ${profile.maxCpuPercent}%)`;
+    } else if (ramPct >= profile.maxRamPercent) {
+      workerThrottleReason = `En pausa automática por RAM alta (${Math.round(ramPct)}% >= ${profile.maxRamPercent}%)`;
+    } else if (isPrinterBusy?.() && cpuPct >= Math.min(45, profile.maxCpuPercent - 10)) {
+      workerThrottleReason = 'Protegiendo impresión activa en RIP';
+    }
+
     return {
       ok: true,
       todayKey,
       dirPath: cfg.artQueueDirPath || '',
       enabled: cfg.artQueueEnabled !== false,
       workerEnabled: cfg.artQueueWorkerEnabled !== false,
+      workerProfile: profile.id,
+      workerProfileLabel: profile.label,
+      localCpuPercent: Math.round(cpuPct),
+      localRamPercent: Math.round(ramPct),
+      workerThrottleReason,
       designerName: cfg.artQueueDesignerName || '',
       defaultAdvisor: cfg.artQueueDefaultAdvisor || '',
       pcRoleMappings,
@@ -2606,5 +2669,7 @@ module.exports = {
   autoDetectArtQueueDir,
   sanitizeArtRenameTarget,
   resolveArtFilePath,
+  WORKER_PERFORMANCE_PROFILES,
+  resolveWorkerProfile,
   createArtQueueService,
 };

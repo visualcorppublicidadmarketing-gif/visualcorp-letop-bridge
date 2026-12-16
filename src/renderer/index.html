@@ -280,8 +280,17 @@
 
         <section id="view-daily-print" class="view-pane" role="tabpanel" aria-label="Cola de impresión diaria">
           <header class="view-header">
-            <div><h1>Cola de impresión diaria</h1><p class="view-subtitle">Observaciones locales para la impresora y perfil seleccionados</p></div>
-            <button id="dailyPrintRefresh" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+            <div><h1>Cola de impresión diaria</h1><p class="view-subtitle">Observaciones locales, artes del día y registros en disco del RIP</p></div>
+            <div class="header-actions export-toolbar-group">
+              <label class="toggle-inline" title="Incluir miniaturas WebP/PNG disponibles al generar PDF, PNG o JPG">
+                <input id="dailyReportIncludeThumbs" type="checkbox" checked />
+                <span>Incluir miniaturas</span>
+              </label>
+              <button id="dailyExportPdfBtn" type="button" class="btn btn-primary btn-sm">Descargar PDF</button>
+              <button id="dailyExportPngBtn" type="button" class="btn btn-ghost btn-sm">PNG</button>
+              <button id="dailyExportJpgBtn" type="button" class="btn btn-ghost btn-sm">JPG</button>
+              <button id="dailyPrintRefresh" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+            </div>
           </header>
           <div class="alert-banner alert-info"><div class="alert-copy"><strong>Cola del RIP no disponible</strong><p>Esta vista no muestra los trabajos pendientes del RIP. Las lecturas son observaciones y no confirman que un trabajo se haya completado.</p></div></div>
           <div class="glass-card">
@@ -304,6 +313,36 @@
             <p id="dailyPrintMessage" class="card-desc" role="status" aria-live="polite">Cargando historial…</p>
             <div class="table-wrap"><table class="audit-table daily-print-table"><thead><tr><th scope="col">Última observación</th><th scope="col">Impresora</th><th scope="col">Archivo observado</th><th scope="col">Progreso</th><th scope="col">Confirmación</th></tr></thead><tbody id="dailyPrintRows"></tbody></table></div>
           </div>
+
+          <div id="ripCriticalAlertsBanner" class="alert-banner alert-danger hidden" role="alert">
+            <div class="alert-copy">
+              <strong>Alertas críticas detectadas en Log/ del RIP (Boquillas / Cabezal / Desconexión)</strong>
+              <p id="ripCriticalAlertsText">Sin alertas críticas.</p>
+            </div>
+          </div>
+
+          <div id="ripWasteAuditCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Auditoría de m² y Merma (Impreso vs POS)</h2>
+                <p id="ripWasteSummaryText" class="card-desc">Calculando m² diarios impresos, repeticiones y órdenes del POS…</p>
+              </div>
+              <span id="ripWasteLevelPill" class="pill pill-neutral">Sin datos</span>
+            </div>
+            <div id="ripWasteMaterialsBar" class="art-summary-mats"></div>
+            <div id="ripWasteRepeatsList" class="rip-waste-repeats"></div>
+          </div>
+
+          <div id="ripDiskLogsCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Registros automáticos de PrintExp / BYHX / Maintop (disco local)</h2>
+                <p id="ripDiskLogsMeta" class="card-desc">Buscando logs automáticos en carpetas de RIP y archivos .prn recientes…</p>
+              </div>
+            </div>
+            <div id="ripDiskPrnBar" class="art-summary-mats hidden"></div>
+            <div id="ripDiskLogsList" class="rip-disk-logs-list"></div>
+          </div>
         </section>
 
         <!-- VIEW: ART QUEUE (NEW ARTES FINALES + DISTRIBUTED WORKER POOL) -->
@@ -313,7 +352,14 @@
               <h1>Cola de Artes e Historial Semanal</h1>
               <p class="view-subtitle">Pendientes en la raíz de New Artes Finales e impresos de los últimos 7 días con miniaturas protegidas</p>
             </div>
-            <div class="header-actions">
+            <div class="header-actions export-toolbar-group">
+              <label class="toggle-inline" title="Incluir miniaturas al exportar lista de Cola de Artes">
+                <input id="artQueueExportThumbs" type="checkbox" checked />
+                <span>Miniaturas</span>
+              </label>
+              <button id="artQueueExportPdfBtn" type="button" class="btn btn-ghost btn-sm">PDF</button>
+              <button id="artQueueExportPngBtn" type="button" class="btn btn-ghost btn-sm">PNG</button>
+              <button id="artQueueExportJpgBtn" type="button" class="btn btn-ghost btn-sm">JPG</button>
               <button id="artCacheCleanBtn" type="button" class="btn btn-ghost btn-sm">Limpiar caché</button>
               <button id="artQueueRefreshBtn" type="button" class="btn btn-primary btn-sm">Escanear ahora</button>
             </div>
@@ -325,9 +371,14 @@
                 <h2>Rendimiento compartido (Worker Pool)</h2>
                 <p id="artQueueWorkerSummary" class="card-desc">Esperando configuración de carpeta...</p>
               </div>
-              <div class="header-actions">
+              <div class="header-actions export-toolbar-group">
                 <span id="artQueueCountPill" class="pill pill-cyan">0 pendientes</span>
                 <span id="artQueueUrgentPill" class="pill pill-amber hidden">0 urgentes</span>
+                <select id="artQueueWorkerProfileSelect" class="input select-input input-compact" aria-label="Perfil de rendimiento compartido" title="Controla cuánto CPU/RAM comparte esta PC al generar miniaturas">
+                  <option value="eco">Perfil: Ahorro (CPU ≤55%)</option>
+                  <option value="balanced">Perfil: Balanceado (CPU ≤75%)</option>
+                  <option value="turbo">Perfil: Turbo (CPU ≤88%)</option>
+                </select>
                 <label class="toggle-inline">
                   <input id="artQueueWorkerToggle" type="checkbox" checked />
                   <span>Compartir rendimiento de esta PC</span>
@@ -338,6 +389,27 @@
           </div>
 
           <div id="artQueueAlertsBar" class="glass-card art-alerts-bar hidden"></div>
+
+          <div id="artQueueSummaryStrip" class="art-summary-strip" aria-label="Resumen de producción visible">
+            <div class="art-summary-card">
+              <span class="art-summary-label">Artes en vista</span>
+              <strong id="artSummaryCountVal" class="art-summary-val">0</strong>
+            </div>
+            <div class="art-summary-card">
+              <span class="art-summary-label">Copias totales</span>
+              <strong id="artSummaryCopiesVal" class="art-summary-val">0V</strong>
+            </div>
+            <div class="art-summary-card">
+              <span class="art-summary-label">Área estimada</span>
+              <strong id="artSummarySqmVal" class="art-summary-val">0.00 m²</strong>
+            </div>
+            <div class="art-summary-card art-summary-card-wide">
+              <span class="art-summary-label">Desglose por material (VN · EC · LC · BL · TL)</span>
+              <div id="artSummaryMaterialsBar" class="art-summary-mats">
+                <span class="meta-muted">Sin materiales filtrados aún</span>
+              </div>
+            </div>
+          </div>
 
           <div class="glass-card">
             <div class="art-controls-header">
@@ -777,6 +849,73 @@
                   <div class="empty-box">Sin scripts ejecutados recientemente.</div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Explorador Remoto de PCs (Estilo AnyDesk con permisos) -->
+          <div id="remotePcExplorerCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Explorador Remoto de Archivos de PCs (Estilo AnyDesk)</h2>
+                <p class="card-desc">Explora, copia, mueve, renombra, elimina y previsualiza archivos y carpetas de otra PC con permiso activo por Tailscale o LAN.</p>
+              </div>
+              <div class="header-actions export-toolbar-group">
+                <select id="remotePcFsTargetSelect" class="input select-input input-compact" aria-label="PC destino para explorar archivos"></select>
+                <button id="remotePcFsConnectBtn" type="button" class="btn btn-cyan btn-sm">Conectar / Abrir</button>
+                <span id="remotePcFsStatusPill" class="pill pill-neutral">Sin conectar</span>
+              </div>
+            </div>
+
+            <div id="remotePcFsDrivesBar" class="remote-pc-fs-drives"></div>
+
+            <div class="remote-pc-fs-pathbar">
+              <button id="remotePcFsUpBtn" type="button" class="btn btn-ghost btn-sm" title="Subir un nivel">↑ Subir</button>
+              <span id="remotePcFsPathText" class="remote-pc-fs-path" title="Ruta actual en la PC remota">Elige una PC y haz clic en Conectar / Abrir…</span>
+              <button id="remotePcFsRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+            </div>
+
+            <div class="remote-pc-fs-toolbar">
+              <input id="remotePcFsSearchInput" type="search" class="input input-compact" placeholder="Buscar archivo o carpeta..." aria-label="Buscar en PC remota" />
+              <select id="remotePcFsTypeFilter" class="input select-input input-compact" aria-label="Filtrar por tipo">
+                <option value="all">Todos los tipos</option>
+                <option value="folder">Solo carpetas</option>
+                <option value="image">Imágenes</option>
+                <option value="design">Diseños (CDR/AI/PSD/PDF/PRN)</option>
+                <option value="document">Documentos y Logs</option>
+                <option value="archive">Comprimidos (ZIP/RAR)</option>
+              </select>
+              <select id="remotePcFsSortSelect" class="input select-input input-compact" aria-label="Ordenar por">
+                <option value="name">Orden: Nombre</option>
+                <option value="modified">Orden: Fecha</option>
+                <option value="size">Orden: Tamaño</option>
+                <option value="type">Orden: Tipo</option>
+              </select>
+              <select id="remotePcFsGroupSelect" class="input select-input input-compact" aria-label="Agrupar por">
+                <option value="none">Sin agrupar</option>
+                <option value="type">Agrupar: Tipo</option>
+                <option value="date">Agrupar: Fecha</option>
+              </select>
+            </div>
+
+            <div class="remote-pc-fs-actions">
+              <button id="remotePcFsCopyBtn" type="button" class="btn btn-ghost btn-sm">Copiar</button>
+              <button id="remotePcFsCutBtn" type="button" class="btn btn-ghost btn-sm">Cortar</button>
+              <button id="remotePcFsPasteBtn" type="button" class="btn btn-ghost btn-sm" disabled>Pegar aquí</button>
+              <input id="remotePcFsNameInput" type="text" class="input input-compact remote-pc-fs-name-input" placeholder="Nombre para carpeta o renombrar..." maxlength="140" />
+              <button id="remotePcFsMkdirBtn" type="button" class="btn btn-ghost btn-sm">+ Carpeta</button>
+              <button id="remotePcFsRenameBtn" type="button" class="btn btn-ghost btn-sm">Renombrar</button>
+              <button id="remotePcFsUploadBtn" type="button" class="btn btn-cyan btn-sm">↑ Subir archivo</button>
+              <button id="remotePcFsDownloadBtn" type="button" class="btn btn-ghost btn-sm">↓ Descargar</button>
+              <button id="remotePcFsDeleteBtn" type="button" class="btn btn-danger btn-sm">Eliminar</button>
+            </div>
+
+            <div class="remote-pc-fs-split">
+              <div id="remotePcFsList" class="remote-pc-fs-list">
+                <div class="empty-box">Selecciona una computadora en línea para explorar sus discos y carpetas.</div>
+              </div>
+              <aside id="remotePcFsPreviewPane" class="remote-pc-fs-preview">
+                <div class="empty-box">Haz clic en un archivo para ver su vista previa (imagen, .txt, .log, .json, .csv…).</div>
+              </aside>
             </div>
           </div>
 
@@ -2379,13 +2518,22 @@
           <header class="view-header">
             <div>
               <h1>Ajustes</h1>
-              <p class="view-subtitle">Identidad, emparejamiento rápido, ventana objetivo y actualizaciones</p>
+              <p class="view-subtitle">Módulos, identidad, rendimiento compartido, permisos remotos, RIP y sistema</p>
             </div>
             <span id="printerIdPill" class="pill pill-mono">ID: --</span>
           </header>
 
+          <div id="settingsSubTabs" class="settings-subtabs" role="tablist" aria-label="Categorías de Ajustes">
+            <button type="button" class="art-scope-btn is-active" data-settings-tab="all">Todo</button>
+            <button type="button" class="art-scope-btn" data-settings-tab="general">General y Módulos</button>
+            <button type="button" class="art-scope-btn" data-settings-tab="performance">Rendimiento y Permisos</button>
+            <button type="button" class="art-scope-btn rip-only-ui" data-settings-tab="rip">Impresora / RIP</button>
+            <button type="button" class="art-scope-btn" data-settings-tab="system">Sistema y Updates</button>
+            <button type="button" class="art-scope-btn" data-settings-tab="advanced">Avanzado / Diagnóstico</button>
+          </div>
+
           <!-- Active Modules Selector -->
-          <div class="glass-card modules-card">
+          <div class="glass-card modules-card" data-settings-section="general">
             <div class="card-head">
               <div>
                 <h2>Módulos activos de esta PC</h2>
@@ -2412,8 +2560,42 @@
             </div>
           </div>
 
+          <!-- Performance Sharing & Remote Explorer Permissions -->
+          <div class="glass-card" data-settings-section="performance">
+            <div class="card-head">
+              <div>
+                <h2>Rendimiento Compartido y Permisos Remotos (Estilo AnyDesk)</h2>
+                <p class="card-desc">Configura cuánta capacidad aporta esta PC para procesar miniaturas de Cola de Artes y si autoriza la exploración remota de archivos desde Torre de Control.</p>
+              </div>
+              <button id="savePerformancePermsBtn" type="button" class="btn btn-cyan btn-sm">Guardar rendimiento y permisos</button>
+            </div>
+
+            <div class="form-row-inline">
+              <label class="field-group">
+                <span>Perfil de rendimiento compartido (Worker Pool)</span>
+                <select id="settingsWorkerProfileSelect" class="input select-input input-compact">
+                  <option value="eco">Ahorro — Pausa si CPU ≥55% o RAM ≥82% (PC en uso intenso)</option>
+                  <option value="balanced">Balanceado — Pausa si CPU ≥75% o RAM ≥88% (Recomendado)</option>
+                  <option value="turbo">Turbo — Hasta CPU &lt;88% y 4 hilos en paralelo (PC libre)</option>
+                </select>
+              </label>
+              <div class="field-group">
+                <span>Estado de recursos en esta PC</span>
+                <div id="settingsResourceSummary" class="pill pill-neutral">Detectando CPU y RAM…</div>
+              </div>
+            </div>
+
+            <div class="toggles-stack" style="margin-top: 10px;">
+              <label class="toggle-row" for="allowRemotePcExplorerCheckbox">
+                <input id="allowRemotePcExplorerCheckbox" type="checkbox" class="toggle-input" checked />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Permitir Explorador Remoto de Archivos</strong> (autoriza a Admin/Soporte explorar, copiar o mover archivos en esta PC vía Tailscale/LAN, protegiendo carpetas críticas de Windows)</span>
+              </label>
+            </div>
+          </div>
+
           <!-- Identity & Pairing -->
-          <div class="glass-card">
+          <div class="glass-card" data-settings-section="general">
             <div class="card-head">
               <div>
                 <h2>Identidad y emparejamiento</h2>
@@ -2488,7 +2670,7 @@
           </div>
 
           <!-- Target Window Picker -->
-          <div class="glass-card rip-only-ui">
+          <div class="glass-card rip-only-ui" data-settings-section="rip">
             <div class="card-head">
               <div>
                 <h2>Ventana del programa de impresión</h2>
@@ -2586,7 +2768,7 @@
           </div>
 
           <!-- System & Updates -->
-          <div class="glass-card">
+          <div class="glass-card" data-settings-section="system">
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
@@ -2622,7 +2804,7 @@
           </div>
 
           <!-- Hands-Free Pedal / Global Shortcuts -->
-          <div class="glass-card rip-only-ui">
+          <div class="glass-card rip-only-ui" data-settings-section="rip">
             <div class="card-head">
               <div>
                 <h2>Control manos libres (Pedal USB / Atajos globales)</h2>
@@ -2673,7 +2855,7 @@
           </div>
 
           <!-- Offline LAN Direct Backup -->
-          <div class="glass-card rip-only-ui">
+          <div class="glass-card rip-only-ui" data-settings-section="advanced">
             <div class="card-head">
               <div>
                 <h2>Respaldo Red Local (LAN Directo)</h2>
@@ -2722,7 +2904,7 @@
           </div>
 
           <!-- Profile Portability & Self-Diagnostics -->
-          <div class="glass-card">
+          <div class="glass-card" data-settings-section="advanced">
             <div class="card-head">
               <div>
                 <h2>Perfil portable y auto-diagnóstico</h2>
@@ -2742,7 +2924,7 @@
           </div>
 
           <!-- About / Credit -->
-          <div class="glass-card about-card">
+          <div class="glass-card about-card" data-settings-section="system">
             <div class="card-head">
               <div class="about-brand-head">
                 <img

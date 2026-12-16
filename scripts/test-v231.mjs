@@ -9,11 +9,7 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 const { resolveApprovedPackage } = require('../src/approved-packages');
-const {
-  createRemoteFileGateway,
-  createRemoteExplorerClient,
-  constantTimeTokenEquals,
-} = require('../src/remote-file-gateway');
+const { createRemoteFileGateway, createRemoteExplorerClient, createRemotePcExplorerClient, constantTimeTokenEquals } = require('../src/remote-file-gateway');
 const {
   normalizeDriveLetter,
   findAvailableDriveLetter,
@@ -30,6 +26,25 @@ const {
   listRemotePlaybooks,
   resolveRemotePlaybook,
 } = require('../src/remote-playbooks');
+const { buildDailyReportHtml, summarizeReportItems } = require('../src/report-exporter');
+const { parseRipLogLine, readRecentRipDiskLogs } = require('../src/rip-log-reader');
+const {
+  isWindowsDriveStatusHealthy,
+  isWingetAlreadyInstalledOutput,
+  translateWindowsSystemError,
+  classifyRipLogSeverity,
+} = require('../src/locale-parser');
+const {
+  matchPrnFilesToArts,
+  computeMaterialWasteReport,
+  extractCriticalRipAlerts,
+} = require('../src/rip-intelligence');
+const { WORKER_PERFORMANCE_PROFILES, resolveWorkerProfile } = require('../src/art-queue-worker');
+const {
+  isProtectedSystemPath,
+  listPcDirectory,
+  getPcFilePreview,
+} = require('../src/remote-pc-explorer');
 
 test('v2.31.0 approved packages include winfsp and rclone for Anti-SMB mount', () => {
   const winfsp = resolveApprovedPackage('winfsp');
@@ -376,4 +391,282 @@ test('v2.32.0 remote playbooks catalog and WebDAV active mapping detection', () 
   assert.match(mainSrc, /Preserve active WebDAV \/ Anti-SMB mounts/);
   assert.match(appSrc, /remoteHistoryFilterSelected/);
   assert.match(appSrc, /Diagnóstico 360°/);
+});
+
+test('v2.33.0 build/icon.ico, elevated watchdog, dynamic Tray and Auto-Doctor RMM wiring', () => {
+  const icoPath = path.join(ROOT, 'build', 'icon.ico');
+  const pngPath = path.join(ROOT, 'build', 'icon.png');
+  assert.equal(fs.existsSync(icoPath), true, 'build/icon.ico debe existir');
+  assert.equal(fs.existsSync(pngPath), true, 'build/icon.png debe existir');
+  const icoHeader = fs.readFileSync(icoPath).subarray(0, 4);
+  assert.deepEqual([...icoHeader], [0, 0, 1, 0], 'build/icon.ico debe tener cabecera ICO válida');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.build?.win?.icon, 'build/icon.ico');
+  assert.equal(pkg.build?.nsis?.installerIcon, 'build/icon.ico');
+
+  const autoDoc = resolveRemotePlaybook('auto_doctor');
+  assert.ok(autoDoc && autoDoc.category === 'autocorreccion' && /WebClient/.test(autoDoc.body) && /Tailscale/.test(autoDoc.body));
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(mainSrc, /ensureElevatedWatchdogTask/);
+  assert.match(mainSrc, /VisualCorpControlWatchdog/);
+  assert.match(mainSrc, /ensureAdminWindowsPlatformPrereqs/);
+  assert.match(mainSrc, /rebuildTrayMenu/);
+  assert.match(mainSrc, /bridge:navigate-view/);
+  assert.match(preloadSrc, /onNavigateView/);
+  assert.match(appSrc, /computeNodeHealth/);
+  assert.match(appSrc, /Auto-Reparar PC/);
+});
+
+test('v2.33.0 Spanish WinGet already-installed handling, live package history, report exporter, RIP disk logs & sidebar UI', () => {
+  const pkgSrc = fs.readFileSync(path.join(ROOT, 'src', 'approved-packages.js'), 'utf8');
+  assert.match(pkgSrc, /isWingetAlreadyInstalledOutput/);
+  const localeSrc = fs.readFileSync(path.join(ROOT, 'src', 'locale-parser.js'), 'utf8');
+  assert.match(localeSrc, /no se ha encontrado ninguna actualizacion/i);
+  assert.match(localeSrc, /-1978335189/);
+  assert.match(localeSrc, /0x8a15002b/i);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+
+  assert.match(mainSrc, /bridge:admin-list-package-requests/);
+  assert.match(mainSrc, /bridge:export-daily-report/);
+  assert.match(preloadSrc, /listAdminPackageRequests/);
+  assert.match(preloadSrc, /exportDailyReport/);
+  assert.match(htmlSrc, /id="dailyReportIncludeThumbs"/);
+  assert.match(htmlSrc, /id="dailyExportPdfBtn"/);
+  assert.match(htmlSrc, /id="dailyExportPngBtn"/);
+  assert.match(htmlSrc, /id="dailyExportJpgBtn"/);
+  assert.match(htmlSrc, /id="ripDiskLogsCard"/);
+  assert.match(htmlSrc, /id="artQueueSummaryStrip"/);
+  assert.match(cssSrc, /\.sidebar::-webkit-scrollbar/);
+  assert.match(cssSrc, /\.art-summary-strip/);
+  assert.match(appSrc, /scheduleRemoteHistoryAutoRefresh/);
+  assert.match(appSrc, /renderArtQueueSummary/);
+  assert.match(appSrc, /renderRipDiskLogs/);
+
+  // Daily report HTML generation with & without thumbnails
+  const sampleItems = [
+    {
+      timeText: '16/12/2026 09:45',
+      sourceText: 'Diseño: Jonathan',
+      jobText: '<Banner> "Promo" 200x100',
+      widthCm: 200,
+      heightCm: 100,
+      copies: 3,
+      materialCode: 'vn',
+      materialText: 'VN',
+      statusText: 'Listo WebP',
+      isUrgent: true,
+      thumbDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    },
+  ];
+  const summary = summarizeReportItems(sampleItems);
+  assert.equal(summary.totalJobs, 1);
+  assert.equal(summary.totalCopies, 3);
+  assert.equal(Number(summary.totalSqm.toFixed(2)), 6);
+
+  const htmlWithThumbs = buildDailyReportHtml({ includeThumbs: true, items: sampleItems });
+  assert.match(htmlWithThumbs, /&lt;Banner&gt; &quot;Promo&quot;/);
+  assert.match(htmlWithThumbs, /<img class="thumb-img"/);
+  assert.match(htmlWithThumbs, /6\.00 m²/);
+
+  const htmlWithoutThumbs = buildDailyReportHtml({ includeThumbs: false, items: sampleItems });
+  assert.doesNotMatch(htmlWithoutThumbs, /<img class="thumb-img"/);
+  assert.match(htmlWithoutThumbs, /Omitidas/);
+
+  // RIP disk log parser & scanner on synthetic PrintExp / BYHX folder
+  const parsed = parseRipLogLine('2026-12-16 10:15:20 Print job lona_navidad.prn 150x300cm Area: 4.5 sqm Completed', 'Hosonsoft PrintExp');
+  assert.ok(parsed);
+  assert.equal(parsed.fileName, 'lona_navidad.prn');
+  assert.equal(parsed.dimensionsText, '150x300cm');
+  assert.equal(parsed.areaText, '4.5 m²');
+  assert.equal(parsed.level, 'info');
+
+  const parsedErr = parseRipLogLine('2026-12-16 10:18:00 ERROR Nozzle timeout on head 2', 'BYHX / PrintManager');
+  assert.equal(parsedErr?.level, 'error');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-riplog-'));
+  try {
+    const logDir = path.join(tmpDir, 'PrintExp', 'Log');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logDir, 'PrintLog.txt'),
+      '2026-12-16 09:30:00 Start printing vinil_local.prn 100x200cm 2.0 m2\n',
+      'utf8'
+    );
+    fs.writeFileSync(path.join(tmpDir, 'PrintExp', 'trabajo_hoy.prn'), 'PRN');
+    const disk = readRecentRipDiskLogs({
+      exePath: path.join(tmpDir, 'PrintExp', 'PrintExp.exe'),
+      watchFolders: [],
+    });
+    assert.ok(disk.entries.some((e) => e.fileName === 'vinil_local.prn'));
+    assert.ok(disk.prnFiles.some((p) => p.name === 'trabajo_hoy.prn'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v2.33.0 multilingual ES/EN parser, RIP intelligence (.prn match, m2 vs POS waste, nozzle/head alerts) & worker profiles', () => {
+  assert.equal(isWindowsDriveStatusHealthy('OK'), true);
+  assert.equal(isWindowsDriveStatusHealthy('Connected'), true);
+  assert.equal(isWindowsDriveStatusHealthy('Conectado'), true);
+  assert.equal(isWindowsDriveStatusHealthy('Disconnected'), false);
+  assert.equal(isWindowsDriveStatusHealthy('Desconectado'), false);
+
+  assert.equal(isWingetAlreadyInstalledOutput('No se ha encontrado ninguna actualización disponible.', 1), true);
+  assert.equal(isWingetAlreadyInstalledOutput('No applicable update found.', 0), true);
+  assert.equal(isWingetAlreadyInstalledOutput('random failure', -1978335189), true);
+
+  assert.match(translateWindowsSystemError('El nombre de dispositivo local ya está en uso (85)'), /Error 85/);
+  assert.match(translateWindowsSystemError('Access is denied'), /Acceso denegado/);
+  assert.equal(classifyRipLogSeverity('Advertencia: tinta baja en canal M'), 'warn');
+  assert.equal(classifyRipLogSeverity('Fallo de boquilla / nozzle error'), 'error');
+
+  // .prn <-> New Artes Finales match
+  const artItems = [
+    { fileKey: 'k1', fileName: 'VN ACME PROMO NAVIDAD 200x100 2V.tif', jobTitle: 'ACME PROMO NAVIDAD', widthCm: 200, heightCm: 100, copies: 2, materialCode: 'vn', status: 'ready' },
+    { fileKey: 'k2', fileName: 'EC LOGO TIENDA 100x100 1V.tif', jobTitle: 'LOGO TIENDA', widthCm: 100, heightCm: 100, copies: 1, materialCode: 'ec', status: 'printed' },
+    { fileKey: 'k3', fileName: 'EC LOGO TIENDA 100x100 1V COPIA.tif', jobTitle: 'LOGO TIENDA', widthCm: 100, heightCm: 100, copies: 1, materialCode: 'ec', status: 'printed' },
+  ];
+  const prnFiles = [
+    { name: 'ACME_PROMO_NAVIDAD_200x100.prn', fullPath: 'C:\\PrintExp\\ACME_PROMO_NAVIDAD_200x100.prn', modifiedAt: '2026-12-16T10:00:00Z' },
+  ];
+  const matched = matchPrnFilesToArts(artItems, prnFiles);
+  assert.equal(matched.matchedCount, 1);
+  assert.equal(matched.byFileKey.k1?.sentToRip, true);
+  assert.equal(matched.byFileKey.k1?.ripPrnName, 'ACME_PROMO_NAVIDAD_200x100.prn');
+
+  const waste = computeMaterialWasteReport(artItems, [{ id: 'pos-1' }]);
+  assert.equal(waste.totalSqm, 6);
+  assert.equal(waste.suspectedRepeats.length, 1);
+  assert.equal(waste.suspectedRepeats[0].count, 2);
+
+  const alerts = extractCriticalRipAlerts({
+    entries: [
+      { source: 'Hosonsoft PrintExp', timestampText: '10:20:00', level: 'error', raw: '2026-12-16 10:20:00 Nozzle voltage error head 1' },
+      { source: 'Hosonsoft PrintExp', timestampText: '10:21:00', level: 'info', raw: '2026-12-16 10:21:00 Normal job finished' },
+    ],
+  });
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].category, 'Boquillas');
+  assert.equal(alerts[0].severity, 'critical');
+
+  assert.equal(resolveWorkerProfile('eco').maxCpuPercent, 55);
+  assert.equal(resolveWorkerProfile('turbo').sharpConcurrency, 4);
+  assert.ok(WORKER_PERFORMANCE_PROFILES.balanced.maxRamPercent >= 85);
+});
+
+test('v2.33.0 Remote PC File Explorer (AnyDesk-style) enforces permissions, system protection, CRUD, filter/sort/group & preview', async () => {
+  assert.equal(isProtectedSystemPath('C:\\Windows'), true);
+  assert.equal(isProtectedSystemPath('C:\\'), true);
+  assert.equal(isProtectedSystemPath('C:\\Users\\PERSONAL'), true);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-pcfs-'));
+  const token = 'pc-explorer-secret-token';
+  let allowedFlag = false;
+
+  const gw = createRemoteFileGateway({
+    getBaseDir: () => '',
+    getToken: () => token,
+    isPcExplorerAllowed: () => allowedFlag,
+    host: '127.0.0.1',
+    port: 0,
+  });
+
+  try {
+    const started = await gw.start(0);
+    assert.equal(started.ok, true);
+    const client = createRemotePcExplorerClient({ baseUrl: `http://127.0.0.1:${started.port}`, token });
+
+    // Denied with 403 when pc explorer permission is off
+    const denied = await client.listDrives();
+    assert.equal(denied.ok, false);
+    assert.match(denied.message, /permiso/i);
+
+    // Enable permission and verify full exploration + file ops
+    allowedFlag = true;
+    const drives = await client.listDrives();
+    assert.equal(drives.ok, true);
+    assert.ok(Array.isArray(drives.drives) && drives.drives.length >= 1);
+
+    const mk = await client.createFolder({ parentDir: tmpRoot, folderName: 'CarpetaTaller' });
+    assert.equal(mk.ok, true);
+
+    fs.writeFileSync(path.join(tmpRoot, 'registro.log'), 'LINEA 1\nERROR CABEZAL', 'utf8');
+    fs.writeFileSync(path.join(tmpRoot, 'arte.cdr'), 'CDR', 'utf8');
+
+    const listedAll = await client.listDirectory({ dirPath: tmpRoot, groupBy: 'type', sortBy: 'name' });
+    assert.equal(listedAll.ok, true);
+    assert.equal(listedAll.entries.length, 3);
+    assert.equal(listedAll.entries[0].isDir, true);
+
+    const filteredDocs = await listPcDirectory({ dirPath: tmpRoot, typeFilter: 'document' });
+    assert.equal(filteredDocs.entries.length, 1);
+    assert.equal(filteredDocs.entries[0].name, 'registro.log');
+
+    const preview = await client.getPreview({ filePath: path.join(tmpRoot, 'registro.log') });
+    assert.equal(preview.ok, true);
+    assert.equal(preview.kind, 'text');
+    assert.match(preview.text, /ERROR CABEZAL/);
+
+    // Upload & Copy & Move & Rename & Download & Delete
+    const localSrc = path.join(tmpRoot, 'upload-src.txt');
+    fs.writeFileSync(localSrc, 'HOLA REMOTO', 'utf8');
+    const up = await client.uploadFromFile(localSrc, path.join(tmpRoot, 'CarpetaTaller'), 'subido.txt');
+    assert.equal(up.ok, true);
+
+    const cp = await client.copyEntries({
+      sourcePaths: [path.join(tmpRoot, 'CarpetaTaller', 'subido.txt')],
+      destDir: tmpRoot,
+    });
+    assert.equal(cp.ok, true);
+    assert.equal(fs.existsSync(path.join(tmpRoot, 'subido.txt')), true);
+
+    const ren = await client.renameEntry({
+      targetPath: path.join(tmpRoot, 'subido.txt'),
+      newName: 'renombrado.txt',
+    });
+    assert.equal(ren.ok, true);
+
+    const mv = await client.moveEntries({
+      sourcePaths: [path.join(tmpRoot, 'renombrado.txt')],
+      destDir: path.join(tmpRoot, 'CarpetaTaller'),
+    });
+    assert.equal(mv.ok, true);
+
+    const dlTarget = path.join(tmpRoot, 'descargado.txt');
+    const dl = await client.downloadToFile(path.join(tmpRoot, 'CarpetaTaller', 'renombrado.txt'), dlTarget);
+    assert.equal(dl.ok, true);
+    assert.equal(fs.readFileSync(dlTarget, 'utf8'), 'HOLA REMOTO');
+
+    const del = await client.deleteEntries({ targetPaths: [dlTarget] });
+    assert.equal(del.ok, true);
+    assert.equal(fs.existsSync(dlTarget), false);
+
+    // Direct local preview helper sanity check
+    const localPrev = await getPcFilePreview({ filePath: path.join(tmpRoot, 'registro.log') });
+    assert.equal(localPrev.ok, true);
+
+    // Verify HTML/JS/Preload wiring for Settings sub-tabs & Remote PC Explorer
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+    const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+    const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+    assert.match(mainSrc, /bridge:remote-pc-fs-list/);
+    assert.match(preloadSrc, /remotePcFsList/);
+    assert.match(htmlSrc, /id="remotePcExplorerCard"/);
+    assert.match(htmlSrc, /id="settingsSubTabs"/);
+    assert.match(htmlSrc, /id="allowRemotePcExplorerCheckbox"/);
+    assert.match(appSrc, /connectRemotePcFs/);
+  } finally {
+    await gw.stop();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

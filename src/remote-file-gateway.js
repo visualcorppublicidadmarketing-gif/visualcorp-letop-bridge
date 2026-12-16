@@ -19,6 +19,18 @@ const {
   copyEntries,
   deleteEntries,
 } = require('./art-explorer');
+const {
+  isProtectedSystemPath,
+  sanitizePcEntryName,
+  listPcDrivesAndQuickPaths,
+  listPcDirectory,
+  getPcFilePreview,
+  createPcFolder,
+  renamePcEntry,
+  copyPcEntries,
+  movePcEntries,
+  deletePcEntries,
+} = require('./remote-pc-explorer');
 
 const DEFAULT_GATEWAY_PORT = 17946;
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
@@ -152,6 +164,8 @@ function createRemoteFileGateway({
   getExtraShares = () => [],
   getCacheRootDir = () => '',
   getToken,
+  isPcExplorerAllowed = () => false,
+  onPcExplorerAudit = () => {},
   port = DEFAULT_GATEWAY_PORT,
   host = '0.0.0.0',
   appendLog = () => {},
@@ -453,8 +467,134 @@ function createRemoteFileGateway({
           ok: true,
           service: 'vc-file-gateway',
           hasBaseDir: Boolean(baseDir && fs.existsSync(baseDir)),
+          pcExplorerAllowed: Boolean(isPcExplorerAllowed?.()),
           extraShares: extras.map((s) => ({ slug: s.slug, shareName: s.shareName })),
         });
+        return;
+      }
+
+      if (pathname.startsWith('/api/pc-fs/')) {
+        if (!isPcExplorerAllowed?.()) {
+          sendJson(res, 403, {
+            ok: false,
+            message: 'Esta PC no tiene habilitado el permiso de Explorador Remoto de Archivos (Ajustes → Permisos Remotos).',
+          });
+          return;
+        }
+
+        if (pathname === '/api/pc-fs/drives' && req.method === 'GET') {
+          onPcExplorerAudit('drives', '');
+          sendJson(res, 200, listPcDrivesAndQuickPaths({ artQueueDirPath: baseDir }));
+          return;
+        }
+        if (pathname === '/api/pc-fs/list' && req.method === 'GET') {
+          const dirPath = urlObj.searchParams.get('dirPath') || '';
+          onPcExplorerAudit('list', dirPath);
+          const result = await listPcDirectory({
+            dirPath,
+            search: urlObj.searchParams.get('search') || '',
+            typeFilter: urlObj.searchParams.get('typeFilter') || 'all',
+            sortBy: urlObj.searchParams.get('sortBy') || 'name',
+            sortDir: urlObj.searchParams.get('sortDir') || 'asc',
+            groupBy: urlObj.searchParams.get('groupBy') || 'none',
+          });
+          sendJson(res, result.ok ? 200 : 400, result);
+          return;
+        }
+        if (pathname === '/api/pc-fs/preview' && req.method === 'GET') {
+          const filePath = urlObj.searchParams.get('filePath') || '';
+          onPcExplorerAudit('preview', filePath);
+          const result = await getPcFilePreview({
+            filePath,
+            maxWidth: Number(urlObj.searchParams.get('maxWidth')) || 480,
+          });
+          sendJson(res, result.ok ? 200 : 400, result);
+          return;
+        }
+        if (pathname === '/api/pc-fs/download' && req.method === 'GET') {
+          const filePath = urlObj.searchParams.get('filePath') || '';
+          if (!filePath) {
+            sendJson(res, 400, { ok: false, message: 'Ruta requerida.' });
+            return;
+          }
+          const resolved = path.resolve(filePath);
+          const st = await fs.promises.stat(resolved).catch(() => null);
+          if (!st || !st.isFile()) {
+            sendJson(res, 404, { ok: false, message: 'Archivo no encontrado.' });
+            return;
+          }
+          onPcExplorerAudit('download', resolved);
+          const fileName = path.basename(resolved);
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': Number(st.size || 0),
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+          });
+          fs.createReadStream(resolved).pipe(res);
+          return;
+        }
+        if (pathname === '/api/pc-fs/upload' && (req.method === 'PUT' || req.method === 'POST')) {
+          const destDir = urlObj.searchParams.get('destDir') || '';
+          const rawFileName = urlObj.searchParams.get('fileName') || '';
+          const cleanName = sanitizePcEntryName(rawFileName);
+          if (!cleanName.ok || !destDir || isProtectedSystemPath(destDir)) {
+            sendJson(res, 400, { ok: false, message: cleanName.message || 'Carpeta destino inválida o protegida.' });
+            return;
+          }
+          const resolvedDir = path.resolve(destDir);
+          const stDir = await fs.promises.stat(resolvedDir).catch(() => null);
+          if (!stDir || !stDir.isDirectory()) {
+            sendJson(res, 404, { ok: false, message: 'Carpeta destino no encontrada.' });
+            return;
+          }
+          const outPath = path.join(resolvedDir, cleanName.name);
+          const tmpPath = `${outPath}.vc-pcupload-${Date.now()}`;
+          try {
+            await pipeline(req, fs.createWriteStream(tmpPath));
+            await fs.promises.rename(tmpPath, outPath);
+            const stOut = await fs.promises.stat(outPath);
+            onPcExplorerAudit('upload', outPath);
+            sendJson(res, 200, { ok: true, filePath: outPath, fileName: cleanName.name, sizeBytes: Number(stOut.size || 0) });
+          } catch (err) {
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            sendJson(res, 500, { ok: false, message: err?.message || 'Error subiendo archivo.' });
+          }
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req);
+          if (pathname === '/api/pc-fs/mkdir') {
+            onPcExplorerAudit('mkdir', `${body.parentDir}\\${body.folderName}`);
+            const result = await createPcFolder(body);
+            sendJson(res, result.ok ? 200 : 400, result);
+            return;
+          }
+          if (pathname === '/api/pc-fs/rename') {
+            onPcExplorerAudit('rename', `${body.targetPath} -> ${body.newName}`);
+            const result = await renamePcEntry(body);
+            sendJson(res, result.ok ? 200 : 400, result);
+            return;
+          }
+          if (pathname === '/api/pc-fs/copy') {
+            onPcExplorerAudit('copy', `${(body.sourcePaths || []).length} items -> ${body.destDir}`);
+            const result = await copyPcEntries(body);
+            sendJson(res, result.ok ? 200 : 400, result);
+            return;
+          }
+          if (pathname === '/api/pc-fs/move') {
+            onPcExplorerAudit('move', `${(body.sourcePaths || []).length} items -> ${body.destDir}`);
+            const result = await movePcEntries(body);
+            sendJson(res, result.ok ? 200 : 400, result);
+            return;
+          }
+          if (pathname === '/api/pc-fs/delete') {
+            onPcExplorerAudit('delete', `${(body.targetPaths || []).length} items`);
+            const result = await deletePcEntries(body);
+            sendJson(res, result.ok ? 200 : 400, result);
+            return;
+          }
+        }
+        sendJson(res, 404, { ok: false, message: 'Operación no encontrada en Explorador Remoto de PC.' });
         return;
       }
 
@@ -827,10 +967,157 @@ function createRemoteExplorerClient({ baseUrl, token } = {}) {
   };
 }
 
+function createRemotePcExplorerClient({ baseUrl, token } = {}) {
+  const cleanBase = String(baseUrl || '').replace(/\/+$/g, '');
+  const cleanToken = String(token || '').trim();
+
+  async function requestJson(method, apiPath, body = null, timeoutMs = 15000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const headers = { Authorization: `Bearer ${cleanToken}` };
+      if (body !== null) headers['Content-Type'] = 'application/json';
+      const resp = await fetch(`${cleanBase}${apiPath}`, {
+        method,
+        headers,
+        body: body !== null ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+      const json = await resp.json().catch(() => null);
+      if (!json || typeof json !== 'object') {
+        return { ok: false, message: `Respuesta HTTP ${resp.status} de la PC remota.` };
+      }
+      return json;
+    } catch (err) {
+      return {
+        ok: false,
+        message: err?.name === 'AbortError'
+          ? 'Tiempo agotado conectando con la PC remota.'
+          : `No se pudo conectar con la PC remota: ${err?.message || err}`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function listDrives() {
+    return requestJson('GET', '/api/pc-fs/drives', null, 8000);
+  }
+
+  function listDirectory({ dirPath = '', search = '', typeFilter = 'all', sortBy = 'name', sortDir = 'asc', groupBy = 'none' } = {}) {
+    const qs = new URLSearchParams({ dirPath, search, typeFilter, sortBy, sortDir, groupBy });
+    return requestJson('GET', `/api/pc-fs/list?${qs.toString()}`, null, 15000);
+  }
+
+  function getPreview({ filePath = '', maxWidth = 480 } = {}) {
+    const qs = new URLSearchParams({ filePath, maxWidth: String(maxWidth) });
+    return requestJson('GET', `/api/pc-fs/preview?${qs.toString()}`, null, 20000);
+  }
+
+  function createFolder(payload) {
+    return requestJson('POST', '/api/pc-fs/mkdir', payload);
+  }
+
+  function renameEntry(payload) {
+    return requestJson('POST', '/api/pc-fs/rename', payload);
+  }
+
+  function copyEntries(payload) {
+    return requestJson('POST', '/api/pc-fs/copy', payload, 120000);
+  }
+
+  function moveEntries(payload) {
+    return requestJson('POST', '/api/pc-fs/move', payload, 120000);
+  }
+
+  function deleteEntries(payload) {
+    return requestJson('POST', '/api/pc-fs/delete', payload);
+  }
+
+  function downloadToFile(filePath, destLocalPath) {
+    const qs = new URLSearchParams({ filePath });
+    const targetUrl = new URL(`${cleanBase}/api/pc-fs/download?${qs.toString()}`);
+    const transport = targetUrl.protocol === 'https:' ? https : http;
+    return new Promise((resolve) => {
+      const req = transport.get(
+        targetUrl,
+        { headers: { Authorization: `Bearer ${cleanToken}` } },
+        (res) => {
+          if (res.statusCode !== 200) {
+            res.resume();
+            resolve({ ok: false, message: `Error HTTP ${res.statusCode} descargando archivo remoto.` });
+            return;
+          }
+          fs.mkdirSync(path.dirname(destLocalPath), { recursive: true });
+          const ws = fs.createWriteStream(destLocalPath);
+          pipeline(res, ws)
+            .then(() => resolve({ ok: true, path: destLocalPath }))
+            .catch((err) => {
+              fs.unlink(destLocalPath, () => {});
+              resolve({ ok: false, message: err?.message || 'Error guardando descarga.' });
+            });
+        }
+      );
+      req.on('error', (err) => {
+        resolve({ ok: false, message: err?.message || 'Error de red descargando.' });
+      });
+    });
+  }
+
+  function uploadFromFile(localFilePath, destDir, fileName = '') {
+    const finalName = fileName || path.basename(localFilePath);
+    const qs = new URLSearchParams({ destDir, fileName: finalName });
+    const targetUrl = new URL(`${cleanBase}/api/pc-fs/upload?${qs.toString()}`);
+    const transport = targetUrl.protocol === 'https:' ? https : http;
+    const stat = fs.statSync(localFilePath);
+    return new Promise((resolve) => {
+      const req = transport.request(
+        targetUrl,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${cleanToken}`,
+            'Content-Length': String(stat.size || 0),
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            try {
+              resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+            } catch {
+              resolve({ ok: res.statusCode === 200, message: `HTTP ${res.statusCode}` });
+            }
+          });
+        }
+      );
+      req.on('error', (err) => {
+        resolve({ ok: false, message: err?.message || 'Error subiendo archivo.' });
+      });
+      fs.createReadStream(localFilePath).pipe(req);
+    });
+  }
+
+  return {
+    listDrives,
+    listDirectory,
+    getPreview,
+    createFolder,
+    renameEntry,
+    copyEntries,
+    moveEntries,
+    deleteEntries,
+    downloadToFile,
+    uploadFromFile,
+  };
+}
+
 module.exports = {
   DEFAULT_GATEWAY_PORT,
   constantTimeTokenEquals,
   extractAuthToken,
   createRemoteFileGateway,
   createRemoteExplorerClient,
+  createRemotePcExplorerClient,
 };
