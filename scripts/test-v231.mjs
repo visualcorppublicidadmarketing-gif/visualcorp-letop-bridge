@@ -1027,7 +1027,7 @@ test('v2.35.0 decimal progress parsing, RIP mode normalizers, self-learning prin
   }
 });
 
-test('v2.35.1 Explorer non-elevated drive mirror (runas 0x20000) & WebDAV Network Shortcuts', () => {
+test('v2.36.1 Explorer LUID real drive mirror (CreateProcessWithTokenW) & cleanup of broken Network Shortcuts', () => {
   assert.equal(
     toWebDavUncForExplorer('http://100.108.44.121:17946/webdav'),
     '\\\\100.108.44.121@17946\\DavWWWRoot\\webdav'
@@ -1045,12 +1045,13 @@ test('v2.35.1 Explorer non-elevated drive mirror (runas 0x20000) & WebDAV Networ
     user: 'vc',
     passwordEnvVar: 'VC_WEBDAV_TOKEN',
   });
-  assert.match(snippet, /runas\.exe \/trustlevel:0x20000/);
-  assert.match(snippet, /Network Shortcuts/);
-  assert.match(snippet, /desktop\.ini/);
-  assert.match(snippet, /0AFACED1-E828-11D1-9187-B532F1E9575D/);
+  assert.match(snippet, /CreateProcessWithTokenW/);
+  assert.match(snippet, /Get-Process -Name explorer/);
   assert.match(snippet, /VC_WEBDAV_TOKEN/);
+  assert.match(snippet, /explorer\.exe/);
   assert.doesNotMatch(snippet, /schtasks\.exe/i);
+  assert.doesNotMatch(snippet, /runas\.exe/i);
+  assert.doesNotMatch(snippet, /0AFACED1-E828-11D1-9187-B532F1E9575D/i);
 
   const webdavScript = buildNativeWebDavMountScript({
     webdavUrl: 'http://100.108.44.121:17946/webdav',
@@ -1059,9 +1060,9 @@ test('v2.35.1 Explorer non-elevated drive mirror (runas 0x20000) & WebDAV Networ
   });
   assert.match(webdavScript, /EnableLinkedConnections/);
   assert.match(webdavScript, /cmdkey\.exe/);
-  assert.match(webdavScript, /runas\.exe \/trustlevel:0x20000/);
-  assert.match(webdavScript, /Network Shortcuts/);
+  assert.match(webdavScript, /CreateProcessWithTokenW/);
   assert.doesNotMatch(webdavScript, /schtasks\.exe/i);
+  assert.doesNotMatch(webdavScript, /runas\.exe/i);
 });
 
 test('v2.36.0 Karla non-printer station classification, Art Queue hysteresis/name match & Blip streaming Explorer', async () => {
