@@ -175,18 +175,54 @@ function sanitizeShortcutName(label, uncPath) {
   return safe || 'Disco-Red';
 }
 
+function normalizeHttpOrUncMatch(rawPath) {
+  const s = String(rawPath || '').trim();
+  if (!s) return '';
+  const httpMatch = s.match(/^https?:\/\/([^/:]+)(?::(\d+))?(\/.*)?$/i);
+  if (httpMatch) {
+    const host = httpMatch[1].toLowerCase();
+    const portPart = httpMatch[2] ? `@${httpMatch[2]}` : '';
+    const davPath = (httpMatch[3] || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    return `\\\\${host}${portPart}${davPath}`;
+  }
+  return s.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+}
+
 function findExistingMappingForShare({ targetUncs = [], activeMappings = [] } = {}) {
-  const normalizedTargets = new Set(
-    (Array.isArray(targetUncs) ? targetUncs : [])
-      .map((u) => normalizeUncPath(u))
-      .filter(Boolean),
-  );
+  const normalizedTargets = new Set();
+  for (const rawTarget of Array.isArray(targetUncs) ? targetUncs : []) {
+    const uncNorm = normalizeUncPath(rawTarget);
+    if (uncNorm) normalizedTargets.add(uncNorm);
+    const httpOrUnc = normalizeHttpOrUncMatch(rawTarget);
+    if (httpOrUnc) normalizedTargets.add(httpOrUnc);
+  }
   if (!normalizedTargets.size || !Array.isArray(activeMappings)) return null;
 
   for (const mapping of activeMappings) {
     if (!mapping || !mapping.uncPath) continue;
-    const normActive = normalizeUncPath(mapping.uncPath);
-    if (!normActive || !normalizedTargets.has(normActive)) continue;
+    const normActive = normalizeHttpOrUncMatch(mapping.uncPath);
+    if (!normActive) continue;
+
+    let matched = normalizedTargets.has(normActive);
+    if (!matched) {
+      const davMatch = normActive.match(/@\d+\\(?:davwwwroot\\)?(webdav(?:-share\\([^\\]+))?)$/i);
+      if (davMatch) {
+        const slug = String(davMatch[2] || '').toLowerCase();
+        for (const t of normalizedTargets) {
+          if (slug) {
+            if (t.endsWith(`\\${slug}`) || t.endsWith(`\\webdav-share\\${slug}`)) {
+              matched = true;
+              break;
+            }
+          } else if (t.endsWith('\\webdav') || t.includes('artes')) {
+            matched = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!matched) continue;
+
     const statusStr = String(mapping.status || '').trim();
     return {
       letter: String(mapping.letter || '').trim().toUpperCase() || 'UNC',
@@ -589,15 +625,35 @@ async function listActiveSmbMappings({ forceRefresh = false } = {}) {
 
   smbMappingsInFlight = (async () => {
     try {
+      const psScript = [
+        '$list = New-Object System.Collections.Generic.List[object]',
+        '$seen = @{}',
+        'try {',
+        '  foreach ($m in @(Get-SmbMapping -ErrorAction SilentlyContinue)) {',
+        '    if ($m -and $m.LocalPath) {',
+        '      $k = ([string]$m.LocalPath).Trim().ToUpper()',
+        '      $seen[$k] = $true',
+        '      $list.Add([PSCustomObject]@{ LocalPath=$k; RemotePath=[string]$m.RemotePath; Status=[string]$m.Status })',
+        '    }',
+        '  }',
+        '} catch {}',
+        'try {',
+        '  foreach ($d in @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=4" -ErrorAction SilentlyContinue)) {',
+        '    if ($d -and $d.DeviceID -and $d.ProviderName) {',
+        '      $k = ([string]$d.DeviceID).Trim().ToUpper()',
+        '      if (-not $seen.ContainsKey($k)) {',
+        '        $seen[$k] = $true',
+        '        $list.Add([PSCustomObject]@{ LocalPath=$k; RemotePath=[string]$d.ProviderName; Status="OK" })',
+        '      }',
+        '    }',
+        '  }',
+        '} catch {}',
+        '$list | ConvertTo-Json -Compress',
+      ].join('; ');
       const { stdout } = await execFileAsync(
         'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          'Get-SmbMapping | Select-Object LocalPath,RemotePath,Status | ConvertTo-Json -Compress',
-        ],
-        { timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 },
+        ['-NoProfile', '-NonInteractive', '-Command', psScript],
+        { timeout: 7000, windowsHide: true, maxBuffer: 512 * 1024 },
       );
       const trimmed = String(stdout || '').trim();
       if (!trimmed) {

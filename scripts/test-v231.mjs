@@ -23,8 +23,13 @@ const {
 const {
   buildNativeWebDavMountScript,
   mountNativeWebDavDrive,
+  findExistingMappingForShare,
 } = require('../src/network-drives');
 const { executeRemoteScript } = require('../src/remote-script-runner');
+const {
+  listRemotePlaybooks,
+  resolveRemotePlaybook,
+} = require('../src/remote-playbooks');
 
 test('v2.31.0 approved packages include winfsp and rclone for Anti-SMB mount', () => {
   const winfsp = resolveApprovedPackage('winfsp');
@@ -337,4 +342,38 @@ test('v2.31.2 buildNativeWebDavMountScript and mountNativeWebDavDrive integrate 
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
   assert.match(mainSrc, /mountNativeWebDavDrive/);
   assert.match(mainSrc, /mountGatewayAntiSmbDrive/);
+});
+
+test('v2.32.0 remote playbooks catalog and WebDAV active mapping detection', () => {
+  const playbooks = listRemotePlaybooks();
+  assert.ok(Array.isArray(playbooks) && playbooks.length >= 9);
+  const diag = resolveRemotePlaybook('diag_full');
+  assert.ok(diag && diag.category === 'diagnostico' && /WebClient/.test(diag.body));
+  const fixWebdav = resolveRemotePlaybook('fix_disks_webdav');
+  assert.ok(fixWebdav && fixWebdav.category === 'autocorreccion' && /BasicAuthLevel/.test(fixWebdav.body));
+
+  const webdavMatchArtes = findExistingMappingForShare({
+    targetUncs: ['\\\\192.168.0.102\\NEW ARTES FINALES', 'http://100.108.44.121:17946/webdav'],
+    activeMappings: [{ letter: 'W:', uncPath: '\\\\100.108.44.121@17946\\DavWWWRoot\\webdav', status: 'OK' }],
+  });
+  assert.equal(webdavMatchArtes?.letter, 'W:');
+  assert.equal(webdavMatchArtes?.healthy, true);
+
+  const webdavMatchDiscoR = findExistingMappingForShare({
+    targetUncs: ['\\\\100.108.44.121\\Disco_R'],
+    activeMappings: [{ letter: 'Z:', uncPath: '\\\\100.108.44.121@17946\\DavWWWRoot\\webdav-share\\disco_r', status: 'OK' }],
+  });
+  assert.equal(webdavMatchDiscoR?.letter, 'Z:');
+
+  const netDrivesSrc = fs.readFileSync(path.join(ROOT, 'src', 'network-drives.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(netDrivesSrc, /Win32_LogicalDisk/);
+  assert.match(mainSrc, /remotePlaybooks:\s*listRemotePlaybooks\(\)/);
+  assert.match(mainSrc, /script_body/);
+  assert.match(mainSrc, /gateway_enabled,gateway_host,gateway_port,gateway_token/);
+  assert.match(mainSrc, /r\?\.reachable \|\| r\?\.open/);
+  assert.match(mainSrc, /Preserve active WebDAV \/ Anti-SMB mounts/);
+  assert.match(appSrc, /remoteHistoryFilterSelected/);
+  assert.match(appSrc, /Diagnóstico 360°/);
 });

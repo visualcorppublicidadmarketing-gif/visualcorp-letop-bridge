@@ -74,6 +74,9 @@ const {
   resolveParsecLaunchTarget,
 } = require('./network-drives');
 const {
+  listRemotePlaybooks,
+} = require('./remote-playbooks');
+const {
   APPROVED_PACKAGES,
   listApprovedPackages,
   resolveApprovedPackage,
@@ -2599,6 +2602,7 @@ function bootstrap() {
       ripPresets: RIP_PRESETS,
       pcUsageRoles: PC_USAGE_ROLES,
       approvedPackages: listApprovedPackages(),
+      remotePlaybooks: listRemotePlaybooks(),
       activeModules: resolveActiveModules(config),
       moduleCatalog: MODULE_CATALOG,
       wasteReasons: WASTE_REASONS,
@@ -11355,8 +11359,12 @@ function bootstrap() {
         const cloudShares = (Array.isArray(cloudSharesRaw) ? cloudSharesRaw : []).map((share) => {
           const resolved = resolveShareUncPath(share, false);
           const targetUncs = resolved ? [resolved.lanUnc, resolved.tailscaleUnc, resolved.primaryUnc].filter(Boolean) : [];
+          if (share?.gateway_enabled && share?.gateway_host) {
+            targetUncs.push(buildShareWebDavUrl(share));
+          }
           const byUnc = findExistingMappingForShare({ targetUncs, activeMappings });
           const active = byUnc || (resolved ? mappingByLetter.get(resolved.letter) : null);
+          const isWebDavActive = Boolean(active && /@\d+\\.*webdav/i.test(String(active.uncPath || '')));
           return {
             ...share,
             resolvedLetter: resolved ? resolved.letter : share.default_letter,
@@ -11365,7 +11373,7 @@ function bootstrap() {
             tailscaleUnc: resolved ? resolved.tailscaleUnc : null,
             mounted: Boolean(active),
             activeRemotePath: active ? active.uncPath : null,
-            activeStatus: active ? active.status : null,
+            activeStatus: active ? (isWebDavActive ? 'OK (WebDAV)' : active.status) : null,
           };
         });
         return {
@@ -13389,11 +13397,11 @@ function bootstrap() {
         }
         const { data, error } = await supabaseClient
           .from('fleet_remote_scripts')
-          .select('id,target_device_id,title,shell,execution_mode,scheduled_for,status,exit_code,stdout_log,stderr_log,requested_by_name,requested_by_email,created_at,finished_at')
+          .select('id,target_device_id,title,shell,script_body,execution_mode,scheduled_for,status,exit_code,stdout_log,stderr_log,requested_by_name,requested_by_email,created_at,finished_at')
           .eq('organization_id', config.organizationId)
           .eq('branch_id', config.branchId)
           .order('created_at', { ascending: false })
-          .limit(15);
+          .limit(25);
         if (error) return { ok: false, message: error.message, scripts: [] };
         return { ok: true, scripts: Array.isArray(data) ? data : [] };
       } catch (error) {
@@ -13666,7 +13674,7 @@ function bootstrap() {
     try {
       const { data, error } = await supabaseClient
         .from('fleet_network_shares')
-        .select('id,host_device_id,name,share_name,default_letter,lan_host,tailscale_host,access_mode,auto_mount,active,notes')
+        .select('id,host_device_id,name,share_name,default_letter,lan_host,tailscale_host,access_mode,auto_mount,active,notes,gateway_enabled,gateway_host,gateway_port,gateway_token,gateway_updated_at')
         .eq('organization_id', config.organizationId)
         .eq('branch_id', config.branchId)
         .eq('active', true)
@@ -13689,8 +13697,8 @@ function bootstrap() {
     let preferTailscaleNow = Boolean(options.preferTailscale);
     if (lanHost && tailHost) {
       const [lanReachable, tailReachable] = await Promise.all([
-        checkTcpPort(lanHost, 445, 900).then((r) => Boolean(r?.open)).catch(() => false),
-        checkTcpPort(tailHost, 445, 2000).then((r) => Boolean(r?.open)).catch(() => false),
+        checkTcpPort(lanHost, 445, 900).then((r) => Boolean(r?.reachable || r?.open)).catch(() => false),
+        checkTcpPort(tailHost, 445, 2000).then((r) => Boolean(r?.reachable || r?.open)).catch(() => false),
       ]);
       if (!lanReachable && !tailReachable && Date.now() - lastAutoTailscaleAttemptAt > 45000) {
         lastAutoTailscaleAttemptAt = Date.now();
@@ -13852,11 +13860,20 @@ function bootstrap() {
         }
         continue;
       }
+      const shareTargets = [resolved.primaryUnc, resolved.fallbackUnc, resolved.lanUnc, resolved.tailscaleUnc].filter(Boolean);
+      if (share?.gateway_enabled && share?.gateway_host) {
+        shareTargets.push(buildShareWebDavUrl(share));
+      }
       const already = findExistingMappingForShare({
-        targetUncs: [resolved.primaryUnc, resolved.fallbackUnc, resolved.lanUnc, resolved.tailscaleUnc].filter(Boolean),
+        targetUncs: shareTargets,
         activeMappings,
       });
       if (already && already.healthy) {
+        // Preserve active WebDAV / Anti-SMB mounts instead of probing SMB port 445
+        if (/@\d+\\.*webdav/i.test(String(already.uncPath || ''))) {
+          skipped += 1;
+          continue;
+        }
         // Roaming check: if active mount is on old LAN/TS host while primaryUnc switched, migrate only if needed
         if (
           normalizeUncPath(already.uncPath) === normalizeUncPath(resolved.primaryUnc) ||
