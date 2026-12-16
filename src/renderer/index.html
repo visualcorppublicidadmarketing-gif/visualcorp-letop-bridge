@@ -301,11 +301,17 @@
           </header>
           <div class="alert-banner alert-info"><div class="alert-copy"><strong>Cola del RIP no disponible</strong><p>Esta vista no muestra los trabajos pendientes del RIP. Las lecturas son observaciones y no confirman que un trabajo se haya completado.</p></div></div>
           <div class="glass-card">
-            <div class="card-head"><div><h2>Lectura actual</h2><p class="card-desc">Son lecturas parciales. Los detalles de PrintExp pueden corresponder al elemento seleccionado y no confirman el trabajo en impresión.</p></div></div>
+            <div class="card-head">
+              <div><h2>Lectura actual</h2><p class="card-desc">Son lecturas parciales. Los detalles de PrintExp pueden corresponder al elemento seleccionado y no confirman el trabajo en impresión.</p></div>
+              <span id="dailyPrintLearnedBadge" class="pill pill-neutral">Modelo IA: 0 sesiones</span>
+            </div>
             <dl class="daily-print-details">
               <div><dt>Archivo observado</dt><dd id="dailyPrintCurrentFile">No disponible</dd></div>
               <div><dt>Estado detectado</dt><dd id="dailyPrintCurrentStatus">No disponible</dd></div>
               <div><dt>Progreso observado</dt><dd id="dailyPrintCurrentProgress">No disponible</dd></div>
+              <div><dt>Tiempo activo transcurrido</dt><dd id="dailyPrintElapsedTime">--</dd></div>
+              <div><dt>Tiempo restante estimado (ETA)</dt><dd id="dailyPrintEtaRemaining">--</dd></div>
+              <div><dt>Velocidad aprendida (m²/h)</dt><dd id="dailyPrintSpeedRate">--</dd></div>
               <div><dt>Lectura tomada</dt><dd id="dailyPrintCurrentTime">No disponible</dd></div>
               <div><dt>Medidas del detalle visible</dt><dd id="dailyPrintSize">No disponible</dd></div>
               <div><dt>Tiempo del detalle visible</dt><dd id="dailyPrintDuration">No disponible</dd></div>
@@ -314,6 +320,18 @@
               <div><dt>Dirección configurada visible</dt><dd id="dailyPrintDirection">No disponible</dd></div>
               <div><dt>Margen X visible</dt><dd id="dailyPrintMargin">No disponible</dd></div>
             </dl>
+          </div>
+          <div id="ripOrderSyncCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Cruce RIP (.prn) → Órdenes de Trabajo (1 clic)</h2>
+                <p class="card-desc">Empareja archivos enviados al RIP con órdenes abiertas en Suite para marcar Impreso con m² reales sin digitar.</p>
+              </div>
+              <button id="ripOrderSyncRefreshBtn" type="button" class="btn btn-ghost btn-sm">Buscar cruces</button>
+            </div>
+            <div id="ripOrderSyncList" class="rip-waste-repeats">
+              <div class="empty-box">Pulsa «Buscar cruces» o «Actualizar» para detectar trabajos .prn listos para cerrar.</div>
+            </div>
           </div>
           <div class="glass-card">
             <div class="card-head"><div><h2>Historial local de hoy</h2><p class="card-desc">Registros observados, sin confirmación de impresión completada.</p></div></div>

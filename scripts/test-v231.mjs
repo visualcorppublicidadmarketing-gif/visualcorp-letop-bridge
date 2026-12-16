@@ -18,6 +18,12 @@ const {
 } = require('../src/remote-file-gateway');
 const { createHealthTelemetryTracker } = require('../src/health-telemetry');
 const {
+  normalizeSpeedMode,
+  normalizeDirectionMode,
+  parsePrintTimeToSeconds,
+} = require('../src/printexp-parser');
+const { createPrintTimeLearner, defaultPriorSqmPerHour } = require('../src/print-time-learner');
+const {
   normalizeDriveLetter,
   findAvailableDriveLetter,
   formatRcloneError,
@@ -888,4 +894,132 @@ test('v2.34.0 IP allowlist, health telemetry, utilityProcess worker, atomic rele
   assert.match(mainSrc, /healthTelemetry\.getSummary\(\)/);
   assert.match(mainSrc, /shutdownThumbUtilityWorker/);
   assert.match(mainSrc, /bridge:disconnect-remote-session/);
+});
+
+test('v2.35.0 decimal progress parsing, RIP mode normalizers, self-learning print-time estimator & closed-loop wiring', async () => {
+  assert.equal(normalizeSpeedMode('Low'), 'slow');
+  assert.equal(normalizeSpeedMode('8 Pass Alta Calidad'), 'slow');
+  assert.equal(normalizeSpeedMode('Middle'), 'normal');
+  assert.equal(normalizeSpeedMode('High'), 'fast');
+  assert.equal(normalizeDirectionMode('Left'), 'left');
+  assert.equal(normalizeDirectionMode('Derecha'), 'right');
+  assert.equal(normalizeDirectionMode('Bidirect'), 'bidirect');
+
+  const parsedTime = parsePrintTimeToSeconds('00:05:10 / 00:15:30');
+  assert.equal(parsedTime.elapsedSeconds, 310);
+  assert.equal(parsedTime.totalSeconds, 930);
+
+  const fastLc = defaultPriorSqmPerHour({ materialCode: 'LC', speedMode: 'fast', directionMode: 'bidirect' });
+  const slowVnLeft = defaultPriorSqmPerHour({ materialCode: 'VN', speedMode: 'slow', directionMode: 'left' });
+  assert.ok(fastLc > slowVnLeft * 2, `Lona rápida bidirect (${fastLc}) debe ser >2x más rápida que vinil lento izquierda (${slowVnLeft})`);
+
+  const ps1Src = fs.readFileSync(path.join(ROOT, 'scripts', 'win32-letop.ps1'), 'utf8');
+  assert.ok(ps1Src.includes('(\\d{1,3}(?:[.,]\\d{1,2})?)\\s*%'));
+  assert.ok(ps1Src.includes('zoom|scale|escala|cpu|ram'));
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /createPrintTimeLearner/);
+  assert.match(mainSrc, /bridge:get-rip-order-sync-proposals/);
+  assert.match(mainSrc, /bridge:apply-rip-order-sync/);
+
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  assert.match(preloadSrc, /getRipOrderSyncProposals/);
+  assert.match(preloadSrc, /applyRipOrderSync/);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-pt-learn-'));
+  try {
+    const modelPath = path.join(tmpDir, 'print-time-model.json');
+    const recorded = [];
+    const learner = createPrintTimeLearner({
+      storagePath: modelPath,
+      onSessionCompleted: (sess) => recorded.push(sess),
+    });
+
+    const t0 = 1_700_000_000_000;
+    // Job starts at t0 (0.12 m2 Vinil Lento Izquierda), progresses 10% -> 30% -> pause -> 99.5% (~17.3 m2/h)
+    const r1 = learner.observeLivePrint({
+      printerId: 'galaxy-1',
+      jobFile: 'VN PROMO 40x30 1V.tif',
+      materialCode: 'VN',
+      speedMode: 'Low',
+      directionMode: 'Left',
+      totalSqm: 0.12,
+      progressPercent: 10,
+      statusHint: 'printing',
+      nowMs: t0,
+    });
+    assert.ok(r1.etaSeconds > 0);
+
+    // After 20s, progress is 30%
+    learner.observeLivePrint({
+      printerId: 'galaxy-1',
+      jobFile: 'VN PROMO 40x30 1V.tif',
+      materialCode: 'VN',
+      speedMode: 'Low',
+      directionMode: 'Left',
+      totalSqm: 0.12,
+      progressPercent: 30,
+      statusHint: 'printing',
+      nowMs: t0 + 20_000,
+    });
+
+    // Paused for 25s — elapsed clock must NOT accumulate during pause
+    const rPaused = learner.observeLivePrint({
+      printerId: 'galaxy-1',
+      jobFile: 'VN PROMO 40x30 1V.tif',
+      materialCode: 'VN',
+      speedMode: 'Low',
+      directionMode: 'Left',
+      totalSqm: 0.12,
+      progressPercent: 30,
+      statusHint: 'paused',
+      nowMs: t0 + 25_000,
+    });
+    assert.equal(rPaused.paused, true);
+
+    const rPausedStill = learner.observeLivePrint({
+      printerId: 'galaxy-1',
+      jobFile: 'VN PROMO 40x30 1V.tif',
+      materialCode: 'VN',
+      speedMode: 'Low',
+      directionMode: 'Left',
+      totalSqm: 0.12,
+      progressPercent: 30,
+      statusHint: 'paused',
+      nowMs: t0 + 50_000,
+    });
+    assert.equal(rPausedStill.elapsedSeconds, 25);
+
+    // Complete after 99.5%
+    learner.observeLivePrint({
+      printerId: 'galaxy-1',
+      jobFile: 'VN PROMO 40x30 1V.tif',
+      materialCode: 'VN',
+      speedMode: 'Low',
+      directionMode: 'Left',
+      totalSqm: 0.12,
+      progressPercent: 99.5,
+      statusHint: 'printing',
+      nowMs: t0 + 70_000,
+    });
+
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0].materialCode, 'VN');
+    assert.equal(recorded[0].speedMode, 'slow');
+    assert.equal(recorded[0].directionMode, 'left');
+    assert.ok(fs.existsSync(modelPath), 'print-time-model.json debe persistirse en disco');
+
+    // Reload persisted model and verify learned sample count > 0
+    const reloaded = createPrintTimeLearner({ storagePath: modelPath });
+    const rate = reloaded.getLearnedRate({
+      printerId: 'galaxy-1',
+      materialCode: 'VN',
+      speedMode: 'slow',
+      directionMode: 'left',
+    });
+    assert.equal(rate.samples, 1);
+    assert.equal(rate.sourceTier, 'exact');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

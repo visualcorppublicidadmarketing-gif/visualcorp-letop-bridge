@@ -89,4 +89,64 @@ function parsePrintExpTelemetry(input, { allowAdjacentValues = false } = {}) {
   return result;
 }
 
-module.exports = { parsePrintExpTelemetry };
+function normalizeSpeedMode(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'normal';
+  if (/(low|slow|lento|lenta|fine|high\s*quality|hq|alta\s*calidad|8\s*pass|12\s*pass|16\s*pass)/i.test(s)) {
+    return 'slow';
+  }
+  if (/(high|fast|rapido|rápido|rapida|rápida|draft|borrador|production|2\s*pass|3\s*pass)/i.test(s)) {
+    return 'fast';
+  }
+  return 'normal';
+}
+
+function normalizeDirectionMode(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'bidirect';
+  if (/\bleft\b|\bizquierda\b/i.test(s)) return 'left';
+  if (/\bright\b|\bderecha\b/i.test(s)) return 'right';
+  if (/\bunidirect|\bunidireccional|\buni\b/i.test(s)) return 'unidirect';
+  if (/\bbidirect|\bbidireccional|\bbi\b/i.test(s)) return 'bidirect';
+  return 'bidirect';
+}
+
+function parseSingleDurationSeconds(part) {
+  const txt = String(part || '').trim();
+  if (!txt) return null;
+  if (txt.includes(':')) {
+    const segs = txt.split(':').map((n) => Number(n));
+    if (segs.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    if (segs.length === 2) return Math.round(segs[0] * 60 + segs[1]);
+    if (segs.length === 3) return Math.round(segs[0] * 3600 + segs[1] * 60 + segs[2]);
+    return null;
+  }
+  const m = txt.match(/^(\d+(?:[.,]\d+)?)\s*(s|sec|seconds?|min|minutes?|h|hours?)$/i);
+  if (!m) return null;
+  const val = Number(m[1].replace(',', '.'));
+  if (!Number.isFinite(val) || val < 0) return null;
+  const unit = m[2].toLowerCase();
+  if (unit.startsWith('h')) return Math.round(val * 3600);
+  if (unit.startsWith('m')) return Math.round(val * 60);
+  return Math.round(val);
+}
+
+function parsePrintTimeToSeconds(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return { elapsedSeconds: null, totalSeconds: null };
+  const parts = txt.split(/\s*\/\s*/).map((p) => parseSingleDurationSeconds(p));
+  if (parts.length === 1) {
+    return { elapsedSeconds: parts[0], totalSeconds: null };
+  }
+  if (parts.length === 2) {
+    return { elapsedSeconds: parts[0], totalSeconds: parts[1] };
+  }
+  return { elapsedSeconds: null, totalSeconds: null };
+}
+
+module.exports = {
+  parsePrintExpTelemetry,
+  normalizeSpeedMode,
+  normalizeDirectionMode,
+  parsePrintTimeToSeconds,
+};

@@ -34,12 +34,14 @@ const {
 const SUPERADMIN_DEVICE_IDS = new Set(['6125555e-80f3-4975-a6e4-b6e858f7d6d7']);
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
+const { createPrintTimeLearner } = require('./print-time-learner');
 const { exportDailyReport } = require('./report-exporter');
 const { readRecentRipDiskLogsAsync } = require('./rip-log-reader');
 const {
   matchPrnFilesToArts,
   computeMaterialWasteReport,
   extractCriticalRipAlerts,
+  buildRipOrderSyncProposals,
 } = require('./rip-intelligence');
 const {
   ALL_ASSIGNABLE_LETTERS,
@@ -1521,6 +1523,46 @@ function bootstrap() {
   }
 
   const healthTelemetry = createHealthTelemetryTracker();
+  let printTimeLearnerInstance = null;
+
+  function getPrintTimeLearner() {
+    if (printTimeLearnerInstance) return printTimeLearnerInstance;
+    const modelPath = path.join(app.getPath('userData'), 'print-time-model.json');
+    printTimeLearnerInstance = createPrintTimeLearner({
+      storagePath: modelPath,
+      onSessionCompleted: async (session) => {
+        appendLog(
+          'info',
+          `Sesión de impresión registrada (${session.materialCode} · ${session.speedMode}/${session.directionMode}): ${session.elapsedSeconds}s`
+            + (session.effectiveSqmPerHour ? ` (${session.effectiveSqmPerHour} m²/h)` : '')
+        );
+        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+          await supabaseClient.from('fleet_print_sessions').insert({
+            organization_id: config.organizationId,
+            branch_id: config.branchId,
+            device_id: isUuid(config.deviceId) ? config.deviceId : null,
+            printer_id: session.printerId,
+            printer_name: session.printerName,
+            job_file: session.jobFile,
+            order_code: session.orderCode,
+            material_code: session.materialCode,
+            speed_mode: session.speedMode,
+            direction_mode: session.directionMode,
+            width_cm: session.widthCm,
+            height_cm: session.heightCm,
+            total_sqm: session.totalSqm,
+            elapsed_seconds: session.elapsedSeconds,
+            estimated_seconds: session.estimatedSeconds,
+            effective_sqm_per_hour: session.effectiveSqmPerHour,
+            rip_program: session.ripProgram,
+            started_at: session.startedAt,
+            completed_at: session.completedAt,
+          });
+        }
+      },
+    });
+    return printTimeLearnerInstance;
+  }
 
   function writeCrashLog(kind, err) {
     healthTelemetry.recordCrash(kind, err);
@@ -2730,6 +2772,7 @@ function bootstrap() {
       hardwareAuditHistory: Array.isArray(hardwareAuditHistory) ? structuredCloneSafe(hardwareAuditHistory.slice(0, 30)) : [],
       teamDirectory: VISUAL_CORP_TEAM,
       healthTelemetry: healthTelemetry.getSummary(),
+      printTimeLearnerStats: getPrintTimeLearner().getStats(),
       updateStatus: structuredCloneSafe(updateStatus),
       ripPresets: RIP_PRESETS,
       pcUsageRoles: PC_USAGE_ROLES,
@@ -5865,9 +5908,10 @@ function bootstrap() {
               appendLog('warn', `No se pudo guardar la observación de impresión: ${error.message}`);
             }
           }
-          const progressPercent = isPrintExp && typeof printExpDetails?.printProgress?.value === 'number'
+          const rawPct = isPrintExp && typeof printExpDetails?.printProgress?.value === 'number'
             ? printExpDetails.printProgress.value
             : (typeof res.progressPercent === 'number' ? res.progressPercent : null);
+          const progressPercent = rawPct !== null && Number.isFinite(rawPct) ? Math.round(rawPct * 10) / 10 : null;
           let etaMinutes = null;
           if (progressPercent !== null && progressPercent > 0 && progressPercent < 100) {
             const nowMs = Date.now();
@@ -5897,10 +5941,36 @@ function bootstrap() {
           const resolvedStatusText = resolvedStatusHint === 'printing' && (!res.detectedStatusText || res.detectedStatusText === 'Listo')
             ? `Imprimiendo ${progressPercent}%`
             : (res.detectedStatusText || 'Listo');
+
+          const activeJobName = res.activeJobTitle || res.windowTitle || '';
+          const parsedJob = parseArtFilename(activeJobName);
+          const jobWcm = printExpDetails?.jobSize?.widthCm || parsedJob?.widthCm || null;
+          const jobHcm = printExpDetails?.jobSize?.heightCm || parsedJob?.heightCm || null;
+          const printTimeEstimate = getPrintTimeLearner().observeLivePrint({
+            printerId: observationTarget.printerId || String(config.printerId || 'local'),
+            printerName: String(config.printerName || config.deviceName || 'Impresora Local'),
+            jobFile: activeJobName || null,
+            orderCode: parsedJob?.orderCode || extractOrderCodeFromFilename(activeJobName) || null,
+            materialCode: parsedJob?.materialCode || config.loadedRoll?.materialCode || 'OTRO',
+            speedMode: printExpDetails?.printSpeed?.value || null,
+            directionMode: printExpDetails?.printDirect?.value || null,
+            widthCm: jobWcm,
+            heightCm: jobHcm,
+            totalSqm: parsedJob?.totalSqm || (jobWcm && jobHcm ? (jobWcm * jobHcm) / 10000 : null),
+            progressPercent,
+            statusHint: resolvedStatusHint,
+            printTimeRaw: printExpDetails?.printTime?.value || null,
+            ripProgram: config.targetProfile?.label || res.processName || null,
+          });
+          if (typeof printTimeEstimate?.etaMinutes === 'number') {
+            etaMinutes = printTimeEstimate.etaMinutes;
+          }
+
           winTele = {
             windowTitle: res.windowTitle || null,
             processName: res.processName || null,
             printExpDetails,
+            printTimeEstimate,
             activeJobTitle: res.activeJobTitle || res.windowTitle || null,
             detectedStatusText: resolvedStatusText,
             progressPercent,
@@ -13880,6 +13950,118 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:get-rip-order-sync-proposals', async () => {
+      try {
+        const intel = await getCachedRipIntelligenceAsync({ force: false }).catch(() => ({ ripDiskLogs: { prnFiles: [] }, alerts: [] }));
+        const prnFiles = Array.isArray(intel?.ripDiskLogs?.prnFiles) ? intel.ripDiskLogs.prnFiles : [];
+        const rawArtSnap = artQueueService ? await artQueueService.getSnapshot().catch(() => ({ items: [] })) : { items: [] };
+        const artItems = Array.isArray(rawArtSnap?.items) ? rawArtSnap.items : [];
+        const matched = matchPrnFilesToArts(artItems, prnFiles);
+
+        let posOrders = [];
+        let workJobs = [];
+        if (supabaseClient && isUuid(config.organizationId)) {
+          const safeRpc = async (fn, params) => {
+            try {
+              return await supabaseClient.rpc(fn, params);
+            } catch {
+              return { data: null };
+            }
+          };
+          const [posRes, woRes] = await Promise.all([
+            safeRpc('get_pos_recent_orders_for_bridge', {
+              p_organization_id: config.organizationId,
+              p_branch_id: isUuid(config.branchId) ? config.branchId : null,
+              p_limit: 40,
+            }),
+            isUuid(config.branchId)
+              ? safeRpc('get_bridge_work_orders', {
+                  p_organization_id: config.organizationId,
+                  p_branch_id: config.branchId,
+                  p_area_code: 'IMPRESION',
+                  p_limit: 60,
+                })
+              : Promise.resolve({ data: null }),
+          ]);
+          posOrders = Array.isArray(posRes?.data?.orders) ? posRes.data.orders : [];
+          workJobs = Array.isArray(woRes?.data?.jobs) ? woRes.data.jobs : [];
+        }
+
+        const workByCode = new Map();
+        for (const j of workJobs) {
+          const code = String(j?.sale_code || j?.order_code || '').trim().toUpperCase();
+          if (code && !workByCode.has(code)) workByCode.set(code, j);
+        }
+
+        const proposals = buildRipOrderSyncProposals({
+          prnMatches: matched,
+          artItems,
+          posOrders: posOrders.map((o) => ({
+            ...o,
+            order_code: o.order_code || o.sale_code,
+          })),
+        }).map((p) => {
+          const wo = p.orderCode ? workByCode.get(String(p.orderCode).toUpperCase()) : null;
+          return {
+            ...p,
+            stepId: wo?.step_id || null,
+            stepStatus: wo?.step_status || null,
+            customerName: wo?.customer_name || p.orderCode || '',
+          };
+        });
+
+        const wasteReport = computeMaterialWasteReport(artItems, posOrders);
+        return {
+          ok: true,
+          proposals,
+          wasteReport,
+          alerts: Array.isArray(intel?.alerts) ? intel.alerts : [],
+          learnerStats: getPrintTimeLearner().getStats(),
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          message: error?.message || 'No se pudo cruzar RIP con órdenes.',
+          proposals: [],
+          learnerStats: getPrintTimeLearner().getStats(),
+        };
+      }
+    });
+
+    ipcMain.handle('bridge:apply-rip-order-sync', async (_event, payload = {}) => {
+      try {
+        const stepId = String(payload?.stepId || '').trim();
+        const orderCode = String(payload?.orderCode || '').trim();
+        const prnFileName = String(payload?.prnFileName || '').trim();
+        const estimatedM2 = Number(payload?.estimatedM2 || 0);
+        if (supabaseClient && isUuid(stepId)) {
+          const note = `Confirmado desde RIP (${prnFileName || 'PRN'} · ${estimatedM2.toFixed(2)} m²)`;
+          const { data, error } = await supabaseClient.rpc('update_bridge_work_order_step', {
+            p_step_id: stepId,
+            p_status: 'completed',
+            p_note: note,
+          });
+          if (error) {
+            return { ok: false, message: error.message || 'No se pudo actualizar la orden en Suite.' };
+          }
+          recordAudit({
+            action: 'rip_order_sync',
+            source: 'rip-intelligence',
+            ok: true,
+            message: `${orderCode || stepId} marcado como impreso (${prnFileName})`,
+          });
+          emitState();
+          return { ok: true, result: data || { ok: true }, message: `Orden ${orderCode || ''} actualizada a Impreso.` };
+        }
+        return {
+          ok: false,
+          message: 'Esta orden no tiene una sub-orden de Impresión abierta en Suite todavía.',
+        };
+      } catch (error) {
+        return { ok: false, message: error?.message || 'Error sincronizando orden.' };
+      }
+    });
+
     ipcMain.handle('bridge:print-pos-ticket-silent', async (_event, order = {}) => {
       try {
         const saleCode = String(order?.sale_code || order?.order_code || '').trim();
@@ -14678,6 +14860,17 @@ function bootstrap() {
       } catch {
         ripAlertSummary = [];
       }
+      let dailyPrintedSqm = 0;
+      try {
+        const snap = artQueueService ? await artQueueService.getSnapshot() : null;
+        if (snap && Array.isArray(snap.items)) {
+          const todayKey = snap.todayKey || getArtQueueDateKey();
+          const printedToday = snap.items.filter((i) => (i.status === 'printed' || i.sentToRip) && (!i.queueDate || i.queueDate === todayKey));
+          dailyPrintedSqm = computeMaterialWasteReport(printedToday, []).totalPrintedSqm;
+        }
+      } catch {
+        dailyPrintedSqm = 0;
+      }
       const metrics = getLiveSystemMetrics();
       const firstLan = Array.isArray(network?.lanIps) && network.lanIps[0] ? network.lanIps[0].address : null;
       const clampPct = (val) => Math.min(100, Math.max(0, Math.round(Number(val || 0))));
@@ -14705,6 +14898,17 @@ function bootstrap() {
         gateway_token: String(config.remoteGatewayToken || '').trim() || null,
         pc_explorer_allowed: config.allowRemotePcExplorer !== false,
         rip_alert_summary: ripAlertSummary,
+        rip_alerts_count: ripAlertSummary.length,
+        health_summary: healthTelemetry.getSummary(),
+        daily_printed_sqm: Number((dailyPrintedSqm || 0).toFixed(2)),
+        active_print_eta_seconds: Number.isFinite(Number(telemetryData?.printTimeEstimate?.etaSeconds))
+          ? Math.max(0, Math.round(Number(telemetryData.printTimeEstimate.etaSeconds)))
+          : null,
+        active_print_elapsed_seconds: Number.isFinite(Number(telemetryData?.printTimeEstimate?.elapsedSeconds))
+          ? Math.max(0, Math.round(Number(telemetryData.printTimeEstimate.elapsedSeconds)))
+          : null,
+        active_print_speed_mode: telemetryData?.printTimeEstimate?.speedMode || null,
+        active_print_direction: telemetryData?.printTimeEstimate?.directionMode || null,
         mounted_drives: activeMappings.slice(0, 24).map((m) => ({
           letter: m.letter,
           uncPath: m.uncPath,

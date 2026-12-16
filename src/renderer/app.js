@@ -271,6 +271,12 @@
     dailyPrintCurrentFile: document.getElementById('dailyPrintCurrentFile'),
     dailyPrintCurrentStatus: document.getElementById('dailyPrintCurrentStatus'),
     dailyPrintCurrentProgress: document.getElementById('dailyPrintCurrentProgress'),
+    dailyPrintElapsedTime: document.getElementById('dailyPrintElapsedTime'),
+    dailyPrintEtaRemaining: document.getElementById('dailyPrintEtaRemaining'),
+    dailyPrintSpeedRate: document.getElementById('dailyPrintSpeedRate'),
+    dailyPrintLearnedBadge: document.getElementById('dailyPrintLearnedBadge'),
+    ripOrderSyncRefreshBtn: document.getElementById('ripOrderSyncRefreshBtn'),
+    ripOrderSyncList: document.getElementById('ripOrderSyncList'),
     dailyPrintCurrentTime: document.getElementById('dailyPrintCurrentTime'),
     dailyPrintSize: document.getElementById('dailyPrintSize'),
     dailyPrintDuration: document.getElementById('dailyPrintDuration'),
@@ -1707,6 +1713,29 @@
     els.dailyPrintDirection.textContent = details.printDirect?.value || 'No disponible';
     els.dailyPrintMargin.textContent = details.xMargin ? `${details.xMargin.value} ${details.xMargin.unit}` : 'No disponible';
     els.dailyPrintCurrentTime.textContent = observedDate(tele.capturedAt);
+
+    const pte = tele.printTimeEstimate || {};
+    if (els.dailyPrintElapsedTime) {
+      els.dailyPrintElapsedTime.textContent = pte.elapsedText || '--';
+    }
+    if (els.dailyPrintEtaRemaining) {
+      els.dailyPrintEtaRemaining.textContent = pte.etaText
+        ? (pte.paused ? `${pte.etaText} (Pausado)` : pte.etaText)
+        : (tele.etaMinutes ? `~${tele.etaMinutes} min` : '--');
+    }
+    if (els.dailyPrintSpeedRate) {
+      els.dailyPrintSpeedRate.textContent = pte.sqmPerHour
+        ? `${Number(pte.sqmPerHour).toFixed(1)} m²/h (${pte.materialCode || 'OTRO'} · ${pte.speedMode || 'normal'}/${pte.directionMode || 'bidirect'})`
+        : '--';
+    }
+    if (els.dailyPrintLearnedBadge) {
+      const totalTrained = Number(state?.printTimeLearnerStats?.totalSessions || 0);
+      const samplesHere = Number(pte.learnedSamples || 0);
+      els.dailyPrintLearnedBadge.textContent = samplesHere > 0
+        ? `Modelo IA: ${totalTrained} sesiones (${samplesHere} en este combo)`
+        : `Modelo IA: ${totalTrained} sesiones`;
+      els.dailyPrintLearnedBadge.className = totalTrained > 0 ? 'pill pill-cyan' : 'pill pill-neutral';
+    }
   }
 
   let dailyPrintContext = null;
@@ -1977,6 +2006,7 @@
       renderRipDiskLogs(result.ripDiskLogs);
       renderRipCriticalAlerts(result.ripAlerts);
       renderRipWasteAudit(result.wasteReport);
+      void refreshRipOrderSyncProposals();
       const totalCount = result.entries.length + qEntries.length;
       els.dailyPrintMessage.textContent = totalCount
         ? `${result.entries.length} observación(es) RIP · ${qEntries.length} arte(s) detectado(s) hoy.`
@@ -3228,6 +3258,73 @@
         if (result?.state) renderState(result.state);
       } catch { /* Keep the last observed telemetry visible. */ }
       await refreshDailyPrintLog();
+    });
+    async function refreshRipOrderSyncProposals() {
+      if (!els.ripOrderSyncList || typeof window.letopBridge?.getRipOrderSyncProposals !== 'function') return;
+      if (els.ripOrderSyncRefreshBtn) els.ripOrderSyncRefreshBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.getRipOrderSyncProposals();
+        const proposals = Array.isArray(res?.proposals) ? res.proposals : [];
+        if (!proposals.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-box';
+          empty.textContent = 'Sin cruces automáticos pendientes entre .prn del RIP y órdenes abiertas.';
+          els.ripOrderSyncList.replaceChildren(empty);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const p of proposals) {
+          const row = document.createElement('div');
+          row.className = 'rip-waste-repeat-row';
+          const info = document.createElement('div');
+          const title = document.createElement('strong');
+          title.textContent = `${p.orderCode || p.customerName || 'Orden'} · ${p.artFileName || p.prnFileName}`;
+          const meta = document.createElement('div');
+          meta.className = 'meta-muted';
+          meta.textContent = `PRN: ${p.prnFileName} · ${p.materialCode || 'OTRO'} · ${Number(p.estimatedM2 || 0).toFixed(2)} m² · Confianza ${Math.round((p.confidence || 0) * 100)}%`;
+          info.append(title, meta);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = p.stepId ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
+          btn.textContent = p.stepId ? 'Marcar Impreso' : 'Sin sub-orden abierta';
+          btn.disabled = !p.stepId;
+          if (p.stepId) {
+            btn.addEventListener('click', async () => {
+              btn.disabled = true;
+              btn.textContent = 'Actualizando…';
+              try {
+                const applyRes = await window.letopBridge.applyRipOrderSync({
+                  stepId: p.stepId,
+                  orderCode: p.orderCode,
+                  prnFileName: p.prnFileName,
+                  estimatedM2: p.estimatedM2,
+                });
+                if (applyRes?.ok) {
+                  showToast(applyRes.message || 'Orden marcada como Impreso.', 'success');
+                  await refreshRipOrderSyncProposals();
+                } else {
+                  btn.disabled = false;
+                  btn.textContent = 'Marcar Impreso';
+                  showToast(applyRes?.message || 'No se pudo actualizar la orden.', 'error');
+                }
+              } catch (err) {
+                btn.disabled = false;
+                btn.textContent = 'Marcar Impreso';
+                showToast(err?.message || 'Error aplicando cruce.', 'error');
+              }
+            });
+          }
+          row.append(info, btn);
+          frag.appendChild(row);
+        }
+        els.ripOrderSyncList.replaceChildren(frag);
+      } finally {
+        if (els.ripOrderSyncRefreshBtn) els.ripOrderSyncRefreshBtn.disabled = false;
+      }
+    }
+    els.ripOrderSyncRefreshBtn?.addEventListener('click', () => {
+      void refreshRipOrderSyncProposals();
     });
     els.dailyExportPdfBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('pdf', 'daily_print'); });
     els.dailyExportPngBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('png', 'daily_print'); });

@@ -1468,6 +1468,7 @@ function Extract-TelemetryMetrics {
   $seenMeters = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
   $progressPercent = $null
+  $progressIsExplicit = $false
   $statusHint = "idle"
   $detectedStatusText = $null
   $activeJobTitle = $null
@@ -1527,9 +1528,9 @@ function Extract-TelemetryMetrics {
       $v = [int]$Matches[1]; if ($v -ge 0 -and $v -le 100) { $inkBreakdown["W"] = $v }
     }
 
-    # Progress percent (custom progressRegex takes precedence, otherwise default)
-    if ($null -eq $progressPercent) {
-      if ($null -ne $progressRx) {
+    # Progress percent (custom progressRegex or explicit progress label takes precedence over generic %)
+    if ($null -ne $progressRx) {
+      if ($null -eq $progressPercent) {
         try {
           $pm = $progressRx.Match($t)
           if ($pm.Success) {
@@ -1537,14 +1538,33 @@ function Extract-TelemetryMetrics {
             $rawNum = ($rawNum -replace '[^0-9.,]', '') -replace ',', '.'
             $parsed = 0.0
             if ([double]::TryParse($rawNum, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
-              $iv = [int][Math]::Round($parsed)
-              if ($iv -ge 0 -and $iv -le 100) { $progressPercent = $iv }
+              $rv = [Math]::Round($parsed, 1)
+              if ($rv -ge 0 -and $rv -le 100) {
+                $progressPercent = $rv
+                $progressIsExplicit = $true
+              }
             }
           }
         } catch { }
-      } elseif ($t -match '(\d{1,3})\s*%' -and -not ($t -match '(?i)\b(cyan|magenta|yellow|black|white|ink|tinta)\b')) {
-        $val = [int]$Matches[1]
-        if ($val -ge 0 -and $val -le 100) { $progressPercent = $val }
+      }
+    } elseif (-not $progressIsExplicit) {
+      if ($t -match '(?i)(?:Print\s*Progress|Progreso|Progress|Imprimiendo|Printing|Completed|Completado)\s*[:=\-]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*%') {
+        $rawNum = ($Matches[1] -replace ',', '.')
+        $parsed = 0.0
+        if ([double]::TryParse($rawNum, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
+          $rv = [Math]::Round($parsed, 1)
+          if ($rv -ge 0 -and $rv -le 100) {
+            $progressPercent = $rv
+            $progressIsExplicit = $true
+          }
+        }
+      } elseif ($null -eq $progressPercent -and $t -match '(\d{1,3}(?:[.,]\d{1,2})?)\s*%' -and -not ($t -match '(?i)\b(cyan|magenta|yellow|black|white|ink|tinta|zoom|scale|escala|cpu|ram|mem|memory|memoria|disk|disco|opacity|opacidad)\b')) {
+        $rawNum = ($Matches[1] -replace ',', '.')
+        $parsed = 0.0
+        if ([double]::TryParse($rawNum, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
+          $rv = [Math]::Round($parsed, 1)
+          if ($rv -ge 0 -and $rv -le 100) { $progressPercent = $rv }
+        }
       }
     }
 
