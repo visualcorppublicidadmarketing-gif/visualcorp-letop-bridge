@@ -2630,6 +2630,111 @@ code {
   border-color: rgba(16, 185, 129, 0.35);
 }
 
+.art-card.is-printing,
+.art-icon-tile.is-printing {
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 8px 22px rgba(14, 165, 233, 0.16);
+}
+
+.art-live-print-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  min-width: 0;
+}
+
+.art-live-print-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.art-live-print-badge {
+  color: #7dd3fc;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-live-print-pct {
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.art-live-print-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.art-live-print-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #06b6d4, #38bdf8, #818cf8);
+  transition: width 260ms ease;
+}
+
+.art-live-print-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.art-tag-pill.is-printing {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(56, 189, 248, 0.52);
+  color: #7dd3fc;
+}
+
+.art-tag-pill.is-forecast {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.34);
+  color: #c7d2fe;
+}
+
+.art-ink-estimate {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  min-width: 0;
+}
+
+.art-ink-bar {
+  display: flex;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.art-ink-seg.is-c { background: #06b6d4; }
+.art-ink-seg.is-m { background: #ec4899; }
+.art-ink-seg.is-y { background: #facc15; }
+.art-ink-seg.is-k { background: #64748b; }
+
+.art-ink-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .art-thumb-btn {
   position: relative;
   width: 100%;

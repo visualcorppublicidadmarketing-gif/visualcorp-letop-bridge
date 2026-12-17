@@ -22,7 +22,8 @@ const {
   normalizeDirectionMode,
   parsePrintTimeToSeconds,
 } = require('../src/printexp-parser');
-const { createPrintTimeLearner, defaultPriorSqmPerHour } = require('../src/print-time-learner');
+const { createPrintTimeLearner, defaultPriorSqmPerHour, normalizeJobNameForMatch } = require('../src/print-time-learner');
+const { estimateCmykInkFromRgbBuffer, rgbToCmykGcr } = require('../src/ink-estimator');
 const {
   normalizeDriveLetter,
   findAvailableDriveLetter,
@@ -1174,4 +1175,85 @@ test('v2.36.0 Karla non-printer station classification, Art Queue hysteresis/nam
     await gw.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('v2.37.0 live print indicator in Art Queue, fleet print-time hydration & CMYK thumbnail ink estimator', () => {
+  // 1. Job name normalization matches PrintExp (.prt) <-> Art Queue (.tif)
+  assert.equal(
+    normalizeJobNameForMatch('ec dusal 400x250 marketing.prt'),
+    normalizeJobNameForMatch('ec dusal 400x250 marketing.tif')
+  );
+
+  // 2. Ink estimator physics & GCR conversion
+  const white = Buffer.from([255, 255, 255, 255, 255, 255]);
+  const whiteEst = estimateCmykInkFromRgbBuffer(white, 2, { totalSqm: 10, materialCode: 'EC' });
+  assert.equal(whiteEst.totalMl, 0);
+  assert.equal(whiteEst.totalCoveragePct, 0);
+
+  const red = Buffer.from([255, 0, 0]);
+  const redCmyk = rgbToCmykGcr(255, 0, 0);
+  assert.equal(redCmyk.c, 0);
+  assert.equal(redCmyk.m, 1);
+  assert.equal(redCmyk.y, 1);
+
+  const ecEst = estimateCmykInkFromRgbBuffer(red, 1, { totalSqm: 10, materialCode: 'EC' });
+  const blEst = estimateCmykInkFromRgbBuffer(red, 1, { totalSqm: 10, materialCode: 'BL' });
+  assert.ok(ecEst.totalMl > 0 && blEst.totalMl > ecEst.totalMl, 'Backlit (BL) debe consumir más ml que Lona económica (EC)');
+  assert.equal(ecEst.cPct, 0);
+  assert.ok(ecEst.mPct === 100 && ecEst.yPct === 100);
+
+  const blackCmyk = rgbToCmykGcr(0, 0, 0);
+  assert.equal(blackCmyk.k, 1);
+
+  // 3. Learner hydration from fleet_print_sessions + art forecast
+  const learner = createPrintTimeLearner();
+  const baseFc = learner.estimateArtDuration({ materialCode: 'EC', totalSqm: 10 });
+  assert.ok(baseFc && baseFc.estimatedSeconds > 0 && baseFc.estimatedText);
+
+  const hyd1 = learner.hydrateFromFleetSessions([
+    {
+      id: 's1',
+      printer_id: 'galaxy-320',
+      printer_name: 'Galaxy 320cm',
+      job_file: 'ec dusal 400x250 marketing.prt',
+      material_code: 'EC',
+      speed_mode: 'normal',
+      direction_mode: 'bidirect',
+      total_sqm: 10,
+      elapsed_seconds: 1800,
+      effective_sqm_per_hour: 20,
+      completed_at: '2026-12-17T14:00:00.000Z',
+    },
+  ]);
+  assert.equal(hyd1.added, 1);
+  const hydDup = learner.hydrateFromFleetSessions([
+    {
+      id: 's1',
+      printer_id: 'galaxy-320',
+      printer_name: 'Galaxy 320cm',
+      job_file: 'ec dusal 400x250 marketing.prt',
+      material_code: 'EC',
+      speed_mode: 'normal',
+      direction_mode: 'bidirect',
+      total_sqm: 10,
+      elapsed_seconds: 1800,
+      effective_sqm_per_hour: 20,
+      completed_at: '2026-12-17T14:00:00.000Z',
+    },
+  ]);
+  assert.equal(hydDup.added, 0, 'Hydration must be idempotent');
+  const learnedFc = learner.estimateArtDuration({ materialCode: 'EC', totalSqm: 10, printerId: 'galaxy-320' });
+  assert.equal(learnedFc.learnedSamples, 1);
+  assert.equal(learnedFc.sqmPerHour, 20);
+
+  // 4. End-to-end wiring checks
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const workerSrc = fs.readFileSync(path.join(ROOT, 'src', 'art-queue-worker.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(mainSrc, /findMatchingLivePrinter/);
+  assert.match(mainSrc, /refreshFleetPrintSessionsCacheAsync/);
+  assert.match(mainSrc, /actualPrintDuration/);
+  assert.match(workerSrc, /estimateCmykInkFromImageFile/);
+  assert.match(appSrc, /buildArtLivePrintBox/);
+  assert.match(appSrc, /estimateInkFromLoadedImg/);
 });

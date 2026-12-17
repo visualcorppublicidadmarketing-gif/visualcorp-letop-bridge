@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
+const { estimateCmykInkFromImageFile } = require('./ink-estimator');
 
 const WORKER_PERFORMANCE_PROFILES = Object.freeze({
   eco: {
@@ -1885,6 +1886,16 @@ function createArtQueueService({
       if (existing) {
         item.localThumbPath = existing.path;
         item.status = 'ready';
+        if (!item.tiffMeta?.inkEstimate) {
+          const inkEst = await estimateCmykInkFromImageFile(existing.path, {
+            totalSqm: item.totalSqm,
+            materialCode: item.materialCode,
+            sharpInstance: getSharp(),
+          }).catch(() => null);
+          if (inkEst) {
+            item.tiffMeta = { ...(item.tiffMeta || {}), inkEstimate: inkEst };
+          }
+        }
         continue;
       }
       const outPath = path.join(dir, `${item.fileKey}.webp`);
@@ -1893,6 +1904,14 @@ function createArtQueueService({
         item.localThumbPath = res.path;
         item.status = 'ready';
         item.workerHostname = item.sourceHostname;
+        const inkEst = await estimateCmykInkFromImageFile(res.path, {
+          totalSqm: item.totalSqm,
+          materialCode: item.materialCode,
+          sharpInstance: getSharp(),
+        }).catch(() => null);
+        if (inkEst) {
+          item.tiffMeta = { ...(item.tiffMeta || {}), inkEstimate: inkEst };
+        }
       } else if (res.skipped) {
         item.status = 'ready';
       } else {
@@ -2003,10 +2022,19 @@ function createArtQueueService({
       let uploadedPath = null;
       let thumbBytes = null;
       let uploadErrorMsg = '';
+      let computedInkEstimate = null;
       if (thumbRes.ok && thumbRes.path && (await pathExistsAsync(thumbRes.path))) {
+        computedInkEstimate = await estimateCmykInkFromImageFile(thumbRes.path, {
+          totalSqm: job.total_sqm,
+          materialCode: job.material_code,
+          sharpInstance: sharp,
+        }).catch(() => null);
         const localMatch = localItemsByKey.get(job.file_key);
         if (localMatch) {
           localMatch.localThumbPath = thumbRes.path;
+          if (computedInkEstimate) {
+            localMatch.tiffMeta = { ...(localMatch.tiffMeta || {}), inkEstimate: computedInkEstimate };
+          }
         }
         const uploadExt = path.extname(thumbRes.path).toLowerCase() || '.webp';
         const contentType = thumbRes.contentType || (uploadExt === '.png' ? 'image/png' : uploadExt === '.jpg' ? 'image/jpeg' : 'image/webp');
@@ -2040,12 +2068,17 @@ function createArtQueueService({
         ? ''
         : String(uploadErrorMsg || thumbRes.reason || 'Error generando miniatura').slice(0, 220);
 
+      const nextTiffMeta = computedInkEstimate
+        ? { ...(job.tiff_meta && typeof job.tiff_meta === 'object' ? job.tiff_meta : {}), inkEstimate: computedInkEstimate }
+        : undefined;
+
       await sb
         .from('fleet_art_queue')
         .update({
           status: finalStatus,
           thumb_path: uploadedPath || job.thumb_path || null,
           thumb_size_bytes: thumbBytes,
+          ...(nextTiffMeta ? { tiff_meta: nextTiffMeta } : {}),
           lease_expires_at: shouldRetryLater ? null : job.lease_expires_at,
           last_error: errorText,
           processed_at: new Date().toISOString(),

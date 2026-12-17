@@ -6194,9 +6194,18 @@
       });
     }
     if (typeof window.letopBridge.onFleetPresenceUpdate === 'function') {
+      let lastArtPresenceRefreshAt = 0;
       window.letopBridge.onFleetPresenceUpdate(() => {
         if (activeView === 'fleet-tower') {
           void refreshFleetTower();
+        } else if (activeView === 'art-queue' && activeArtScope !== 'explorer' && typeof window.letopBridge?.getArtQueue === 'function') {
+          const now = Date.now();
+          if (now - lastArtPresenceRefreshAt >= 4500) {
+            lastArtPresenceRefreshAt = now;
+            void window.letopBridge.getArtQueue().then((snap) => {
+              if (snap && snap.items) renderArtQueueView(snap);
+            }).catch(() => {});
+          }
         }
       });
     }
@@ -6742,7 +6751,188 @@
     if (values.includes(prev)) selectEl.value = prev;
   }
 
-  function buildArtThumbButton(item, compact = false) {
+  const INK_BASE_RATE_ML_SQM = Object.freeze({
+    EC: 9.0,
+    LC: 10.5,
+    LT: 12.5,
+    BL: 14.5,
+    VN: 11.5,
+    VM: 10.5,
+    TL: 11.0,
+    DTF: 15.0,
+    SUB: 9.5,
+    OTRO: 10.5,
+  });
+  const artInkCanvasCache = new Map();
+  let sharedInkCanvas = null;
+  let sharedInkCtx = null;
+
+  function resolveArtInkMaterialCode(raw) {
+    const s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+    for (const key of ['VN', 'VM', 'EC', 'LC', 'LT', 'BL', 'TL', 'DTF', 'SUB']) {
+      if (s.startsWith(key)) return key;
+    }
+    return 'OTRO';
+  }
+
+  function resolveArtInkEstimate(item) {
+    if (item?.tiffMeta?.inkEstimate && Number.isFinite(Number(item.tiffMeta.inkEstimate.mlPerSqm))) {
+      return item.tiffMeta.inkEstimate;
+    }
+    const key = String(item?.fileKey || item?.id || item?.fileName || '').trim();
+    return key ? (artInkCanvasCache.get(key) || null) : null;
+  }
+
+  function estimateInkFromLoadedImg(imgEl, item) {
+    const existing = resolveArtInkEstimate(item);
+    if (existing) return existing;
+    const key = String(item?.fileKey || item?.id || item?.fileName || '').trim();
+    try {
+      if (!sharedInkCanvas) {
+        sharedInkCanvas = document.createElement('canvas');
+        sharedInkCanvas.width = 32;
+        sharedInkCanvas.height = 32;
+        sharedInkCtx = sharedInkCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (!sharedInkCtx) return null;
+      sharedInkCtx.clearRect(0, 0, 32, 32);
+      sharedInkCtx.drawImage(imgEl, 0, 0, 32, 32);
+      const imgData = sharedInkCtx.getImageData(0, 0, 32, 32).data;
+      const totalPixels = 32 * 32;
+      let sumC = 0;
+      let sumM = 0;
+      let sumY = 0;
+      let sumK = 0;
+      const gcr = 0.72;
+      for (let i = 0; i < imgData.length; i += 4) {
+        const nr = imgData[i] / 255;
+        const ng = imgData[i + 1] / 255;
+        const nb = imgData[i + 2] / 255;
+        const kRaw = 1 - Math.max(nr, ng, nb);
+        if (kRaw >= 0.999) {
+          sumK += 1;
+          continue;
+        }
+        const c0 = 1 - nr;
+        const m0 = 1 - ng;
+        const y0 = 1 - nb;
+        const k = Math.max(0, Math.min(1, Math.min(c0, m0, y0) * gcr));
+        sumC += Math.max(0, c0 - k);
+        sumM += Math.max(0, m0 - k);
+        sumY += Math.max(0, y0 - k);
+        sumK += k;
+      }
+      const cPct = Number(((sumC / totalPixels) * 100).toFixed(1));
+      const mPct = Number(((sumM / totalPixels) * 100).toFixed(1));
+      const yPct = Number(((sumY / totalPixels) * 100).toFixed(1));
+      const kPct = Number(((sumK / totalPixels) * 100).toFixed(1));
+      const totalCoveragePct = Number((cPct + mPct + yPct + kPct).toFixed(1));
+      const matCode = resolveArtInkMaterialCode(item?.materialCode);
+      const baseRate = INK_BASE_RATE_ML_SQM[matCode] || INK_BASE_RATE_ML_SQM.OTRO;
+      const mlPerSqm = Number(((totalCoveragePct / 100) * baseRate).toFixed(2));
+      const sqm = Math.max(0, Number(item?.totalSqm) || 0);
+      const totalMl = Number((mlPerSqm * sqm).toFixed(1));
+      const result = {
+        materialCode: matCode,
+        cPct,
+        mPct,
+        yPct,
+        kPct,
+        totalCoveragePct,
+        mlPerSqm,
+        totalSqm: Number(sqm.toFixed(4)),
+        totalMl,
+        source: 'canvas_gcr',
+      };
+      if (key) {
+        if (artInkCanvasCache.size >= 300) {
+          const oldest = artInkCanvasCache.keys().next().value;
+          if (oldest) artInkCanvasCache.delete(oldest);
+        }
+        artInkCanvasCache.set(key, result);
+      }
+      return result;
+    } catch {
+      return null;
+    }
+  }
+
+  function renderInkEstimateContent(box, ink) {
+    if (!box || !ink) return;
+    const sum = Math.max(0.1, Number(ink.cPct || 0) + Number(ink.mPct || 0) + Number(ink.yPct || 0) + Number(ink.kPct || 0));
+    const bar = document.createElement('div');
+    bar.className = 'art-ink-bar';
+    for (const [cls, val] of [
+      ['is-c', ink.cPct],
+      ['is-m', ink.mPct],
+      ['is-y', ink.yPct],
+      ['is-k', ink.kPct],
+    ]) {
+      if (!(val > 0)) continue;
+      const seg = document.createElement('span');
+      seg.className = `art-ink-seg ${cls}`;
+      seg.style.width = `${((val / sum) * 100).toFixed(1)}%`;
+      bar.appendChild(seg);
+    }
+    const label = document.createElement('div');
+    label.className = 'art-ink-meta';
+    const volText = Number(ink.totalSqm) > 0 && Number(ink.totalMl) > 0
+      ? `💧 ~${ink.totalMl} ml (${ink.mlPerSqm} ml/m²)`
+      : `💧 ${ink.mlPerSqm} ml/m²`;
+    label.textContent = `${volText} · C${ink.cPct}% M${ink.mPct}% Y${ink.yPct}% K${ink.kPct}%`;
+    box.title = `Consumo estimado eco-solvente (${ink.materialCode || 'OTRO'} · cobertura total ${ink.totalCoveragePct}%). Fórmula inicial ajustable con datos reales del taller.`;
+    box.replaceChildren(bar, label);
+    box.classList.remove('hidden');
+  }
+
+  function buildArtInkBox(item) {
+    const box = document.createElement('div');
+    box.className = 'art-ink-estimate hidden';
+    const cached = resolveArtInkEstimate(item);
+    if (cached) {
+      renderInkEstimateContent(box, cached);
+    }
+    return box;
+  }
+
+  function buildArtLivePrintBox(item) {
+    const lp = item?.livePrint;
+    if (!lp || item?.status === 'printed') return null;
+    const box = document.createElement('div');
+    box.className = 'art-live-print-box';
+
+    const head = document.createElement('div');
+    head.className = 'art-live-print-head';
+    const badge = document.createElement('span');
+    badge.className = 'art-live-print-badge';
+    badge.textContent = `🖨 Imprimiendo en ${lp.printerName || 'Impresora'}`;
+    const pct = document.createElement('strong');
+    pct.className = 'art-live-print-pct';
+    pct.textContent = `${Number(lp.progressPercent || 0).toFixed(1)}%`;
+    head.append(badge, pct);
+
+    const track = document.createElement('div');
+    track.className = 'art-live-print-bar';
+    const fill = document.createElement('div');
+    fill.className = 'art-live-print-fill';
+    const clampedPct = Math.max(0, Math.min(100, Number(lp.progressPercent || 0)));
+    fill.style.width = `${clampedPct}%`;
+    track.appendChild(fill);
+
+    const meta = document.createElement('div');
+    meta.className = 'art-live-print-meta';
+    const bits = [
+      lp.etaText && lp.etaText !== '--' ? `Faltan ${lp.etaText}` : 'Calculando tiempo restante…',
+      lp.elapsedText && lp.elapsedText !== '--' ? `Transcurrido ${lp.elapsedText}` : null,
+      lp.speedMode ? `Velocidad ${lp.speedMode}` : null,
+    ].filter(Boolean);
+    meta.textContent = bits.join(' · ');
+
+    box.append(head, track, meta);
+    return box;
+  }
+
+  function buildArtThumbButton(item, compact = false, inkTargetBox = null) {
     const thumbBtn = document.createElement('button');
     thumbBtn.type = 'button';
     thumbBtn.className = compact ? 'art-table-thumb' : 'art-thumb-btn';
@@ -6750,11 +6940,19 @@
     if (primarySrc) {
       const img = document.createElement('img');
       if (!compact) img.className = 'art-thumb-img';
+      if (!primarySrc.startsWith('data:')) img.crossOrigin = 'anonymous';
       img.src = primarySrc;
       img.alt = item.jobTitle || item.fileName;
       img.loading = 'lazy';
+      img.addEventListener('load', () => {
+        if (inkTargetBox && !resolveArtInkEstimate(item)) {
+          const est = estimateInkFromLoadedImg(img, item);
+          if (est) renderInkEstimateContent(inkTargetBox, est);
+        }
+      });
       img.addEventListener('error', () => {
         if (item.thumbDataUrl && img.src !== item.thumbDataUrl) {
+          img.removeAttribute('crossorigin');
           img.src = item.thumbDataUrl;
           return;
         }
@@ -6802,12 +7000,28 @@
 
     if (item.status === 'printed') {
       addPill(item.printedFolder ? `Impreso · ${item.printedFolder}` : 'Impreso', 'is-printed');
+      if (item.actualPrintDuration?.elapsedText) {
+        const durPill = addPill(`⏱ Impr. en ${item.actualPrintDuration.elapsedText}`, 'pill-cyan');
+        if (durPill && item.actualPrintDuration.printerName) {
+          durPill.title = `Impreso en ${item.actualPrintDuration.printerName}${item.actualPrintDuration.effectiveSqmPerHour ? ` (${item.actualPrintDuration.effectiveSqmPerHour} m²/h)` : ''}`;
+        }
+      }
+    } else if (item.livePrint) {
+      addPill(`🖨 ${item.livePrint.printerName || 'Imprimiendo'} · ${Number(item.livePrint.progressPercent || 0).toFixed(1)}%`, 'is-printing');
     } else if (item.isUrgent) {
       addPill('URGENTE', 'is-urgent');
     } else if (item.agingLevel === 'overdue') {
       addPill(`Rezagado · ${item.waitingLabel || '+24h'}`, 'is-urgent');
     } else if (item.agingLevel === 'critical' || item.agingLevel === 'attention') {
       addPill(`Esperando · ${item.waitingLabel}`, 'is-overdue');
+    }
+
+    if (item.status !== 'printed' && !item.livePrint && item.printTimeForecast?.estimatedText) {
+      const fc = item.printTimeForecast;
+      const estPill = addPill(`⏱ Est. ${fc.estimatedText}`, 'is-forecast');
+      if (estPill) {
+        estPill.title = `Estimación inicial (${fc.sqmPerHour} m²/h · ${fc.learnedSamples > 0 ? `entrenado con ${fc.learnedSamples} sesiones` : 'prior por material'})`;
+      }
     }
 
     if (item.sentToRip) {
@@ -6984,15 +7198,20 @@
       const card = document.createElement('article');
       card.className = 'art-card';
       if (item.isUrgent && item.status !== 'printed') card.classList.add('is-urgent');
+      if (item.livePrint && item.status !== 'printed') card.classList.add('is-printing');
       if (item.status === 'printed') card.classList.add('is-printed');
 
-      card.appendChild(buildArtThumbButton(item, false));
+      const inkBox = buildArtInkBox(item);
+      card.appendChild(buildArtThumbButton(item, false, inkBox));
 
       const title = document.createElement('h3');
       title.className = 'art-card-title';
       title.textContent = item.jobTitle || item.fileName;
       title.title = item.fileName;
       card.appendChild(title);
+
+      const livePrintEl = buildArtLivePrintBox(item);
+      if (livePrintEl) card.appendChild(livePrintEl);
 
       const sub = document.createElement('div');
       sub.className = 'art-card-sub';
@@ -7009,6 +7228,7 @@
       sub.textContent = metaBits.join(' · ');
       card.appendChild(sub);
 
+      card.appendChild(inkBox);
       card.appendChild(buildArtTagsRow(item));
 
       if (item.status === 'failed' && item.lastError) {
@@ -7099,6 +7319,7 @@
       const tile = document.createElement('article');
       tile.className = 'art-icon-tile';
       if (item.isUrgent && item.status !== 'printed') tile.classList.add('is-urgent');
+      if (item.livePrint && item.status !== 'printed') tile.classList.add('is-printing');
       tile.appendChild(buildArtThumbButton(item, false));
 
       const name = document.createElement('strong');
@@ -7108,13 +7329,19 @@
       name.title = item.fileName;
       tile.appendChild(name);
 
+      const inkEstIcon = resolveArtInkEstimate(item);
       const meta = document.createElement('small');
       meta.className = 'art-card-sub';
       meta.textContent = [
         item.materialCode ? item.materialCode.toUpperCase().replace(/_/g, ' ') : null,
         item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm}` : null,
         item.advisorName || null,
-        item.status === 'printed' ? 'Impreso' : (item.isUrgent ? 'URGENTE' : item.waitingLabel || null),
+        item.livePrint
+          ? `🖨 ${Number(item.livePrint.progressPercent || 0).toFixed(0)}%${item.livePrint.etaText && item.livePrint.etaText !== '--' ? ` (${item.livePrint.etaText})` : ''}`
+          : (item.status === 'printed'
+            ? (item.actualPrintDuration?.elapsedText ? `Impr. ${item.actualPrintDuration.elapsedText}` : 'Impreso')
+            : (item.printTimeForecast?.estimatedText ? `Est. ${item.printTimeForecast.estimatedText}` : (item.isUrgent ? 'URGENTE' : item.waitingLabel || null))),
+        inkEstIcon?.totalMl > 0 ? `💧~${inkEstIcon.totalMl}ml` : null,
       ].filter(Boolean).join(' · ');
       tile.appendChild(meta);
 
@@ -7187,9 +7414,13 @@
       tr.appendChild(tdPeople);
 
       const tdState = document.createElement('td');
-      tdState.textContent = item.status === 'printed'
-        ? `Impreso ${formatArtDateShort(item.printedAt || item.detectedAt)}${item.printedFolder ? ` (${item.printedFolder})` : ''}`
-        : `${item.isUrgent ? 'URGENTE · ' : ''}Esperando ${item.waitingLabel || 'ahora'}${item.deliveryTimeText ? ` · Entrega ${item.deliveryTimeText}` : ''}`;
+      const tableInk = resolveArtInkEstimate(item);
+      const inkNote = tableInk?.totalMl > 0 ? ` · 💧 ~${tableInk.totalMl} ml` : '';
+      tdState.textContent = item.livePrint && item.status !== 'printed'
+        ? `🖨 Imprimiendo en ${item.livePrint.printerName} (${Number(item.livePrint.progressPercent || 0).toFixed(1)}% · Faltan ${item.livePrint.etaText || '--'})${inkNote}`
+        : (item.status === 'printed'
+          ? `Impreso ${formatArtDateShort(item.printedAt || item.detectedAt)}${item.actualPrintDuration?.elapsedText ? ` · ${item.actualPrintDuration.elapsedText}` : ''}${item.printedFolder ? ` (${item.printedFolder})` : ''}${inkNote}`
+          : `${item.isUrgent ? 'URGENTE · ' : ''}Esperando ${item.waitingLabel || 'ahora'}${item.printTimeForecast?.estimatedText ? ` · Est. ${item.printTimeForecast.estimatedText}` : ''}${item.deliveryTimeText ? ` · Entrega ${item.deliveryTimeText}` : ''}${inkNote}`);
       tr.appendChild(tdState);
 
       const tdAct = document.createElement('td');
@@ -8052,6 +8283,9 @@
     const list = Array.isArray(items) ? items : [];
     let totalCopies = 0;
     let totalSqm = 0;
+    let totalForecastSec = 0;
+    let totalInkMl = 0;
+    let printingCount = 0;
     const byMaterial = new Map();
 
     for (const item of list) {
@@ -8064,6 +8298,14 @@
         sqm = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? (w * h * copies) / 10000 : 0;
       }
       totalSqm += sqm;
+      if (item?.livePrint && item?.status !== 'printed') {
+        printingCount += 1;
+        totalForecastSec += Number(item.livePrint.etaSeconds || 0);
+      } else if (item?.status !== 'printed' && item?.printTimeForecast?.estimatedSeconds) {
+        totalForecastSec += Number(item.printTimeForecast.estimatedSeconds || 0);
+      }
+      const ink = resolveArtInkEstimate(item);
+      if (ink?.totalMl > 0) totalInkMl += Number(ink.totalMl);
 
       const matKey = String(item?.materialCode || 'OTRO').trim().toUpperCase().replace(/_/g, ' ');
       const prev = byMaterial.get(matKey) || { code: matKey, count: 0, sqm: 0 };
@@ -8072,9 +8314,17 @@
       byMaterial.set(matKey, prev);
     }
 
-    if (els.artSummaryCountVal) els.artSummaryCountVal.textContent = String(list.length);
+    if (els.artSummaryCountVal) els.artSummaryCountVal.textContent = printingCount > 0 ? `${list.length} (${printingCount} en impr.)` : String(list.length);
     if (els.artSummaryCopiesVal) els.artSummaryCopiesVal.textContent = `${totalCopies}V`;
-    if (els.artSummarySqmVal) els.artSummarySqmVal.textContent = `${totalSqm.toFixed(2)} m²`;
+    if (els.artSummarySqmVal) {
+      const extraBits = [];
+      if (totalForecastSec >= 60) {
+        const mins = Math.round(totalForecastSec / 60);
+        extraBits.push(mins >= 60 ? `~${Math.floor(mins / 60)}h ${mins % 60}m` : `~${mins}m`);
+      }
+      if (totalInkMl > 0) extraBits.push(`💧~${totalInkMl.toFixed(0)}ml`);
+      els.artSummarySqmVal.textContent = extraBits.length ? `${totalSqm.toFixed(2)} m² · ${extraBits.join(' · ')}` : `${totalSqm.toFixed(2)} m²`;
+    }
 
     if (els.artSummaryMaterialsBar) {
       const entries = Array.from(byMaterial.values()).sort((a, b) => (b.sqm - a.sqm) || (b.count - a.count));
@@ -8128,7 +8378,7 @@
       snap.dirPath || '',
       allItems.length,
       (snap.notifications || []).slice(0, 12).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(','),
-      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}`).join('|'),
+      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}@${i.livePrint.etaText || ''}` : ''}:${i.printTimeForecast?.estimatedText || ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
     ].join('::');
     if (!force && viewSig === lastArtQueueRenderSig) {
       return;

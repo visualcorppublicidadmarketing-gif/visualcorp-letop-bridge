@@ -34,7 +34,7 @@ const {
 const SUPERADMIN_DEVICE_IDS = new Set(['6125555e-80f3-4975-a6e4-b6e858f7d6d7']);
 const { createDailyPrintLog } = require('./daily-print-log');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
-const { createPrintTimeLearner } = require('./print-time-learner');
+const { createPrintTimeLearner, normalizeJobNameForMatch, formatDurationHuman } = require('./print-time-learner');
 const { exportDailyReport } = require('./report-exporter');
 const { readRecentRipDiskLogsAsync } = require('./rip-log-reader');
 const {
@@ -9645,6 +9645,7 @@ function bootstrap() {
             activeJobTitle: String(tele.activeJobTitle || t.letopWindowTitle || t.letopTitle || ''),
             progressPercent: typeof tele.progressPercent === 'number' ? tele.progressPercent : null,
             detectedStatusText: String(tele.detectedStatusText || ''),
+            printTimeEstimate: tele.printTimeEstimate && typeof tele.printTimeEstimate === 'object' ? tele.printTimeEstimate : null,
             activeAlert: t.activeAlert || null,
             updatedAt: String(t.updatedAt || rawEntry.updatedAt || new Date().toISOString()),
             livePresence: true,
@@ -9709,24 +9710,156 @@ function bootstrap() {
     return ripIntelPromise;
   }
 
+  let fleetPrintSessionsCache = { at: 0, rows: [], byJobMatch: new Map() };
+  let fleetPrintSessionsPromise = null;
+
+  async function refreshFleetPrintSessionsCacheAsync({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - fleetPrintSessionsCache.at < 5 * 60_000) {
+      return fleetPrintSessionsCache;
+    }
+    if (fleetPrintSessionsPromise && !force) {
+      return fleetPrintSessionsPromise;
+    }
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+      return fleetPrintSessionsCache;
+    }
+    fleetPrintSessionsPromise = (async () => {
+      try {
+        const { data, error } = await supabaseClient
+          .from('fleet_print_sessions')
+          .select('id, printer_id, printer_name, job_file, order_code, material_code, speed_mode, direction_mode, total_sqm, elapsed_seconds, estimated_seconds, effective_sqm_per_hour, started_at, completed_at')
+          .eq('organization_id', config.organizationId)
+          .eq('branch_id', config.branchId)
+          .order('completed_at', { ascending: false })
+          .limit(80);
+        if (!error && Array.isArray(data)) {
+          getPrintTimeLearner().hydrateFromFleetSessions(data);
+          const byJobMatch = new Map();
+          for (const row of data) {
+            const norm = normalizeJobNameForMatch(row?.job_file || '');
+            if (norm && !byJobMatch.has(norm)) {
+              byJobMatch.set(norm, row);
+            }
+          }
+          fleetPrintSessionsCache = { at: Date.now(), rows: data, byJobMatch };
+        } else {
+          fleetPrintSessionsCache.at = Date.now();
+        }
+      } catch {
+        fleetPrintSessionsCache.at = Date.now();
+      } finally {
+        fleetPrintSessionsPromise = null;
+      }
+      return fleetPrintSessionsCache;
+    })();
+    return fleetPrintSessionsPromise;
+  }
+
+  function findMatchingLivePrinter(item, activePrinters) {
+    if (!item || !Array.isArray(activePrinters) || !activePrinters.length) return null;
+    const itemFileNorm = normalizeJobNameForMatch(item.fileName || '');
+    const itemTitleNorm = normalizeJobNameForMatch(item.jobTitle || '');
+    if (!itemFileNorm && !itemTitleNorm) return null;
+    for (const lp of activePrinters) {
+      if (lp.norm === itemFileNorm || (itemTitleNorm && lp.norm === itemTitleNorm)) {
+        return lp;
+      }
+    }
+    for (const lp of activePrinters) {
+      if (lp.norm.length >= 6 && itemFileNorm.length >= 6 && (itemFileNorm.includes(lp.norm) || lp.norm.includes(itemFileNorm))) {
+        return lp;
+      }
+    }
+    return null;
+  }
+
   function enrichSnapshotWithPrnMatches(snap) {
     if (!snap || !Array.isArray(snap.items) || !snap.items.length) return snap;
     try {
       if (Date.now() - cachedRipIntel.at >= 60_000) {
         void getCachedRipIntelligenceAsync().catch(() => {});
       }
+      if (Date.now() - fleetPrintSessionsCache.at >= 5 * 60_000) {
+        void refreshFleetPrintSessionsCacheAsync().catch(() => {});
+      }
       const prnFiles = Array.isArray(cachedRipIntel?.ripDiskLogs?.prnFiles) ? cachedRipIntel.ripDiskLogs.prnFiles : [];
-      if (!prnFiles.length) return snap;
-      const matched = matchPrnFilesToArts(snap.items, prnFiles);
-      if (!matched.matchedCount) return snap;
+      const matched = prnFiles.length ? matchPrnFilesToArts(snap.items, prnFiles) : { matchedCount: 0, byFileKey: {}, byFileName: {} };
+
+      const learner = getPrintTimeLearner();
+      const livePrintersRaw = extractLivePresencePrinters();
+      const activePrinters = livePrintersRaw
+        .map((lp) => ({
+          ...lp,
+          norm: normalizeJobNameForMatch(lp.activeJobTitle || ''),
+        }))
+        .filter((lp) => {
+          const pct = typeof lp.progressPercent === 'number' ? lp.progressPercent : null;
+          const isActivePrinting = lp.status === 'printing' || (pct !== null && pct > 0 && pct < 100);
+          return Boolean(lp.norm) && isActivePrinting;
+        });
+
+      let activePrintingCount = 0;
+      const items = snap.items.map((item) => {
+        const prnHit = (item.fileKey && matched.byFileKey[item.fileKey])
+          || (item.fileName && matched.byFileName[item.fileName.toLowerCase()]);
+        const next = prnHit ? { ...item, ...prnHit } : { ...item };
+
+        if (next.status !== 'printed') {
+          const liveHit = findMatchingLivePrinter(next, activePrinters);
+          const forecast = Number(next.totalSqm) > 0
+            ? learner.estimateArtDuration({
+                materialCode: next.materialCode || 'OTRO',
+                totalSqm: Number(next.totalSqm),
+                printerId: liveHit?.printerId || '*',
+                speedMode: liveHit?.printTimeEstimate?.speedMode || 'normal',
+                directionMode: liveHit?.printTimeEstimate?.directionMode || 'bidirect',
+              })
+            : null;
+          if (forecast) next.printTimeForecast = forecast;
+
+          if (liveHit) {
+            activePrintingCount += 1;
+            const pte = liveHit.printTimeEstimate || {};
+            const pct = typeof liveHit.progressPercent === 'number' ? Number(liveHit.progressPercent.toFixed(1)) : 0;
+            let etaSeconds = typeof pte.etaSeconds === 'number' ? pte.etaSeconds : null;
+            if (etaSeconds === null && forecast?.estimatedSeconds && pct < 100) {
+              etaSeconds = Math.max(1, Math.round(forecast.estimatedSeconds * ((100 - pct) / 100)));
+            }
+            next.livePrint = {
+              printerId: liveHit.printerId || '',
+              printerName: liveHit.printerName || 'Impresora',
+              machineName: liveHit.machineName || '',
+              activeJobTitle: liveHit.activeJobTitle || '',
+              progressPercent: pct,
+              etaSeconds,
+              etaText: etaSeconds !== null ? formatDurationHuman(etaSeconds) : (pte.etaText || '--'),
+              elapsedSeconds: typeof pte.elapsedSeconds === 'number' ? pte.elapsedSeconds : null,
+              elapsedText: pte.elapsedText || (typeof pte.elapsedSeconds === 'number' ? formatDurationHuman(pte.elapsedSeconds) : ''),
+              speedMode: pte.speedMode || '',
+              directionMode: pte.directionMode || '',
+            };
+          }
+        } else if (fleetPrintSessionsCache.byJobMatch.size) {
+          const norm = normalizeJobNameForMatch(next.fileName || next.jobTitle || '');
+          const sess = norm ? fleetPrintSessionsCache.byJobMatch.get(norm) : null;
+          if (sess && Number(sess.elapsed_seconds) > 0) {
+            next.actualPrintDuration = {
+              elapsedSeconds: Number(sess.elapsed_seconds),
+              elapsedText: formatDurationHuman(Number(sess.elapsed_seconds)),
+              printerName: sess.printer_name || '',
+              effectiveSqmPerHour: sess.effective_sqm_per_hour ? Number(sess.effective_sqm_per_hour) : null,
+            };
+          }
+        }
+        return next;
+      });
+
       return {
         ...snap,
-        ripPrnMatchedCount: matched.matchedCount,
-        items: snap.items.map((item) => {
-          const hit = (item.fileKey && matched.byFileKey[item.fileKey])
-            || (item.fileName && matched.byFileName[item.fileName.toLowerCase()]);
-          return hit ? { ...item, ...hit } : item;
-        }),
+        ripPrnMatchedCount: matched.matchedCount || 0,
+        activePrintingCount,
+        items,
       };
     } catch {
       return snap;
@@ -15989,7 +16122,8 @@ function bootstrap() {
       appendLog,
       onQueueUpdated: (snap) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('bridge:art-queue-updated', snap);
+          const enriched = typeof enrichSnapshotWithPrnMatches === 'function' ? enrichSnapshotWithPrnMatches(snap) : snap;
+          mainWindow.webContents.send('bridge:art-queue-updated', enriched);
         }
       },
       onArtNotifications: (notifications = []) => {

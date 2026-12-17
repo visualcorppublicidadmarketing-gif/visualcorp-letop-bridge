@@ -36,6 +36,19 @@ const DIRECTION_MODE_FACTOR = Object.freeze({
   unidirect: 0.58,
 });
 
+function normalizeJobNameForMatch(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const base = s.split(/[\\/]/).pop() || s;
+  const noExt = base.replace(/\.(tif|tiff|prt|prn|pdf|jpg|jpeg|png|webp|cdr|ai|psd|eps)$/i, '');
+  return noExt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 function cleanMaterialCode(raw) {
   const s = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
   if (!s) return 'OTRO';
@@ -168,6 +181,16 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
   }
 
   const activeByPrinter = new Map();
+  const hydratedSignatures = new Set(
+    (state.recentSessions || []).map((s) => `${s.id || ''}|${s.printerId || ''}|${s.jobFile || ''}|${s.completedAt || ''}`)
+  );
+
+  function recordBuckets(printerId, materialCode, speedMode, directionMode, effectiveSqmPerHour) {
+    const keys = makeKeys({ printerId, materialCode, speedMode, directionMode });
+    for (const k of keys) {
+      updateBucket(k, effectiveSqmPerHour);
+    }
+  }
 
   function finalizeSession(printerKey, session, nowMs, finalPct = 100) {
     activeByPrinter.delete(printerKey);
@@ -185,15 +208,7 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
     let effectiveSqmPerHour = null;
     if (totalSqm > 0.02 && normalizedElapsedSeconds >= 15) {
       effectiveSqmPerHour = Number((totalSqm / (normalizedElapsedSeconds / 3600)).toFixed(3));
-      const keys = makeKeys({
-        printerId: session.printerId,
-        materialCode: session.materialCode,
-        speedMode: session.speedMode,
-        directionMode: session.directionMode,
-      });
-      for (const k of keys) {
-        updateBucket(k, effectiveSqmPerHour);
-      }
+      recordBuckets(session.printerId, session.materialCode, session.speedMode, session.directionMode, effectiveSqmPerHour);
     }
 
     const completed = {
@@ -460,9 +475,93 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
     };
   }
 
+  function estimateArtDuration({
+    materialCode = 'OTRO',
+    totalSqm = 0,
+    printerId = '*',
+    speedMode = 'normal',
+    directionMode = 'bidirect',
+  } = {}) {
+    const sqm = Number(totalSqm);
+    if (!Number.isFinite(sqm) || sqm <= 0) return null;
+    const rateInfo = getLearnedRate({ printerId, materialCode, speedMode, directionMode });
+    const sqmPerHour = Math.max(0.2, Number(rateInfo.sqmPerHour) || BASE_SQM_PER_HOUR);
+    const estimatedSeconds = Math.max(30, Math.round((sqm / sqmPerHour) * 3600));
+    return {
+      estimatedSeconds,
+      estimatedMinutes: Math.max(1, Math.round(estimatedSeconds / 60)),
+      estimatedText: formatDurationHuman(estimatedSeconds),
+      sqmPerHour: Number(sqmPerHour.toFixed(2)),
+      learnedSamples: Number(rateInfo.samples || 0),
+      confidenceTier: rateInfo.sourceTier || 'prior',
+    };
+  }
+
+  function hydrateFromFleetSessions(sessions = []) {
+    if (!Array.isArray(sessions) || !sessions.length) return { added: 0 };
+    const ordered = [...sessions].sort(
+      (a, b) => Date.parse(String(a?.completed_at || a?.completedAt || '')) - Date.parse(String(b?.completed_at || b?.completedAt || ''))
+    );
+    let added = 0;
+    for (const raw of ordered) {
+      if (!raw || typeof raw !== 'object') continue;
+      const printerId = String(raw.printer_id || raw.printerId || 'default').trim() || 'default';
+      const jobFile = raw.job_file || raw.jobFile || null;
+      const completedAt = String(raw.completed_at || raw.completedAt || '').trim();
+      const elapsedSeconds = Number(raw.elapsed_seconds ?? raw.elapsedSeconds ?? 0);
+      const totalSqm = Number(raw.total_sqm ?? raw.totalSqm ?? 0);
+      if (!completedAt || elapsedSeconds < 15) continue;
+
+      const sig = `${raw.id || ''}|${printerId}|${jobFile || ''}|${completedAt}`;
+      const altSig = `|${printerId}|${jobFile || ''}|${completedAt}`;
+      if (hydratedSignatures.has(sig) || hydratedSignatures.has(altSig)) continue;
+      hydratedSignatures.add(sig);
+      hydratedSignatures.add(altSig);
+
+      const mat = cleanMaterialCode(raw.material_code || raw.materialCode || 'OTRO');
+      const spd = normalizeSpeedMode(raw.speed_mode || raw.speedMode || 'normal');
+      const dir = normalizeDirectionMode(raw.direction_mode || raw.directionMode || 'bidirect');
+      let rate = Number(raw.effective_sqm_per_hour ?? raw.effectiveSqmPerHour ?? 0);
+      if ((!Number.isFinite(rate) || rate <= 0) && totalSqm > 0.02) {
+        rate = Number((totalSqm / (elapsedSeconds / 3600)).toFixed(3));
+      }
+      if (Number.isFinite(rate) && rate >= 0.2 && rate <= 250) {
+        recordBuckets(printerId, mat, spd, dir, rate);
+      }
+
+      state.recentSessions.unshift({
+        id: raw.id || null,
+        printerId,
+        printerName: raw.printer_name || raw.printerName || null,
+        jobFile,
+        orderCode: raw.order_code || raw.orderCode || null,
+        materialCode: mat,
+        speedMode: spd,
+        directionMode: dir,
+        totalSqm: totalSqm > 0 ? Number(totalSqm.toFixed(3)) : null,
+        elapsedSeconds: Math.round(elapsedSeconds),
+        estimatedSeconds: raw.estimated_seconds ?? raw.estimatedSeconds ?? null,
+        effectiveSqmPerHour: Number.isFinite(rate) && rate > 0 ? rate : null,
+        startedAt: raw.started_at || raw.startedAt || null,
+        completedAt,
+      });
+      added += 1;
+    }
+    if (added > 0) {
+      state.recentSessions.sort(
+        (a, b) => Date.parse(String(b.completedAt || '')) - Date.parse(String(a.completedAt || ''))
+      );
+      if (state.recentSessions.length > 200) state.recentSessions.length = 200;
+      persist();
+    }
+    return { added };
+  }
+
   return {
     observeLivePrint,
     getLearnedRate,
+    estimateArtDuration,
+    hydrateFromFleetSessions,
     getStats,
     formatDurationHuman,
   };
@@ -472,5 +571,6 @@ module.exports = {
   createPrintTimeLearner,
   defaultPriorSqmPerHour,
   cleanMaterialCode,
+  normalizeJobNameForMatch,
   formatDurationHuman,
 };
