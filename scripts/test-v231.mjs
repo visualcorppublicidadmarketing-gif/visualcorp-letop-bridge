@@ -61,6 +61,13 @@ const { WORKER_PERFORMANCE_PROFILES, resolveWorkerProfile, evaluatePendingRootPr
 const { isLikelyNonPrinterStationName } = require('../src/team-directory');
 const { resolveOriginTags, sanitizeDesignerLabel } = require('../src/art-nomenclature');
 const {
+  buildWeekDates,
+  parseDeliveryHourMinutes,
+  resolveArtCalendarEvent,
+  layoutOverlappingEvents,
+  buildKanbanColumns,
+} = require('../src/renderer/art-calendar-kanban');
+const {
   isProtectedSystemPath,
   listPcDirectory,
   getPcFilePreview,
@@ -1450,4 +1457,81 @@ test('v2.40.0 Visual Corp Studio Motion keyframes, spotlight, animated counters 
   assert.match(appSrc, /function initInteractiveCardSpotlight\(\)/);
   assert.match(appSrc, /function animateCounterText\(/);
   assert.match(appSrc, /--stagger-i/);
+});
+
+test('v2.41.0 Art Queue Google-style Calendar (Daily/Weekly overlap layout) & Kanban board', () => {
+  // 1. Parse delivery hours
+  assert.equal(parseDeliveryHourMinutes('11:00 AM'), 11 * 60);
+  assert.equal(parseDeliveryHourMinutes('3 PM'), 15 * 60);
+  assert.equal(parseDeliveryHourMinutes('14:30'), 14 * 60 + 30);
+  assert.equal(parseDeliveryHourMinutes('sin hora'), null);
+
+  // 2. Build 7-day Mon->Sun week
+  const week = buildWeekDates('2026-12-17');
+  assert.equal(week.length, 7);
+  assert.equal(week[0].dateKey, '2026-12-14');
+  assert.equal(week[6].dateKey, '2026-12-20');
+
+  // 3. Resolve calendar events (printed uses printedAt; pending delivery uses hour; overdue pinned to today)
+  const todayKey = '2026-12-17';
+  const printedEv = resolveArtCalendarEvent({
+    fileName: 'ec dusal 400x250.tif',
+    status: 'printed',
+    queueDate: '2026-12-16',
+    detectedAt: '2026-12-16T18:21:45.000Z',
+    printedAt: '2026-12-17T14:15:23.000Z',
+    totalSqm: 10,
+  }, { timeAxis: 'smart', todayKey });
+  assert.equal(printedEv.dateKey, '2026-12-17');
+  assert.equal(printedEv.timeOrigin, 'printed');
+
+  const overdueEv = resolveArtCalendarEvent({
+    fileName: 'CORONEL.tif',
+    status: 'ready',
+    queueDate: '2026-12-04',
+    detectedAt: '2026-12-04T14:54:00.000Z',
+    totalSqm: 18.8,
+  }, { timeAxis: 'smart', todayKey });
+  assert.equal(overdueEv.isOverduePinned, true);
+  assert.equal(overdueEv.pinnedDateKey, todayKey);
+
+  // 4. Overlap cluster packing (2 overlapping events -> totalCols 2; 1 separate event -> totalCols 1)
+  const packed = layoutOverlappingEvents([
+    { id: 'a', startMin: 540, endMin: 600, durationMin: 60 },
+    { id: 'b', startMin: 570, endMin: 630, durationMin: 60 },
+    { id: 'c', startMin: 720, endMin: 760, durationMin: 40 },
+  ]);
+  assert.equal(packed.length, 3);
+  assert.equal(packed[0].totalCols, 2);
+  assert.equal(packed[1].totalCols, 2);
+  assert.notEqual(packed[0].col, packed[1].col);
+  assert.equal(packed[2].totalCols, 1);
+
+  // 5. Kanban columns by status + manual drop override + material grouping
+  const sampleItems = [
+    { id: '1', fileName: 'urg.tif', status: 'pending', isUrgent: true, materialCode: 'EC', totalSqm: 5, advisorName: 'Vicky' },
+    { id: '2', fileName: 'live.tif', status: 'ready', materialCode: 'VN', totalSqm: 3, livePrint: { progressPercent: 50 }, advisorName: 'Karla' },
+    { id: '3', fileName: 'done.tif', status: 'printed', materialCode: 'EC', totalSqm: 8, advisorName: 'Vicky' },
+  ];
+  const colsStatus = buildKanbanColumns(sampleItems, { groupBy: 'status', localOverrides: { '1': 'printing' } });
+  assert.equal(colsStatus.length, 4);
+  const printingCol = colsStatus.find((c) => c.key === 'printing');
+  assert.equal(printingCol.summary.count, 2);
+  assert.equal(printingCol.summary.sqm, 8);
+
+  const colsMat = buildKanbanColumns(sampleItems, { groupBy: 'material' });
+  assert.equal(colsMat[0].title, 'EC');
+  assert.equal(colsMat[0].summary.sqm, 13);
+
+  // 6. Wiring checks in HTML, app.js & styles.css
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  assert.match(htmlSrc, /data-art-view="calendar"/);
+  assert.match(htmlSrc, /data-art-view="kanban"/);
+  assert.match(htmlSrc, /art-calendar-kanban\.js/);
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(appSrc, /renderArtCalendarView/);
+  assert.match(appSrc, /renderArtKanbanView/);
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(cssSrc, /\.art-cal-grid-wrap/);
+  assert.match(cssSrc, /\.art-kanban-board/);
 });

@@ -7241,11 +7241,41 @@
   let activeArtViewMode = (() => {
     try {
       const saved = window.localStorage.getItem('vc_art_view_mode');
-      return saved === 'table' || saved === 'icons' ? saved : 'cards';
+      return ['cards', 'table', 'icons', 'calendar', 'kanban'].includes(saved) ? saved : 'cards';
     } catch {
       return 'cards';
     }
   })();
+
+  const artCalendarState = (() => {
+    let mode = 'week';
+    let timeAxis = 'smart';
+    try {
+      const m = window.localStorage.getItem('vc_art_cal_mode');
+      if (m === 'day' || m === 'week') mode = m;
+      const ax = window.localStorage.getItem('vc_art_cal_axis');
+      if (['smart', 'arrival', 'printed'].includes(ax)) timeAxis = ax;
+    } catch {}
+    return { mode, anchorDate: '', timeAxis };
+  })();
+
+  const artKanbanState = (() => {
+    let groupBy = 'status';
+    let overrides = {};
+    try {
+      const gb = window.localStorage.getItem('vc_art_kanban_group');
+      if (['status', 'material', 'advisor', 'designer'].includes(gb)) groupBy = gb;
+      const raw = JSON.parse(window.localStorage.getItem('vc_kanban_overrides_v1') || '{}');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) overrides = raw;
+    } catch {}
+    return { groupBy, overrides };
+  })();
+
+  function persistKanbanOverrides() {
+    try {
+      window.localStorage.setItem('vc_kanban_overrides_v1', JSON.stringify(artKanbanState.overrides));
+    } catch {}
+  }
 
   function formatBytesCompact(bytes) {
     const n = Number(bytes || 0);
@@ -9204,6 +9234,8 @@
       preflightOnlyVal,
       sortVal,
       groupVal,
+      activeArtViewMode === 'calendar' ? `${artCalendarState.mode}:${artCalendarState.anchorDate}:${artCalendarState.timeAxis}` : '',
+      activeArtViewMode === 'kanban' ? `${artKanbanState.groupBy}:${JSON.stringify(artKanbanState.overrides)}` : '',
       snap.dirPath || '',
       allItems.length,
       (snap.notifications || []).slice(0, 12).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(','),
@@ -9385,6 +9417,85 @@
 
     latestFilteredArtItems = filtered;
     renderArtQueueSummary(filtered);
+
+    if (activeArtViewMode === 'calendar' && typeof window.vcArtViews?.renderArtCalendarView === 'function') {
+      window.vcArtViews.renderArtCalendarView(els.artQueueGrid, filtered, {
+        todayKey: snap.todayKey || '',
+        calendarState: artCalendarState,
+        getMaterialColor: getArtMaterialColor,
+        getInkEstimate: resolveArtInkEstimate,
+        cleanDesigner: cleanDesignerText,
+        onUpdateCalendarState: (patch) => {
+          if (!patch || typeof patch !== 'object') return;
+          if (patch.mode) {
+            artCalendarState.mode = patch.mode === 'day' ? 'day' : 'week';
+            try { window.localStorage.setItem('vc_art_cal_mode', artCalendarState.mode); } catch {}
+          }
+          if (patch.anchorDate !== undefined) artCalendarState.anchorDate = patch.anchorDate;
+          if (patch.timeAxis) {
+            artCalendarState.timeAxis = patch.timeAxis;
+            try { window.localStorage.setItem('vc_art_cal_axis', artCalendarState.timeAxis); } catch {}
+          }
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+        },
+        onPreview: (item) => {
+          if (item?.thumbUrl || item?.thumbDataUrl) openArtPreviewModal(item);
+          else showToast('Sin miniatura disponible aún para este arte.', 'info');
+        },
+        onOpen: async (item) => {
+          const res = await window.letopBridge.openArtFile({
+            fileName: item.fileName,
+            printedFolder: item.printedFolder || '',
+          });
+          if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
+        },
+        onRename: (item) => openArtRenameModal(item),
+        onDelete: (item) => openArtDeleteModal(item),
+      });
+      return;
+    }
+
+    if (activeArtViewMode === 'kanban' && typeof window.vcArtViews?.renderArtKanbanView === 'function') {
+      window.vcArtViews.renderArtKanbanView(els.artQueueGrid, filtered, {
+        kanbanState: artKanbanState,
+        getMaterialColor: getArtMaterialColor,
+        getInkEstimate: resolveArtInkEstimate,
+        cleanDesigner: cleanDesignerText,
+        onUpdateKanbanState: (patch) => {
+          if (patch?.groupBy) {
+            artKanbanState.groupBy = patch.groupBy;
+            try { window.localStorage.setItem('vc_art_kanban_group', artKanbanState.groupBy); } catch {}
+          }
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+        },
+        onDropKanbanCard: (itemKey, targetColKey) => {
+          if (!itemKey || !targetColKey) return;
+          artKanbanState.overrides[itemKey] = targetColKey;
+          persistKanbanOverrides();
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+        },
+        onResetKanbanOverrides: () => {
+          artKanbanState.overrides = {};
+          persistKanbanOverrides();
+          showToast('Orden manual del Kanban restablecido.', 'info');
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+        },
+        onPreview: (item) => {
+          if (item?.thumbUrl || item?.thumbDataUrl) openArtPreviewModal(item);
+          else showToast('Sin miniatura disponible aún para este arte.', 'info');
+        },
+        onOpen: async (item) => {
+          const res = await window.letopBridge.openArtFile({
+            fileName: item.fileName,
+            printedFolder: item.printedFolder || '',
+          });
+          if (!res?.ok) showToast(res?.message || 'No se pudo abrir el archivo.', 'error');
+        },
+        onRename: (item) => openArtRenameModal(item),
+        onDelete: (item) => openArtDeleteModal(item),
+      });
+      return;
+    }
 
     if (!filtered.length) {
       const empty = document.createElement('div');
@@ -12717,6 +12828,30 @@
       { id: 'view-fleet-tower', title: 'Ir a Torre de Control (PCs, Consola y Paquetes)', hint: 'Vista', run: () => setActiveView('fleet-tower') },
       { id: 'view-network', title: 'Ir a Red, Discos y Paquetes', hint: 'Vista', run: () => setActiveView('network') },
       { id: 'view-art-queue', title: 'Ir a Cola de Artes y Explorador New Artes Finales', hint: 'Vista', run: () => setActiveView('art-queue') },
+      {
+        id: 'view-art-calendar',
+        title: 'Cola de Artes: Vista Calendario (Diaria / Semanal)',
+        hint: 'Vista',
+        run: () => {
+          activeArtScope = activeArtScope === 'explorer' ? 'pending' : activeArtScope;
+          activeArtViewMode = 'calendar';
+          try { window.localStorage.setItem('vc_art_view_mode', 'calendar'); } catch {}
+          setActiveView('art-queue');
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+        },
+      },
+      {
+        id: 'view-art-kanban',
+        title: 'Cola de Artes: Tablero Kanban',
+        hint: 'Vista',
+        run: () => {
+          activeArtScope = activeArtScope === 'explorer' ? 'pending' : activeArtScope;
+          activeArtViewMode = 'kanban';
+          try { window.localStorage.setItem('vc_art_view_mode', 'kanban'); } catch {}
+          setActiveView('art-queue');
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+        },
+      },
       { id: 'view-pos-suite', title: 'Ir a POS Ventas · Visual Corp Suite', hint: 'Vista', run: () => setActiveView('pos-suite') },
       { id: 'view-admin-suite', title: 'Ir a Suite Admin', hint: 'Vista', run: () => setActiveView('admin-suite') },
       { id: 'view-work-orders', title: 'Ir a Órdenes de Trabajo', hint: 'Vista', run: () => setActiveView('work-orders') },

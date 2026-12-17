@@ -5465,6 +5465,610 @@ code {
   animation: vcToastPop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* ============================================================
+   v2.41.0: Art Queue Calendar (Daily/Weekly) & Kanban Board
+   ============================================================ */
+
+.btn-xs {
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 6px;
+  line-height: 1.35;
+}
+
+.art-mini-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.art-cal-shell,
+.art-kanban-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.art-cal-toolbar,
+.art-kanban-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--glass-border);
+  min-width: 0;
+}
+
+.art-cal-nav-group,
+.art-cal-right-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.art-cal-range-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-left: 4px;
+}
+
+.art-cal-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.art-cal-grid-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 70vh;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: rgba(8, 11, 20, 0.72);
+  box-sizing: border-box;
+}
+
+.art-cal-header-row {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  background: rgba(12, 16, 28, 0.96);
+  border-bottom: 1px solid var(--glass-border-strong);
+  min-width: 100%;
+}
+
+.art-cal-gutter-head {
+  padding: 10px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+  text-align: center;
+  border-right: 1px solid var(--glass-border);
+}
+
+.art-cal-day-head {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 6px;
+  border: 0;
+  border-right: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+  min-width: 0;
+}
+
+.art-cal-day-head:hover {
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.art-cal-day-head.is-today {
+  background: linear-gradient(180deg, rgba(0, 158, 226, 0.16), rgba(0, 158, 226, 0.04));
+}
+
+.art-cal-day-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.art-cal-day-name {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.art-cal-day-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.art-cal-day-head.is-today .art-cal-day-num {
+  background: linear-gradient(135deg, var(--vc-cyan), var(--vc-magenta));
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 158, 226, 0.45);
+}
+
+.art-cal-day-meta {
+  font-size: 10.5px;
+  color: #7dd3fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.art-cal-allday-row {
+  display: grid;
+  border-bottom: 1px solid var(--glass-border-strong);
+  background: rgba(15, 23, 42, 0.55);
+  min-width: 100%;
+}
+
+.art-cal-allday-gutter {
+  padding: 8px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted-dim);
+  text-align: center;
+  border-right: 1px solid var(--glass-border);
+}
+
+.art-cal-allday-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-right: 1px solid var(--glass-border);
+  min-width: 0;
+}
+
+.art-cal-allday-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid var(--vc-cyan);
+  background: rgba(20, 26, 44, 0.85);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.art-cal-allday-chip.is-urgent {
+  background: rgba(127, 29, 29, 0.34);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.art-cal-chip-thumb {
+  width: 28px;
+  height: 22px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  background: #060913;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.art-cal-chip-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.art-cal-chip-copy strong {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-cal-chip-copy small {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-cal-body-grid {
+  display: grid;
+  position: relative;
+  min-width: 100%;
+}
+
+.art-cal-hours-col {
+  position: relative;
+  border-right: 1px solid var(--glass-border);
+  background: rgba(10, 13, 22, 0.72);
+}
+
+.art-cal-hour-label {
+  box-sizing: border-box;
+  padding: 4px 6px 0;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--muted-dim);
+  text-align: right;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.05);
+}
+
+.art-cal-day-col {
+  position: relative;
+  border-right: 1px solid var(--glass-border);
+  min-width: 0;
+}
+
+.art-cal-day-col.is-today {
+  background: rgba(0, 158, 226, 0.025);
+}
+
+.art-cal-hour-slot {
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background-image: linear-gradient(to bottom, transparent 49%, rgba(255, 255, 255, 0.025) 50%, transparent 51%);
+}
+
+.art-cal-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--vc-magenta);
+  box-shadow: 0 0 10px rgba(229, 0, 126, 0.75);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.art-cal-now-line::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vc-magenta);
+  box-shadow: 0 0 8px rgba(229, 0, 126, 0.9);
+}
+
+.art-cal-event {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: 4px solid var(--vc-cyan);
+  background: rgba(16, 22, 38, 0.94);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38);
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 140ms ease, border-color 140ms ease, z-index 0s, box-shadow 140ms ease;
+}
+
+.art-cal-event:hover {
+  z-index: 8;
+  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.56);
+  overflow-y: auto;
+}
+
+.art-cal-event.is-printed {
+  background: rgba(14, 28, 26, 0.92);
+  border-color: rgba(34, 197, 94, 0.28);
+}
+
+.art-cal-event.is-urgent {
+  background: rgba(45, 16, 24, 0.94);
+  border-color: rgba(239, 68, 68, 0.42);
+}
+
+.art-cal-event.is-printing {
+  background: rgba(12, 36, 48, 0.95);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.art-cal-event-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.art-cal-event-thumb {
+  width: 34px;
+  height: 26px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  background: #060913;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.art-cal-event-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.art-cal-event-titles strong {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-cal-event-titles small {
+  font-size: 10px;
+  color: #7dd3fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-cal-event-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+
+.art-cal-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-cal-tag.is-urgent {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.art-cal-tag.is-done {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.38);
+}
+
+.art-cal-tag.is-live {
+  background: rgba(6, 182, 212, 0.24);
+  color: #67e8f9;
+  border-color: rgba(6, 182, 212, 0.5);
+}
+
+.art-cal-live-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.art-cal-live-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #06b6d4, #22c55e);
+}
+
+/* Kanban Board */
+.art-kanban-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(248px, 1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.art-kanban-col {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-height: 70vh;
+  border-radius: 14px;
+  background: rgba(12, 16, 28, 0.78);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.art-kanban-col.is-dragover {
+  border-color: var(--vc-cyan);
+  background: rgba(0, 158, 226, 0.08);
+}
+
+.art-kanban-col-head {
+  padding: 10px 12px 8px;
+  border-top: 3px solid var(--vc-cyan);
+  border-bottom: 1px solid var(--glass-border);
+  background: rgba(18, 24, 42, 0.85);
+}
+
+.art-kanban-col-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.art-kanban-col-meta {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #7dd3fc;
+}
+
+.art-kanban-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+
+.art-kanban-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: rgba(18, 24, 40, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-left: 4px solid var(--vc-cyan);
+  cursor: grab;
+  transition: transform 150ms ease, border-color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+}
+
+.art-kanban-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.42);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.38);
+}
+
+.art-kanban-card.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.art-kanban-card.is-urgent {
+  border-color: rgba(239, 68, 68, 0.38);
+}
+
+.art-kanban-card.is-printing {
+  border-color: rgba(6, 182, 212, 0.48);
+}
+
+.art-kanban-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.art-kanban-thumb {
+  width: 46px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  background: #060913;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.art-kanban-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.art-kanban-titles strong {
+  font-size: 12.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.art-kanban-titles small {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-kanban-live {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: #67e8f9;
+}
+
+.art-kanban-empty {
+  padding: 18px 10px;
+  font-size: 11.5px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ambient-bg,
   .view-pane.active,
@@ -5501,7 +6105,9 @@ code {
   .monthly-mat-fill,
   .art-thumb-img,
   .nav-icon,
-  .btn {
+  .btn,
+  .art-cal-event,
+  .art-kanban-card {
     transition: none !important;
     transform: none !important;
   }
