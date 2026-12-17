@@ -1435,3 +1435,19 @@ test('v2.39.1 refreshRipOrderSyncProposals top-level scope, Solo hoy printedAt f
   );
   assert.match(logSlice, /printed_at\.gte\./);
 });
+
+test('v2.40.0 Visual Corp Studio Motion keyframes, spotlight, animated counters & reduced motion', () => {
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(cssSrc, /@keyframes vcCmykBeamFlow/);
+  assert.match(cssSrc, /@keyframes vcCardRise/);
+  assert.match(cssSrc, /@keyframes vcStatusPulse/);
+  assert.match(cssSrc, /@keyframes vcSheenSweep/);
+  assert.match(cssSrc, /@keyframes vcBarGrowY/);
+  assert.match(cssSrc, /@keyframes vcToastPop/);
+  assert.match(cssSrc, /@media \(prefers-reduced-motion: reduce\)/);
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(appSrc, /function initInteractiveCardSpotlight\(\)/);
+  assert.match(appSrc, /function animateCounterText\(/);
+  assert.match(appSrc, /--stagger-i/);
+});

@@ -5245,12 +5245,252 @@ code {
   transition: width 260ms ease;
 }
 
+/* ============================================================
+   v2.40.0: Visual Corp Studio Motion (CMYK Beam, Spotlight, Sheen, Pulse)
+   ============================================================ */
+
+@keyframes vcCmykBeamFlow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes vcCardRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vcStatusPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.72;
+  }
+}
+
+@keyframes vcSheenSweep {
+  from { transform: translateX(-140%) skewX(-24deg); }
+  to { transform: translateX(260%) skewX(-24deg); }
+}
+
+@keyframes vcBarGrowY {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.45;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes vcToastPop {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ambient-bg {
+  height: 3px;
+  background: linear-gradient(90deg, #009ee2 0%, #e5007e 34%, #ffec00 68%, #009ee2 100%);
+  background-size: 220% 100%;
+  box-shadow: 0 1px 14px rgba(0, 158, 226, 0.45), 0 1px 22px rgba(229, 0, 126, 0.28);
+  animation: vcCmykBeamFlow 9s ease infinite;
+}
+
+.glass-card,
+.art-card,
+.fleet-printer-card,
+.art-summary-card,
+.monthly-kpi-card {
+  position: relative;
+}
+
+.glass-card::before,
+.art-card::before,
+.fleet-printer-card::before,
+.art-summary-card::before,
+.monthly-kpi-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 2;
+  background: radial-gradient(
+    320px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(0, 158, 226, 0.13),
+    rgba(229, 0, 126, 0.06) 44%,
+    transparent 72%
+  );
+  transition: opacity 220ms ease;
+}
+
+.glass-card:hover::before,
+.art-card:hover::before,
+.fleet-printer-card:hover::before,
+.art-summary-card:hover::before,
+.monthly-kpi-card:hover::before {
+  opacity: 1;
+}
+
+.btn {
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.972);
+}
+
+.btn-primary,
+.btn-cyan,
+.fleet-hero-pause-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-primary::after,
+.btn-cyan::after,
+.fleet-hero-pause-btn::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+}
+
+.btn-primary:hover:not(:disabled)::after,
+.btn-cyan:hover:not(:disabled)::after,
+.fleet-hero-pause-btn:hover:not(:disabled)::after {
+  animation: vcSheenSweep 720ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-cyan:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(0, 158, 226, 0.28);
+}
+
+.nav-icon {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+.nav-item:hover .nav-icon {
+  transform: translateX(2px) scale(1.06);
+  opacity: 1;
+}
+
+.nav-item.active::before {
+  box-shadow: 0 0 12px rgba(0, 158, 226, 0.58);
+}
+
+.status-ok .status-dot,
+.nav-dot:not(.hidden),
+.fleet-printer-dot.is-running {
+  animation: vcStatusPulse 2.4s ease-in-out infinite;
+}
+
+.art-thumb-btn {
+  overflow: hidden;
+}
+
+.art-thumb-img {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), filter 200ms ease;
+}
+
+.art-thumb-btn:hover .art-thumb-img,
+.art-card:hover .art-thumb-img {
+  transform: scale(1.045);
+}
+
+.art-summary-card,
+.monthly-kpi-card,
+.fleet-printer-card {
+  animation: vcCardRise 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-i, 0) * 35ms);
+}
+
+.art-summary-card:nth-child(1) { --stagger-i: 0; }
+.art-summary-card:nth-child(2) { --stagger-i: 1; }
+.art-summary-card:nth-child(3) { --stagger-i: 2; }
+.art-summary-card:nth-child(4) { --stagger-i: 3; }
+
+.art-card[style*='--stagger-i'] {
+  animation: vcCardRise 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-i, 0) * 32ms);
+}
+
+.monthly-day-bar {
+  transform-origin: bottom center;
+  animation: vcBarGrowY 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-card {
+  position: relative;
+}
+
+.modal-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 14px 14px 0 0;
+  background: var(--vc-gradient);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.toast-banner:not(.hidden) {
+  animation: vcToastPop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .ambient-bg,
   .view-pane.active,
   .modal-overlay:not(.hidden) .modal-card,
   .live-print-fill,
-  .monthly-mat-fill {
+  .monthly-mat-fill,
+  .status-ok .status-dot,
+  .nav-dot:not(.hidden),
+  .fleet-printer-dot.is-running,
+  .art-summary-card,
+  .monthly-kpi-card,
+  .fleet-printer-card,
+  .art-card[style*='--stagger-i'],
+  .monthly-day-bar,
+  .toast-banner:not(.hidden),
+  .btn-primary::after,
+  .btn-cyan::after,
+  .fleet-hero-pause-btn::after {
     animation: none !important;
+  }
+  .glass-card::before,
+  .art-card::before,
+  .fleet-printer-card::before,
+  .art-summary-card::before,
+  .monthly-kpi-card::before {
+    display: none !important;
   }
   .art-card,
   .fleet-printer-card,
@@ -5258,7 +5498,10 @@ code {
   .monthly-kpi-card,
   .art-mat-chip,
   .monthly-day-bar,
-  .monthly-mat-fill {
+  .monthly-mat-fill,
+  .art-thumb-img,
+  .nav-icon,
+  .btn {
     transition: none !important;
     transform: none !important;
   }

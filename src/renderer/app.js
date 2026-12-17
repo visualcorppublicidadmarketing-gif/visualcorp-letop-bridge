@@ -2143,6 +2143,75 @@
     els.dailyPrintWeeklyPanel.replaceChildren(grid);
   }
 
+  function prefersReducedMotion() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  let spotlightInitialized = false;
+  function initInteractiveCardSpotlight() {
+    if (spotlightInitialized || typeof document === 'undefined') return;
+    spotlightInitialized = true;
+    let rafId = 0;
+    let pendingTarget = null;
+    let pendingX = 0;
+    let pendingY = 0;
+
+    document.addEventListener('pointermove', (ev) => {
+      if (prefersReducedMotion()) return;
+      const card = ev.target?.closest?.('.glass-card, .art-card, .fleet-printer-card, .art-summary-card, .monthly-kpi-card');
+      if (!card) return;
+      pendingTarget = card;
+      pendingX = ev.clientX;
+      pendingY = ev.clientY;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        if (!pendingTarget || !pendingTarget.isConnected) return;
+        const rect = pendingTarget.getBoundingClientRect();
+        pendingTarget.style.setProperty('--mx', `${Math.round(pendingX - rect.left)}px`);
+        pendingTarget.style.setProperty('--my', `${Math.round(pendingY - rect.top)}px`);
+      });
+    }, { passive: true });
+  }
+
+  const activeCounterAnimations = new WeakMap();
+  function animateCounterText(el, targetValue, formatter) {
+    if (!el || typeof formatter !== 'function') return;
+    const prevRaf = activeCounterAnimations.get(el);
+    if (prevRaf) window.cancelAnimationFrame(prevRaf);
+
+    const endVal = Number(targetValue);
+    if (!Number.isFinite(endVal) || prefersReducedMotion()) {
+      el.dataset.animVal = String(Number.isFinite(endVal) ? endVal : 0);
+      el.textContent = formatter(Number.isFinite(endVal) ? endVal : 0);
+      return;
+    }
+
+    const startVal = Number(el.dataset.animVal);
+    if (!Number.isFinite(startVal) || Math.abs(startVal - endVal) < 0.005) {
+      el.dataset.animVal = String(endVal);
+      el.textContent = formatter(endVal);
+      return;
+    }
+
+    const durationMs = 360;
+    const startTs = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const cur = startVal + (endVal - startVal) * eased;
+      el.textContent = formatter(t >= 1 ? endVal : cur);
+      if (t < 1 && el.isConnected) {
+        activeCounterAnimations.set(el, window.requestAnimationFrame(step));
+      } else {
+        activeCounterAnimations.delete(el);
+        el.dataset.animVal = String(endVal);
+        el.textContent = formatter(endVal);
+      }
+    };
+    activeCounterAnimations.set(el, window.requestAnimationFrame(step));
+  }
+
   function renderDailyMonthlySummaryPanel(monthly) {
     if (!els.dailyPrintMonthlyPanel || !monthly) return;
     const weeks = Array.isArray(monthly.weeks) ? monthly.weeks : [];
@@ -2162,16 +2231,22 @@
       {
         label: 'Trabajos en el mes',
         val: String(monthly.totalJobs || 0),
+        animTarget: Number(monthly.totalJobs || 0),
+        fmt: (v) => String(Math.round(v)),
         sub: `${monthly.printedCount || 0} impresos · ${monthly.pendingCount || 0} pend.`,
       },
       {
         label: 'Producción total',
         val: `${Number(monthly.totalSqm || 0).toFixed(2)} m²`,
+        animTarget: Number(monthly.totalSqm || 0),
+        fmt: (v) => `${v.toFixed(2)} m²`,
         sub: `${monthly.activeDays || 0} días activos de ${monthly.daysInMonth || 30}`,
       },
       {
         label: 'Promedio diario activo',
         val: `${Number(monthly.dailyAvgSqm || 0).toFixed(2)} m²`,
+        animTarget: Number(monthly.dailyAvgSqm || 0),
+        fmt: (v) => `${v.toFixed(2)} m²`,
         sub: 'Por día con producción',
       },
       {
@@ -2179,36 +2254,50 @@
         val: Number(monthly.totalInkMl || 0) >= 1000
           ? `${Number(monthly.totalInkLiters || 0).toFixed(2)} L`
           : `${Number(monthly.totalInkMl || 0).toFixed(0)} ml`,
+        animTarget: Number(monthly.totalInkMl || 0) >= 1000 ? Number(monthly.totalInkLiters || 0) : Number(monthly.totalInkMl || 0),
+        fmt: Number(monthly.totalInkMl || 0) >= 1000
+          ? (v) => `${v.toFixed(2)} L`
+          : (v) => `${Math.round(v)} ml`,
         sub: `~${Number(monthly.totalInkMl || 0).toFixed(0)} ml totales`,
       },
       {
         label: 'Copias totales',
         val: `${monthly.totalCopies || 0}V`,
+        animTarget: Number(monthly.totalCopies || 0),
+        fmt: (v) => `${Math.round(v)}V`,
         sub: `${mats.length} material(es) distinto(s)`,
       },
       {
         label: 'Velocidad / Tiempo RIP',
         val: monthly.avgSpeedSqmPerHour > 0 ? `${Number(monthly.avgSpeedSqmPerHour).toFixed(1)} m²/h` : '--',
+        animTarget: monthly.avgSpeedSqmPerHour > 0 ? Number(monthly.avgSpeedSqmPerHour) : null,
+        fmt: (v) => `${v.toFixed(1)} m²/h`,
         sub: monthly.totalPrintMinutes > 0
           ? `${monthly.totalPrintMinutes} min medidos (${monthly.sessionCount || 0} ses.)`
           : 'Sin sesiones RIP en el mes',
       },
     ];
-    for (const k of kpis) {
+    kpis.forEach((k, kIdx) => {
       const box = document.createElement('div');
       box.className = 'monthly-kpi-card';
+      box.style.setProperty('--stagger-i', String(kIdx));
       const lbl = document.createElement('span');
       lbl.className = 'art-summary-label';
       lbl.textContent = k.label;
       const val = document.createElement('strong');
       val.className = 'monthly-kpi-val';
-      val.textContent = k.val;
+      if (k.animTarget !== null && Number.isFinite(k.animTarget) && k.animTarget > 0) {
+        val.dataset.animVal = '0';
+        animateCounterText(val, k.animTarget, k.fmt);
+      } else {
+        val.textContent = k.val;
+      }
       const sub = document.createElement('small');
       sub.className = 'meta-muted';
       sub.textContent = k.sub;
       box.append(lbl, val, sub);
       kpiGrid.appendChild(box);
-    }
+    });
     root.appendChild(kpiGrid);
 
     // 2. CMYK ink distribution bar (if > 0)
@@ -7844,9 +7933,10 @@
   function renderArtCards(container, list) {
     const grid = document.createElement('div');
     grid.className = 'art-queue-grid';
-    for (const item of list) {
+    list.forEach((item, cardIdx) => {
       const card = document.createElement('article');
       card.className = 'art-card';
+      if (cardIdx < 10) card.style.setProperty('--stagger-i', String(cardIdx));
       if (item.isUrgent && item.status !== 'printed') card.classList.add('is-urgent');
       if (item.livePrint && item.status !== 'printed') card.classList.add('is-printing');
       if (item.status === 'printed') card.classList.add('is-printed');
@@ -7958,7 +8048,7 @@
       card.appendChild(actions);
 
       grid.appendChild(card);
-    }
+    });
     container.appendChild(grid);
   }
 
@@ -9004,10 +9094,17 @@
       byMaterial.set(matKey, prev);
     }
 
-    if (els.artSummaryCountVal) els.artSummaryCountVal.textContent = printingCount > 0 ? `${list.length} (${printingCount} en impr.)` : String(list.length);
-    if (els.artSummaryCopiesVal) els.artSummaryCopiesVal.textContent = `${totalCopies}V`;
+    if (els.artSummaryCountVal) {
+      animateCounterText(els.artSummaryCountVal, list.length, (v) => {
+        const n = Math.round(v);
+        return printingCount > 0 ? `${n} (${printingCount} en impr.)` : String(n);
+      });
+    }
+    if (els.artSummaryCopiesVal) {
+      animateCounterText(els.artSummaryCopiesVal, totalCopies, (v) => `${Math.round(v)}V`);
+    }
     if (els.artSummarySqmVal) {
-      els.artSummarySqmVal.textContent = `${totalSqm.toFixed(2)} m²`;
+      animateCounterText(els.artSummarySqmVal, totalSqm, (v) => `${v.toFixed(2)} m²`);
     }
     if (els.artSummarySqmSub) {
       const extraBits = [];
@@ -9776,10 +9873,11 @@
         els.fleetPrintersGrid.replaceChildren(emptyP);
       } else {
         const pFrag = document.createDocumentFragment();
-        for (const p of printers) {
+        printers.forEach((p, pIdx) => {
           const isSelected = p.targetId === selectedFleetTargetId;
           const card = document.createElement('article');
           card.className = `fleet-printer-card${isSelected ? ' is-selected' : ''}`;
+          if (pIdx < 10) card.style.setProperty('--stagger-i', String(pIdx));
           card.setAttribute('role', 'button');
           card.tabIndex = 0;
           const selectThis = () => {
@@ -9902,7 +10000,7 @@
           card.appendChild(quickBtns);
 
           pFrag.appendChild(card);
-        }
+        });
         els.fleetPrintersGrid.replaceChildren(pFrag);
       }
     }
@@ -12608,6 +12706,7 @@
     els.fleetCancelSelectedBtn?.addEventListener('click', () => {
       void sendSelectedFleetAction('cancel');
     });
+    initInteractiveCardSpotlight();
   }
 
   let cmdPaletteSelectedIdx = 0;
