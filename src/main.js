@@ -162,6 +162,15 @@ const {
   createRcloneMountManager,
 } = require('./rclone-mount');
 const {
+  detectUpscalerEngines,
+  installRealEsrganEngine,
+  inspectStudioSource,
+  exportStudioTiff,
+  optimizeExistingTiff,
+  loadStudioRegistry,
+  updateStudioRegistryLink,
+} = require('./tiff-studio');
+const {
   PC_USAGE_ROLES,
   sanitizeUsageRole,
   normalizeHardwareLabel,
@@ -910,6 +919,8 @@ const DEFAULT_CONFIG = {
   remoteGatewayToken: '',
   gatewayExtraShares: [],
   artExplorerMode: 'auto',
+  tiffStudioOutputDir: '',
+  replicateApiToken: '',
   viewMode: 'admin',
   machineHourlyCost: 0,
   corporateEmail: '',
@@ -2469,6 +2480,8 @@ function bootstrap() {
       artExplorerMode: ['auto', 'local', 'remote'].includes(String(src.artExplorerMode || '').toLowerCase())
         ? String(src.artExplorerMode).toLowerCase()
         : 'auto',
+      tiffStudioOutputDir: normalizeSafeFolderPath(src.tiffStudioOutputDir),
+      replicateApiToken: String(src.replicateApiToken || '').trim().slice(0, 200),
       viewMode: normalizeViewMode(src.viewMode),
       corporateEmail: sanitizeCorporateEmail(src.corporateEmail),
       googleProfile: sanitizeGoogleProfile(src.googleProfile),
@@ -15822,6 +15835,254 @@ function bootstrap() {
         forceMigrate: Boolean(payload?.forceMigrate),
         includeRustDesk: Boolean(payload?.includeRustDesk),
       });
+    });
+
+    // ================= ESTUDIO TIFF & PREPRENSA IA =================
+    const sendStudioProgress = (info = {}) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('bridge:tiff-studio-progress', info);
+      }
+    };
+
+    ipcMain.handle('bridge:tiff-studio-pick-files', async (_event, payload = {}) => {
+      const mode = payload?.mode === 'tiff_only' ? 'tiff_only' : 'all';
+      const filters =
+        mode === 'tiff_only'
+          ? [{ name: 'Archivos TIFF', extensions: ['tif', 'tiff'] }]
+          : [
+              {
+                name: 'Artes, Imágenes y PDF',
+                extensions: ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg', 'pdf', 'tif', 'tiff'],
+              },
+            ];
+      const dlg = await dialog.showOpenDialog(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+        title: mode === 'tiff_only' ? 'Seleccionar TIFF para optimizar' : 'Seleccionar archivos para Estudio TIFF & IA',
+        properties: mode === 'tiff_only' ? ['openFile'] : ['openFile', 'multiSelections'],
+        filters,
+      });
+      if (dlg.canceled || !Array.isArray(dlg.filePaths)) return { canceled: true, filePaths: [] };
+      return { canceled: false, filePaths: dlg.filePaths.slice(0, 25) };
+    });
+
+    ipcMain.handle('bridge:tiff-studio-inspect', async (_event, payload = {}) => {
+      try {
+        return await inspectStudioSource({ filePath: String(payload?.filePath || '') });
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error inspeccionando el archivo.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-read-pdf', async (_event, payload = {}) => {
+      try {
+        const target = path.resolve(String(payload?.filePath || ''));
+        if (!target || path.extname(target).toLowerCase() !== '.pdf' || !fs.existsSync(target)) {
+          return { ok: false, message: 'Archivo PDF no encontrado.' };
+        }
+        const stat = await fs.promises.stat(target);
+        if (stat.size > 150 * 1024 * 1024) {
+          return { ok: false, message: 'El PDF supera 150 MB.' };
+        }
+        const buf = await fs.promises.readFile(target);
+        return { ok: true, base64: buf.toString('base64'), fileName: path.basename(target), sizeBytes: stat.size };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error leyendo PDF.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-engines', async () => {
+      try {
+        const info = await detectUpscalerEngines(app.getPath('userData'), {
+          replicateApiToken: config.replicateApiToken,
+        });
+        return {
+          ok: true,
+          ...info,
+          defaultOutputDir: normalizeSafeFolderPath(config.tiffStudioOutputDir) || normalizeSafeFolderPath(config.artQueueDirPath) || '',
+          artQueueDirPath: normalizeSafeFolderPath(config.artQueueDirPath) || '',
+        };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error detectando motores IA.', engines: [] };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-install-realesrgan', async () => {
+      try {
+        const res = await installRealEsrganEngine(app.getPath('userData'), sendStudioProgress);
+        appendLog('info', '[Estudio TIFF] Motor Real-ESRGAN NCNN Vulkan instalado localmente.');
+        return res;
+      } catch (err) {
+        appendLog('warn', `[Estudio TIFF] Error instalando Real-ESRGAN: ${err?.message || err}`);
+        return { ok: false, message: err?.message || 'No se pudo instalar Real-ESRGAN.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-save-settings', async (_event, payload = {}) => {
+      try {
+        const nextPatch = {};
+        if (typeof payload?.tiffStudioOutputDir === 'string') {
+          nextPatch.tiffStudioOutputDir = normalizeSafeFolderPath(payload.tiffStudioOutputDir);
+        }
+        if (typeof payload?.replicateApiToken === 'string') {
+          nextPatch.replicateApiToken = payload.replicateApiToken.trim().slice(0, 200);
+        }
+        persistConfig({ ...config, ...nextPatch });
+        return {
+          ok: true,
+          replicateConfigured: Boolean(config.replicateApiToken),
+          defaultOutputDir: normalizeSafeFolderPath(config.tiffStudioOutputDir) || normalizeSafeFolderPath(config.artQueueDirPath) || '',
+        };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'No se pudo guardar la configuración.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-export', async (_event, payload = {}) => {
+      try {
+        const fallbackDir = normalizeSafeFolderPath(config.tiffStudioOutputDir) || normalizeSafeFolderPath(config.artQueueDirPath) || '';
+        const res = await exportStudioTiff(
+          {
+            ...payload,
+            outputDir: String(payload?.outputDir || '').trim() || fallbackDir,
+            userDataDir: app.getPath('userData'),
+            replicateApiToken: config.replicateApiToken || '',
+          },
+          sendStudioProgress,
+        );
+        appendLog(
+          'info',
+          `[Estudio TIFF] Exportado ${res.artId} (${res.files?.length || 1} archivo(s), IA: ${res.upscaledWith})${res.orderCode ? ` · Orden ${res.orderCode}` : ''}.`,
+        );
+
+        const queueDir = normalizeSafeFolderPath(config.artQueueDirPath);
+        const firstPath = String(res.files?.[0]?.filePath || '');
+        if (queueDir && firstPath && path.resolve(firstPath).toLowerCase().startsWith(path.resolve(queueDir).toLowerCase())) {
+          if (artQueueService && typeof artQueueService.scanNow === 'function') {
+            setTimeout(() => void artQueueService.scanNow({ reason: 'tiff_studio_export' }), 900);
+          }
+        }
+
+        if (supabaseClient && isUuid(config.organizationId) && res.orderCode) {
+          const cleanName = String(res.files?.[0]?.fileName || '');
+          if (cleanName) {
+            try {
+              await supabaseClient
+                .from('fleet_art_queue')
+                .update({
+                  order_code: res.orderCode,
+                  tiff_meta: {
+                    ...(res.files?.[0]?.tiffMeta || {}),
+                    artId: res.artId,
+                    productionJobId: res.productionJobId || null,
+                    upscaledWith: res.upscaledWith,
+                    inkEstimate: res.inkEstimate || undefined,
+                  },
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('organization_id', config.organizationId)
+                .eq('file_name', cleanName);
+            } catch {
+              // Ignore telemetry/order tag update errors
+            }
+          }
+        }
+
+        return res;
+      } catch (err) {
+        appendLog('warn', `[Estudio TIFF] Falló exportación: ${err?.message || err}`);
+        return { ok: false, message: err?.message || 'Error exportando TIFF.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-optimize-tiff', async (_event, payload = {}) => {
+      try {
+        const res = await optimizeExistingTiff(payload);
+        appendLog('info', `[Estudio TIFF] Optimizado TIFF (${res.savedPct}% ahorro): ${res.outputFileName}`);
+        return res;
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error optimizando TIFF.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-list-registry', async (_event, payload = {}) => {
+      try {
+        const search = String(payload?.search || '').trim().toLowerCase();
+        const items = await loadStudioRegistry(app.getPath('userData'));
+        const filtered = search
+          ? items.filter((it) =>
+              `${it.artId || ''} ${it.fileName || ''} ${it.orderCode || ''} ${it.customerName || ''} ${it.advisorName || ''}`
+                .toLowerCase()
+                .includes(search),
+            )
+          : items;
+        const enriched = await Promise.all(
+          filtered.slice(0, 80).map(async (it) => {
+            let thumbDataUrl = '';
+            if (it.thumbPath && fs.existsSync(it.thumbPath)) {
+              try {
+                const buf = await fs.promises.readFile(it.thumbPath);
+                thumbDataUrl = `data:image/webp;base64,${buf.toString('base64')}`;
+              } catch {
+                thumbDataUrl = '';
+              }
+            }
+            return { ...it, thumbDataUrl };
+          }),
+        );
+        return { ok: true, items: enriched };
+      } catch (err) {
+        return { ok: false, items: [], message: err?.message || 'Error listando registro Studio.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-link-order', async (_event, payload = {}) => {
+      try {
+        const artId = String(payload?.artId || '').trim().toUpperCase();
+        const orderCode = String(payload?.orderCode || '').trim().toUpperCase();
+        const productionJobId = payload?.productionJobId || null;
+        const customerName = String(payload?.customerName || '').trim();
+        const updated = await updateStudioRegistryLink(app.getPath('userData'), {
+          artId,
+          orderCode,
+          productionJobId,
+          customerName,
+          notes: payload?.notes,
+        });
+        if (!updated) {
+          return { ok: false, message: `No se encontró el arte ${artId} en el registro local.` };
+        }
+        if (supabaseClient && isUuid(config.organizationId) && orderCode && updated.fileName) {
+          try {
+            await supabaseClient
+              .from('fleet_art_queue')
+              .update({
+                order_code: orderCode,
+                customer_name: customerName || null,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('organization_id', config.organizationId)
+              .or(`file_name.eq.${updated.fileName},job_title.ilike.%${artId}%`);
+          } catch {
+            // Ignore Supabase update failures
+          }
+        }
+        appendLog('info', `[Estudio TIFF] Arte ${artId} vinculado a orden ${orderCode || 'sin código'}.`);
+        return { ok: true, entry: updated };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'No se pudo vincular el arte con la orden.' };
+      }
+    });
+
+    ipcMain.handle('bridge:tiff-studio-open-path', async (_event, payload = {}) => {
+      try {
+        const target = path.resolve(String(payload?.filePath || ''));
+        if (!target || !fs.existsSync(target)) {
+          return { ok: false, message: 'El archivo no existe en disco.' };
+        }
+        shell.showItemInFolder(target);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'No se pudo abrir la ubicación.' };
+      }
     });
   }
 

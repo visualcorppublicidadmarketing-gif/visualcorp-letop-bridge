@@ -208,6 +208,20 @@ contextBridge.exposeInMainWorld('letopBridge', {
   getConsumablesStock: () => ipcRenderer.invoke('bridge:get-consumables-stock'),
   upsertConsumableStock: (payload) => ipcRenderer.invoke('bridge:upsert-consumable-stock', payload),
   triggerFleetMassUpdate: (payload) => ipcRenderer.invoke('bridge:trigger-fleet-mass-update', payload),
+
+  // Estudio TIFF & Preprensa IA
+  pickTiffStudioFiles: (payload) => ipcRenderer.invoke('bridge:tiff-studio-pick-files', payload),
+  inspectTiffStudioFile: (payload) => ipcRenderer.invoke('bridge:tiff-studio-inspect', payload),
+  readTiffStudioPdf: (payload) => ipcRenderer.invoke('bridge:tiff-studio-read-pdf', payload),
+  getTiffStudioEngines: () => ipcRenderer.invoke('bridge:tiff-studio-engines'),
+  installRealEsrganEngine: () => ipcRenderer.invoke('bridge:tiff-studio-install-realesrgan'),
+  saveTiffStudioSettings: (payload) => ipcRenderer.invoke('bridge:tiff-studio-save-settings', payload),
+  exportTiffStudio: (payload) => ipcRenderer.invoke('bridge:tiff-studio-export', payload),
+  optimizeStudioTiff: (payload) => ipcRenderer.invoke('bridge:tiff-studio-optimize-tiff', payload),
+  listTiffStudioRegistry: (payload) => ipcRenderer.invoke('bridge:tiff-studio-list-registry', payload),
+  linkTiffStudioArtToOrder: (payload) => ipcRenderer.invoke('bridge:tiff-studio-link-order', payload),
+  openTiffStudioPath: (payload) => ipcRenderer.invoke('bridge:tiff-studio-open-path', payload),
+  onTiffStudioProgress: (callback) => subscribe('bridge:tiff-studio-progress', callback),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -326,4 +340,18 @@ contextBridge.exposeInMainWorld('vcBridge', {
   getConsumablesStock: () => ipcRenderer.invoke('bridge:get-consumables-stock'),
   upsertConsumableStock: (payload) => ipcRenderer.invoke('bridge:upsert-consumable-stock', payload),
   triggerFleetMassUpdate: (payload) => ipcRenderer.invoke('bridge:trigger-fleet-mass-update', payload),
+
+  // Estudio TIFF & Preprensa IA
+  pickTiffStudioFiles: (payload) => ipcRenderer.invoke('bridge:tiff-studio-pick-files', payload),
+  inspectTiffStudioFile: (payload) => ipcRenderer.invoke('bridge:tiff-studio-inspect', payload),
+  readTiffStudioPdf: (payload) => ipcRenderer.invoke('bridge:tiff-studio-read-pdf', payload),
+  getTiffStudioEngines: () => ipcRenderer.invoke('bridge:tiff-studio-engines'),
+  installRealEsrganEngine: () => ipcRenderer.invoke('bridge:tiff-studio-install-realesrgan'),
+  saveTiffStudioSettings: (payload) => ipcRenderer.invoke('bridge:tiff-studio-save-settings', payload),
+  exportTiffStudio: (payload) => ipcRenderer.invoke('bridge:tiff-studio-export', payload),
+  optimizeStudioTiff: (payload) => ipcRenderer.invoke('bridge:tiff-studio-optimize-tiff', payload),
+  listTiffStudioRegistry: (payload) => ipcRenderer.invoke('bridge:tiff-studio-list-registry', payload),
+  linkTiffStudioArtToOrder: (payload) => ipcRenderer.invoke('bridge:tiff-studio-link-order', payload),
+  openTiffStudioPath: (payload) => ipcRenderer.invoke('bridge:tiff-studio-open-path', payload),
+  onTiffStudioProgress: (callback) => subscribe('bridge:tiff-studio-progress', callback),
 });

@@ -6471,3 +6471,352 @@ code {
     transform: none !important;
   }
 }
+
+/* ================= ESTUDIO TIFF & PREPRENSA IA ================= */
+.ts-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ts-dropzone {
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border: 1.5px dashed rgba(56, 189, 248, 0.42);
+  background: rgba(14, 165, 233, 0.06);
+  display: grid;
+  gap: 10px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.ts-dropzone.is-dragover {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.ts-dropzone-inner {
+  display: grid;
+  gap: 4px;
+}
+
+.ts-source-queue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ts-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.95fr) minmax(340px, 1.3fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.ts-preview-col,
+.ts-controls-col {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.ts-preview-stage {
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(6, 9, 20, 0.85);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.ts-preview-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  transition: transform 0.2s ease;
+}
+
+.ts-pdf-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ts-quality-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ts-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ts-calc-item {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.03);
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ts-calc-item span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ts-calc-item strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-section {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.ts-section:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.ts-section h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+}
+
+.ts-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ts-dim-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr) minmax(105px, 0.9fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.ts-lock-wrap {
+  padding-bottom: 2px;
+}
+
+.ts-inline-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.ts-transform-row,
+.ts-finishes-bar,
+.ts-export-cta-row,
+.ts-output-dir-row,
+.ts-art-id-group,
+.ts-cloud-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ts-output-dir-row input {
+  flex: 1 1 220px;
+}
+
+.ts-small-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ts-small-field input[type='number'] {
+  width: 70px;
+}
+
+.ts-color-input {
+  width: 34px;
+  height: 30px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ts-art-id-pill {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-weight: 800;
+}
+
+.ts-filename-preview-box {
+  display: grid;
+  gap: 4px;
+}
+
+.ts-cloud-details {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ts-cloud-details summary {
+  cursor: pointer;
+}
+
+.ts-cloud-row {
+  margin-top: 8px;
+}
+
+.ts-progress-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.ts-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.ts-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.ts-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #e5007e);
+  transition: width 0.25s ease;
+}
+
+.ts-result-box {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.ts-result-box.is-error {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.ts-registry-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.ts-registry-card {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.03);
+  min-width: 0;
+}
+
+.ts-registry-thumb {
+  width: 64px;
+  height: 48px;
+  border-radius: 8px;
+  background: rgba(6, 9, 20, 0.85);
+  border: 1px solid var(--glass-border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.ts-registry-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.ts-registry-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ts-registry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ts-registry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 1080px) {
+  .ts-workspace-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .ts-dim-row,
+  .ts-calc-grid,
+  .ts-registry-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-dropzone,
+  .ts-preview-img,
+  .ts-progress-fill {
+    transition: none !important;
+  }
+}
+

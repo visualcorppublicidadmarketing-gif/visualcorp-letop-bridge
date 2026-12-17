@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://iomdmclkimfmvlzcrkyz.supabase.co; connect-src 'none'; object-src 'none'; base-uri 'self';"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://iomdmclkimfmvlzcrkyz.supabase.co; worker-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'self';"
     />
     <title>Visual Corp Control</title>
     <link rel="stylesheet" href="styles.css" />
@@ -76,6 +76,14 @@
               </svg>
               <span>Cola de Artes</span>
               <span id="navArtQueueBadge" class="pill pill-mono hidden">0</span>
+            </button>
+
+            <button type="button" class="nav-item" data-view="tiff-studio" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1m0-12.8l-2.1 2.1m-8.6 8.6l-2.1 2.1" />
+                <circle cx="12" cy="12" r="3.5" />
+              </svg>
+              <span>Estudio TIFF &amp; IA</span>
             </button>
 
             <button type="button" class="nav-item" data-view="work-orders" role="tab" aria-selected="false">
@@ -697,6 +705,343 @@
               </div>
             </form>
           </details>
+        </section>
+
+        <!-- VIEW: ESTUDIO TIFF & PREPRENSA IA -->
+        <section id="view-tiff-studio" class="view-pane" role="tabpanel" aria-label="Estudio TIFF y Preprensa IA">
+          <header class="view-header">
+            <div>
+              <h1>Estudio TIFF &amp; Preprensa IA</h1>
+              <p class="view-subtitle">Convierte JPG, PNG, WebP, SVG o PDF a TIFF de imprenta CMYK/LZW con medidas exactas (px, cm, mm, m), mejora de calidad IA, panelizado y ID único vinculado a órdenes.</p>
+            </div>
+            <div class="header-actions export-toolbar-group">
+              <button id="tsPickFilesBtn" type="button" class="btn btn-primary btn-sm">+ Cargar archivos (JPG / PNG / PDF / TIFF)</button>
+              <button id="tsClearQueueBtn" type="button" class="btn btn-ghost btn-sm">Limpiar cola</button>
+            </div>
+          </header>
+
+          <div class="ts-subtabs" role="tablist" aria-label="Herramientas de Estudio TIFF">
+            <button type="button" class="art-scope-btn ts-tab-btn is-active" data-ts-tab="convert" role="tab" aria-selected="true">Conversor &amp; Mejora IA → TIFF</button>
+            <button type="button" class="art-scope-btn ts-tab-btn" data-ts-tab="optimize" role="tab" aria-selected="false">Optimizador de TIFF Pesados</button>
+            <button type="button" class="art-scope-btn ts-tab-btn" data-ts-tab="registry" role="tab" aria-selected="false">Registro IDs y Vínculo con Órdenes</button>
+          </div>
+
+          <!-- TAB 1: CONVERSOR & MEJORA IA -->
+          <div id="tsTabConvert" class="ts-tab-panel active">
+            <div id="tsDropzone" class="ts-dropzone glass-card" tabindex="0">
+              <div class="ts-dropzone-inner">
+                <strong style="font-size: 14px;">Arrastra imágenes (JPG, PNG, WebP, SVG, TIFF) o PDFs aquí</strong>
+                <span class="card-desc">Los formatos con transparencia o PDF se preparan a prueba de RIP antes de codificar CMYK LZW · Cada exportación genera su miniatura WebP e ID único <code>ART-XXXXX</code>.</span>
+              </div>
+              <div id="tsSourceQueueBar" class="ts-source-queue hidden"></div>
+            </div>
+
+            <div class="ts-workspace-grid">
+              <!-- COLUMNA IZQUIERDA: PREVIEW + PREFLIGHT -->
+              <div class="glass-card ts-preview-col">
+                <div class="card-head">
+                  <div>
+                    <h2 id="tsSourceTitle">Sin archivo cargado</h2>
+                    <p id="tsSourceMeta" class="card-desc">Carga un JPG, PNG o PDF para ver dimensiones originales y calidad de salida.</p>
+                  </div>
+                  <div id="tsPdfPageControls" class="ts-pdf-controls hidden">
+                    <button id="tsPdfPrevBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Página anterior">◀</button>
+                    <span id="tsPdfPageLabel" class="pill pill-mono">Pág 1 / 1</span>
+                    <button id="tsPdfNextBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Página siguiente">▶</button>
+                  </div>
+                </div>
+
+                <div class="ts-preview-stage">
+                  <img id="tsPreviewImg" class="ts-preview-img hidden" alt="Vista previa del archivo cargado" />
+                  <div id="tsPreviewEmpty" class="empty-box">Vista previa instantánea aquí (incluye PDF multipágina).</div>
+                </div>
+
+                <div id="tsQualityBanner" class="ts-quality-banner">
+                  <span id="tsQualityPill" class="pill">Listo</span>
+                  <span id="tsQualityText" class="card-desc">Selecciona medidas para calcular el DPI efectivo real.</span>
+                </div>
+
+                <div id="tsOutputCalcGrid" class="ts-calc-grid">
+                  <div class="ts-calc-item"><span>Píxeles finales</span><strong id="tsCalcPixels">—</strong></div>
+                  <div class="ts-calc-item"><span>Área real (+sangrado)</span><strong id="tsCalcArea">—</strong></div>
+                  <div class="ts-calc-item"><span>Paneles rollo</span><strong id="tsCalcPanels">1 pieza</strong></div>
+                </div>
+
+                <div id="tsProgressWrap" class="ts-progress-wrap hidden">
+                  <div class="ts-progress-head">
+                    <span id="tsProgressStage">Procesando...</span>
+                    <strong id="tsProgressPct">0%</strong>
+                  </div>
+                  <div class="ts-progress-track">
+                    <div id="tsProgressFill" class="ts-progress-fill" style="width: 0%;"></div>
+                  </div>
+                </div>
+
+                <div id="tsResultBox" class="ts-result-box hidden"></div>
+              </div>
+
+              <!-- COLUMNA DERECHA: CONTROLES PRO DE MEDIDAS, IA Y NOMENCLATURA -->
+              <div class="glass-card ts-controls-col">
+                <div class="ts-section">
+                  <h3>1. Medidas físicas, unidad y transformación</h3>
+                  <div class="ts-dim-row">
+                    <div>
+                      <label for="tsWidthInput" class="field-label">Ancho</label>
+                      <input id="tsWidthInput" type="number" step="any" min="0.01" class="input" placeholder="Ancho" />
+                    </div>
+                    <div class="ts-lock-wrap">
+                      <button id="tsLockAspectBtn" type="button" class="btn btn-cyan btn-sm is-locked" aria-pressed="true" title="Alternar escala proporcional o medidas libres">🔒 Proporción</button>
+                    </div>
+                    <div>
+                      <label for="tsHeightInput" class="field-label">Alto</label>
+                      <input id="tsHeightInput" type="number" step="any" min="0.01" class="input" placeholder="Alto" />
+                    </div>
+                    <div>
+                      <label for="tsUnitSelect" class="field-label">Unidad</label>
+                      <select id="tsUnitSelect" class="input select-input" aria-label="Unidad de medida">
+                        <option value="cm" selected>cm</option>
+                        <option value="mm">mm</option>
+                        <option value="m">metros</option>
+                        <option value="in">pulgadas</option>
+                        <option value="px">píxeles</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="ts-inline-controls">
+                    <div>
+                      <label for="tsDpiSelect" class="field-label">Resolución (DPI)</label>
+                      <select id="tsDpiSelect" class="input select-input">
+                        <option value="72">72 DPI (Vallas / Gran formato lejano)</option>
+                        <option value="100">100 DPI (Lonas estándar)</option>
+                        <option value="150" selected>150 DPI (Visual Corp RIP recomendado)</option>
+                        <option value="200">200 DPI (Vinil / Alta definición)</option>
+                        <option value="300">300 DPI (Fine Art / Stickers pequeños)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="tsColorSpaceSelect" class="field-label">Perfil Color TIFF</label>
+                      <select id="tsColorSpaceSelect" class="input select-input">
+                        <option value="cmyk" selected>CMYK Imprenta (4 canales)</option>
+                        <option value="rgb">RGB Alta Gama</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="tsCompressionSelect" class="field-label">Compresión</label>
+                      <select id="tsCompressionSelect" class="input select-input">
+                        <option value="lzw" selected>LZW (Sin pérdida · RIP)</option>
+                        <option value="deflate">Deflate / ZIP</option>
+                        <option value="none">Sin compresión</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="ts-transform-row">
+                    <label class="ts-small-field">
+                      <span>Sangrado (cm)</span>
+                      <input id="tsBleedCmInput" type="number" step="0.5" min="0" max="20" value="0" class="input input-compact" />
+                    </label>
+                    <label class="ts-small-field">
+                      <span>Fondo alfa</span>
+                      <input id="tsFlattenBgInput" type="color" value="#ffffff" class="ts-color-input" title="Color de fondo si la imagen es PNG transparente" />
+                    </label>
+                    <button id="tsRotateBtn" type="button" class="btn btn-ghost btn-sm" title="Rotar 90 grados">↻ 90° (<span id="tsRotateLabel">0°</span>)</button>
+                    <button id="tsMirrorBtn" type="button" class="btn btn-ghost btn-sm" aria-pressed="false" title="Modo espejo para vinil o sublimación">⇄ Espejo</button>
+                  </div>
+                </div>
+
+                <div class="ts-section">
+                  <div class="ts-section-head">
+                    <h3>2. Mejora de calidad IA (antes de exportar a TIFF)</h3>
+                    <button id="tsInstallRealEsrganBtn" type="button" class="btn btn-ghost btn-sm">Instalar Real-ESRGAN IA GPU</button>
+                  </div>
+                  <div class="ts-inline-controls">
+                    <div>
+                      <label for="tsUpscaleEngineSelect" class="field-label">Motor de mejora</label>
+                      <select id="tsUpscaleEngineSelect" class="input select-input">
+                        <option value="auto" selected>Automático si hace falta resolución</option>
+                        <option value="sharp-pro">Sharp Pro CPU (Offline inmediato)</option>
+                        <option value="realesrgan">IA Real-ESRGAN GPU (Vulkan local)</option>
+                        <option value="upscayl">Upscayl CLI (Instalado en PC)</option>
+                        <option value="replicate">Nube Online Replicate API</option>
+                        <option value="none">Sin escalado extra (Directo)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="tsUpscaleScaleSelect" class="field-label">Factor</label>
+                      <select id="tsUpscaleScaleSelect" class="input select-input">
+                        <option value="2" selected>2x (Rápido / Balanceado)</option>
+                        <option value="3">3x</option>
+                        <option value="4">4x (Máximo detalle IA)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="tsUpscaleModelSelect" class="field-label">Tipo de arte</label>
+                      <select id="tsUpscaleModelSelect" class="input select-input">
+                        <option value="realesrgan-x4plus" selected>Foto / Lonas (x4plus)</option>
+                        <option value="realesrgan-x4plus-anime">Logos / Vectores / Ilustración</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div id="tsEnginesStatusLine" class="card-desc" style="margin-top: 6px; font-size: 11.5px;">Verificando motores IA locales...</div>
+                  <details class="ts-cloud-details">
+                    <summary>Token opcional Nube Replicate (si la PC no tiene GPU Vulkan)</summary>
+                    <div class="ts-cloud-row">
+                      <input id="tsReplicateTokenInput" type="password" class="input input-compact" placeholder="r8_... (opcional, se guarda solo local)" autocomplete="off" />
+                      <button id="tsSaveCloudTokenBtn" type="button" class="btn btn-blue btn-sm">Guardar token</button>
+                    </div>
+                  </details>
+                </div>
+
+                <div class="ts-section">
+                  <div class="ts-section-head">
+                    <h3>3. Panelizado Gigantografía (opcional)</h3>
+                    <label class="toggle-inline">
+                      <input id="tsPanelizeToggle" type="checkbox" />
+                      <span>Dividir si supera el rollo</span>
+                    </label>
+                  </div>
+                  <div id="tsPanelizeFields" class="ts-inline-controls hidden">
+                    <div>
+                      <label for="tsRollWidthSelect" class="field-label">Ancho de rollo</label>
+                      <select id="tsRollWidthSelect" class="input select-input">
+                        <option value="152">152 cm (Vinil / Adhesivo)</option>
+                        <option value="160">160 cm</option>
+                        <option value="180">180 cm (Lona media)</option>
+                        <option value="220">220 cm</option>
+                        <option value="320" selected>320 cm (Lona gigante)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="tsOverlapCmInput" class="field-label">Traslape (cm)</label>
+                      <input id="tsOverlapCmInput" type="number" step="0.5" min="0" max="15" value="2.5" class="input" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ts-section">
+                  <div class="ts-section-head">
+                    <h3>4. Nombre Visual Corp, ID Único y Vínculo con Orden</h3>
+                    <div class="ts-art-id-group">
+                      <span id="tsArtIdBadge" class="pill pill-mono ts-art-id-pill">ART-00000</span>
+                      <button id="tsCopyArtIdBtn" type="button" class="btn btn-ghost btn-sm" title="Copiar ID único">Copiar ID</button>
+                      <button id="tsRegenArtIdBtn" type="button" class="btn btn-ghost btn-sm" title="Generar nuevo ID único">↻ ID</button>
+                    </div>
+                  </div>
+
+                  <div class="ts-inline-controls">
+                    <div>
+                      <label for="tsMaterialSelect" class="field-label">Material</label>
+                      <select id="tsMaterialSelect" class="input select-input"></select>
+                    </div>
+                    <div>
+                      <label for="tsTitleInput" class="field-label">Título del trabajo</label>
+                      <input id="tsTitleInput" type="text" class="input" placeholder="Ej. PROMO NAVIDAD DUSAL" />
+                    </div>
+                    <div>
+                      <label for="tsAdvisorInput" class="field-label">Asesora / Asesor</label>
+                      <input id="tsAdvisorInput" type="text" class="input" placeholder="Ej. KARLA" list="tsAdvisorDatalist" />
+                      <datalist id="tsAdvisorDatalist">
+                        <option value="Karla"></option>
+                        <option value="Vicky"></option>
+                        <option value="Jessica"></option>
+                        <option value="Esteban"></option>
+                        <option value="Arianna"></option>
+                        <option value="Camila"></option>
+                        <option value="Billy"></option>
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div class="ts-inline-controls">
+                    <div>
+                      <label for="tsCopiesInput" class="field-label">Copias (V)</label>
+                      <input id="tsCopiesInput" type="number" min="1" max="999" value="1" class="input" />
+                    </div>
+                    <div>
+                      <label for="tsDeliveryTimeInput" class="field-label">Hora entrega</label>
+                      <input id="tsDeliveryTimeInput" type="text" class="input" placeholder="Ej. 11:30 AM" />
+                    </div>
+                    <div>
+                      <label for="tsOrderSelect" class="field-label">Orden de Venta / Trabajo (Suite)</label>
+                      <select id="tsOrderSelect" class="input select-input">
+                        <option value="">Sin vincular aún (solo ID único)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="ts-finishes-bar">
+                    <label class="toggle-inline"><input type="checkbox" class="ts-finish-chk" value="OJALES" /><span>Ojales</span></label>
+                    <label class="toggle-inline"><input type="checkbox" class="ts-finish-chk" value="LAMINADO" /><span>Laminado</span></label>
+                    <label class="toggle-inline"><input type="checkbox" class="ts-finish-chk" value="TROQUEL" /><span>Troquel</span></label>
+                    <label class="toggle-inline"><input type="checkbox" class="ts-finish-chk" value="FILO A FILO" /><span>Filo a filo</span></label>
+                    <label class="toggle-inline"><input type="checkbox" class="ts-finish-chk" value="PVC 3MM" /><span>PVC 3mm</span></label>
+                    <label class="toggle-inline"><input id="tsUrgentChk" type="checkbox" /><span>Urgente</span></label>
+                  </div>
+
+                  <div class="ts-filename-preview-box">
+                    <span class="card-desc">Archivo resultante (editable si deseas personalizar):</span>
+                    <input id="tsFilenamePreviewInput" type="text" class="input input-compact" />
+                  </div>
+
+                  <div class="ts-output-dir-row">
+                    <input id="tsOutputDirInput" type="text" class="input input-compact" placeholder="Carpeta de destino (por defecto Cola de Artes / misma carpeta)" />
+                    <button id="tsPickOutputDirBtn" type="button" class="btn btn-ghost btn-sm">Elegir carpeta</button>
+                  </div>
+
+                  <div class="ts-export-cta-row">
+                    <button id="tsExportSingleBtn" type="button" class="btn btn-primary" disabled>Exportar a TIFF CMYK + Miniatura</button>
+                    <button id="tsExportBatchBtn" type="button" class="btn btn-cyan hidden">Exportar cola completa (0)</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: OPTIMIZADOR DE TIFF PESADOS -->
+          <div id="tsTabOptimize" class="ts-tab-panel hidden">
+            <div class="glass-card">
+              <div class="card-head">
+                <div>
+                  <h2>Optimizador de TIFF Pesados (LZW + CMYK)</h2>
+                  <p class="card-desc">Reduce archivos TIFF sin compresión o en RGB hasta un 60–85% para que carguen más rápido en MainTop / PrintExp / red, conservando el original intacto.</p>
+                </div>
+                <button id="tsOptPickBtn" type="button" class="btn btn-primary btn-sm">Seleccionar archivo .TIF / .TIFF</button>
+              </div>
+              <div id="tsOptSelectedInfo" class="empty-box">Elige un archivo TIFF pesado para analizar su compresión, peso actual y perfil color.</div>
+              <div class="ts-inline-controls" style="margin-top: 12px;">
+                <label class="toggle-inline"><input id="tsOptCmykChk" type="checkbox" checked /><span>Convertir a CMYK Imprenta (4 canales)</span></label>
+                <label class="ts-small-field">
+                  <span>Compresión</span>
+                  <select id="tsOptCompressionSelect" class="input select-input input-compact">
+                    <option value="lzw" selected>LZW (Recomendada)</option>
+                    <option value="deflate">Deflate / ZIP</option>
+                  </select>
+                </label>
+                <button id="tsOptRunBtn" type="button" class="btn btn-cyan btn-sm" disabled>Optimizar TIFF ahora</button>
+              </div>
+              <div id="tsOptResultBox" class="ts-result-box hidden"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: REGISTRO DE IDS Y VÍNCULO CON ÓRDENES -->
+          <div id="tsTabRegistry" class="ts-tab-panel hidden">
+            <div class="glass-card">
+              <div class="card-head">
+                <div>
+                  <h2>Registro de Artes Exportados (ID Único ↔ Órdenes de Trabajo)</h2>
+                  <p class="card-desc">Rastrea cada diseño generado por su ID <code>ART-XXXXX</code> y vincúlalo en 1 clic a la orden de venta de la asesora comercial para coordinar Impresión, Taller y Entrega.</p>
+                </div>
+                <div class="header-actions export-toolbar-group">
+                  <input id="tsRegSearchInput" type="search" class="input input-compact" placeholder="Buscar ID, archivo, orden o asesora..." />
+                  <button id="tsRegRefreshBtn" type="button" class="btn btn-ghost btn-sm">Actualizar</button>
+                </div>
+              </div>
+              <div id="tsRegistryList" class="ts-registry-list">
+                <div class="empty-box">Aún no has exportado artes desde Estudio TIFF.</div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- VIEW: MULTI-AREA WORK ORDERS -->
@@ -3523,6 +3868,7 @@
     <script src="renderer-utils.js"></script>
     <script src="../production-intelligence.js"></script>
     <script src="art-calendar-kanban.js"></script>
+    <script src="tiff-studio.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

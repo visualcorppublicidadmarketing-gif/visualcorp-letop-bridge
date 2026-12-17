@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const MATERIAL_CODES = {
   vn: 'Vinil adhesivo',
@@ -278,6 +279,93 @@ function extractDeliveryTime(working) {
   return { deliveryTimeText, cleaned };
 }
 
+const CROCKFORD_B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+function generateArtId() {
+  const bytes = crypto.randomBytes(5);
+  let code = '';
+  for (let i = 0; i < 5; i += 1) {
+    code += CROCKFORD_B32[bytes[i] % CROCKFORD_B32.length];
+  }
+  return `ART-${code}`;
+}
+
+function extractArtId(fileName) {
+  const clean = String(fileName || '').trim();
+  if (!clean) return '';
+  const m = clean.match(/(?:^|[^A-Za-z0-9])(ART[-_\s]?[A-Z0-9]{5,8})(?=[^A-Za-z0-9]|$)/i);
+  if (!m) return '';
+  return m[1].toUpperCase().replace(/[\s_]+/g, '-').slice(0, 20);
+}
+
+function sanitizeWinFilenamePart(value) {
+  return String(value || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildStandardArtFilename({
+  materialCode = '',
+  title = '',
+  widthCm = null,
+  heightCm = null,
+  advisorName = '',
+  copies = 1,
+  deliveryTimeText = '',
+  finishTags = [],
+  isUrgent = false,
+  orderCode = '',
+  artId = '',
+  panelSuffix = '',
+  ext = '.tif',
+} = {}) {
+  const parts = [];
+  const mat = sanitizeWinFilenamePart(String(materialCode || '').toUpperCase().replace(/_/g, ' '));
+  if (mat) parts.push(mat);
+
+  if (isUrgent) parts.push('URGENTE');
+
+  const cleanTitle = sanitizeWinFilenamePart(title) || 'ARTE FINAL';
+  parts.push(cleanTitle.toUpperCase());
+
+  const wNum = Number(widthCm);
+  const hNum = Number(heightCm);
+  if (Number.isFinite(wNum) && wNum > 0 && Number.isFinite(hNum) && hNum > 0) {
+    const fmtDim = (n) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(1))));
+    parts.push(`${fmtDim(wNum)}x${fmtDim(hNum)}`);
+  }
+
+  const adv = sanitizeWinFilenamePart(advisorName);
+  if (adv) parts.push(adv.toUpperCase());
+
+  const cp = Math.max(1, Math.min(9999, Math.round(Number(copies) || 1)));
+  if (cp > 1) parts.push(`(${cp}V)`);
+
+  const del = sanitizeWinFilenamePart(deliveryTimeText);
+  if (del) parts.push(`(${del.toUpperCase()})`);
+
+  if (Array.isArray(finishTags)) {
+    for (const ft of finishTags) {
+      const cleanFt = sanitizeWinFilenamePart(ft);
+      if (cleanFt) parts.push(cleanFt.toUpperCase());
+    }
+  }
+
+  const ps = sanitizeWinFilenamePart(panelSuffix);
+  if (ps) parts.push(ps.toUpperCase());
+
+  const ord = sanitizeWinFilenamePart(orderCode).toUpperCase();
+  if (ord) parts.push(`[${ord}]`);
+
+  const aid = sanitizeWinFilenamePart(artId).toUpperCase();
+  if (aid) parts.push(`[${aid}]`);
+
+  const safeBase = parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 175) || 'ARTE-FINAL';
+  const cleanExt = ext.startsWith('.') ? ext.toLowerCase() : `.${String(ext || 'tif').toLowerCase()}`;
+  return `${safeBase}${cleanExt}`;
+}
+
 function extractPosOrderCode(fileName) {
   const clean = String(fileName || '').trim();
   if (!clean) return '';
@@ -326,15 +414,20 @@ function parseArtFilename(fileName) {
   const ext = path.extname(rawName).toLowerCase();
   const stem = normalizeToken(path.basename(rawName, ext));
 
-  // 0. POS Order / Sale Code (e.g. VC-261028-381ED9, VTA-1042, ORD-204)
+  // 0. POS Order / Sale Code & Traceable Art ID ([ART-7K4M2])
   const orderCode = extractPosOrderCode(stem);
+  const artId = extractArtId(stem);
 
   // 1. Copies anywhere
   const copiesInfo = extractCopies(stem);
   let working = copiesInfo.cleaned;
   if (orderCode) {
     const esc = orderCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/-/g, '[-_\\s]?');
-    working = normalizeToken(working.replace(new RegExp(`\\b${esc}\\b`, 'i'), ' '));
+    working = normalizeToken(working.replace(new RegExp(`(?:\\[\\s*)?\\b${esc}\\b(?:\\s*\\])?`, 'gi'), ' '));
+  }
+  if (artId) {
+    const escArt = artId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/-/g, '[-_\\s]?');
+    working = normalizeToken(working.replace(new RegExp(`(?:\\[\\s*)?\\b${escArt}\\b(?:\\s*\\])?`, 'gi'), ' '));
   }
 
   // 2. Urgency & Finishes detection
@@ -443,6 +536,7 @@ function parseArtFilename(fileName) {
     ext,
     stem,
     orderCode,
+    artId,
     materialCode,
     materialLabel,
     jobTitle: jobTitle || stem,
@@ -560,6 +654,7 @@ function resolveOriginTags({
   };
 
   if (p.orderCode) pushTag(p.orderCode);
+  if (p.artId) pushTag(p.artId);
   if (p.isUrgent) pushTag('URGENTE');
   if (p.materialCode) pushTag(p.materialCode.toUpperCase());
   if (p.materialLabel) pushTag(p.materialLabel);
@@ -701,6 +796,9 @@ module.exports = {
   getLocalQueueDateKey,
   normalizeAdvisorAlias,
   extractPosOrderCode,
+  extractArtId,
+  generateArtId,
+  buildStandardArtFilename,
   evaluateArtPreflight,
   parseArtFilename,
   computeArtAging,
