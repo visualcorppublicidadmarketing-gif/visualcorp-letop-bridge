@@ -234,6 +234,7 @@ function createRemoteFileGateway({
   getCacheRootDir = () => '',
   getToken,
   isPcExplorerAllowed = () => false,
+  captureScreen = null,
   onPcExplorerAudit = () => {},
   onRemoteSessionChange = () => {},
   allowLanClients = true,
@@ -606,6 +607,37 @@ function createRemoteFileGateway({
           pcExplorerAllowed: Boolean(isPcExplorerAllowed?.()),
           extraShares: extras.map((s) => ({ slug: s.slug, shareName: s.shareName })),
         });
+        return;
+      }
+
+      if (pathname === '/api/pc-fs/screenshot' && req.method === 'GET') {
+        touchRemoteSession(remoteAddr);
+        onPcExplorerAudit('screenshot', urlObj.searchParams.get('mode') || 'desktop');
+        if (typeof captureScreen !== 'function') {
+          sendJson(res, 503, { ok: false, message: 'Captura remota no disponible en esta estación.' });
+          return;
+        }
+        const rawMode = String(urlObj.searchParams.get('mode') || 'desktop').trim().toLowerCase();
+        const mode = rawMode === 'window' ? 'window' : 'desktop';
+        const maxWidth = Math.max(480, Math.min(1920, Number(urlObj.searchParams.get('maxWidth')) || 1280));
+        const quality = Math.max(40, Math.min(90, Number(urlObj.searchParams.get('quality')) || 72));
+        try {
+          const shot = await captureScreen({ mode, maxWidth, quality });
+          if (!shot?.ok || !shot?.dataUrl) {
+            sendJson(res, 500, { ok: false, message: shot?.message || 'No se pudo capturar la pantalla.' });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            dataUrl: shot.dataUrl,
+            width: Number(shot.width) || 0,
+            height: Number(shot.height) || 0,
+            capturedAt: shot.capturedAt || new Date().toISOString(),
+            source: shot.source || mode,
+          });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, message: err?.message || 'Error capturando pantalla local.' });
+        }
         return;
       }
 
@@ -1181,6 +1213,16 @@ function createRemotePcExplorerClient({ baseUrl, token } = {}) {
     return requestJson('GET', `/api/pc-fs/preview?${qs.toString()}`, null, 20000);
   }
 
+  function captureScreenshot({ mode = 'desktop', maxWidth = 1280, quality = 72 } = {}) {
+    const cleanMode = mode === 'window' ? 'window' : 'desktop';
+    const qs = new URLSearchParams({
+      mode: cleanMode,
+      maxWidth: String(Math.max(480, Math.min(1920, Number(maxWidth) || 1280))),
+      quality: String(Math.max(40, Math.min(90, Number(quality) || 72))),
+    });
+    return requestJson('GET', `/api/pc-fs/screenshot?${qs.toString()}`, null, 12000);
+  }
+
   function createFolder(payload) {
     return requestJson('POST', '/api/pc-fs/mkdir', payload);
   }
@@ -1343,6 +1385,7 @@ function createRemotePcExplorerClient({ baseUrl, token } = {}) {
     listDrives,
     listDirectory,
     getPreview,
+    captureScreenshot,
     createFolder,
     renameEntry,
     copyEntries,

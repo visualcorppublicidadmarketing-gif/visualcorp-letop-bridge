@@ -515,6 +515,14 @@ function matchPcRoleMapping(mappings = [], candidates = []) {
   return null;
 }
 
+const WINDOWS_SID_RE = /^(?:[A-Z]:)?S-1-\d+(?:-\d+)+$/i;
+
+function sanitizeDesignerLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s || WINDOWS_SID_RE.test(s)) return '';
+  return s;
+}
+
 function resolveOriginTags({
   parsed,
   sourceHostname = '',
@@ -524,15 +532,19 @@ function resolveOriginTags({
   fallbackAdvisor = '',
 } = {}) {
   const p = parsed || {};
-  const ownerShort = String(sourceOwner || '').includes('\\')
+  const ownerShortRaw = String(sourceOwner || '').includes('\\')
     ? String(sourceOwner).split('\\').pop().trim()
     : String(sourceOwner || '').trim();
+  const ownerShort = sanitizeDesignerLabel(ownerShortRaw);
 
   const matched = matchPcRoleMapping(pcRoleMappings, [sourceHostname, ownerShort, sourceOwner]);
   const assignmentMode = String(matched?.assignment_mode || matched?.assignmentMode || 'paired').trim();
 
   const designerName = titleCaseName(
-    matched?.designer_name || matched?.designerName || fallbackDesigner || ownerShort || ''
+    sanitizeDesignerLabel(matched?.designer_name || matched?.designerName)
+    || sanitizeDesignerLabel(fallbackDesigner)
+    || ownerShort
+    || ''
   );
 
   let advisorName = normalizeAdvisorAlias(p.advisorName) || titleCaseName(p.advisorName || '');
@@ -693,6 +705,7 @@ module.exports = {
   parseArtFilename,
   computeArtAging,
   matchPcRoleMapping,
+  sanitizeDesignerLabel,
   resolveOriginTags,
   readTiffHeaderFromBuffer,
   readTiffHeaderMeta,

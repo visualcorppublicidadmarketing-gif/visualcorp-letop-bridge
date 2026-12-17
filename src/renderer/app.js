@@ -49,6 +49,7 @@
     artSummaryCountVal: document.getElementById('artSummaryCountVal'),
     artSummaryCopiesVal: document.getElementById('artSummaryCopiesVal'),
     artSummarySqmVal: document.getElementById('artSummarySqmVal'),
+    artSummarySqmSub: document.getElementById('artSummarySqmSub'),
     artSummaryMaterialsBar: document.getElementById('artSummaryMaterialsBar'),
     artQueueWorkerSummary: document.getElementById('artQueueWorkerSummary'),
     artQueueCountPill: document.getElementById('artQueueCountPill'),
@@ -292,9 +293,12 @@
     dailyPrintMargin: document.getElementById('dailyPrintMargin'),
     dailyPrintMessage: document.getElementById('dailyPrintMessage'),
     dailyPrintDateSelect: document.getElementById('dailyPrintDateSelect'),
+    dailyPeriodBtns: Array.from(document.querySelectorAll('.daily-period-btn')),
+    dailyPrintMonthSelect: document.getElementById('dailyPrintMonthSelect'),
     dailyPrintOnlyPrinted: document.getElementById('dailyPrintOnlyPrinted'),
     dailyPrintMaterialSummary: document.getElementById('dailyPrintMaterialSummary'),
     dailyPrintWeeklyPanel: document.getElementById('dailyPrintWeeklyPanel'),
+    dailyPrintMonthlyPanel: document.getElementById('dailyPrintMonthlyPanel'),
     dailyPrintTableWrap: document.getElementById('dailyPrintTableWrap'),
     dailyPrintRows: document.getElementById('dailyPrintRows'),
     dailyPrintTotalsFoot: document.getElementById('dailyPrintTotalsFoot'),
@@ -606,6 +610,9 @@
     fleetEvidenceModalTitle: document.getElementById('fleetEvidenceModalTitle'),
     fleetEvidenceModalMeta: document.getElementById('fleetEvidenceModalMeta'),
     fleetEvidenceStatusPill: document.getElementById('fleetEvidenceStatusPill'),
+    fleetEvidenceModeSelect: document.getElementById('fleetEvidenceModeSelect'),
+    fleetEvidenceLiveToggle: document.getElementById('fleetEvidenceLiveToggle'),
+    fleetEvidenceDownloadBtn: document.getElementById('fleetEvidenceDownloadBtn'),
     fleetEvidenceRetryBtn: document.getElementById('fleetEvidenceRetryBtn'),
     closeFleetEvidenceModalBtn: document.getElementById('closeFleetEvidenceModalBtn'),
     fleetEvidenceEmpty: document.getElementById('fleetEvidenceEmpty'),
@@ -1764,7 +1771,30 @@
   let dailyPrintContext = null;
   let dailyPrintRequest = 0;
   let latestDailyPrintReportItems = [];
-  let latestDailyPrintReportMeta = { reportMode: 'daily', weeklySummary: null, selectedLabel: '' };
+  let activeDailyPeriod = 'day';
+  let latestDailyPrintReportMeta = { reportMode: 'daily', weeklySummary: null, monthlySummary: null, selectedLabel: '' };
+
+  function cleanDesignerText(raw) {
+    const s = String(raw || '').trim();
+    if (!s || /^(?:[A-Z]:)?S-1-\d+(?:-\d+)+$/i.test(s)) return '';
+    return s;
+  }
+
+  function syncDailyPeriodUi(nextMode) {
+    const cleanMode = nextMode === 'month' ? 'month' : (nextMode === 'week' ? 'week' : 'day');
+    activeDailyPeriod = cleanMode;
+    for (const btn of els.dailyPeriodBtns || []) {
+      btn.classList.toggle('is-active', btn.dataset.dailyPeriod === cleanMode);
+    }
+    els.dailyPrintDateSelect?.classList.toggle('hidden', cleanMode === 'month');
+    els.dailyPrintMonthSelect?.classList.toggle('hidden', cleanMode !== 'month');
+    if (cleanMode === 'week' && els.dailyPrintDateSelect) {
+      els.dailyPrintDateSelect.value = 'week';
+    } else if (cleanMode === 'day' && els.dailyPrintDateSelect && els.dailyPrintDateSelect.value === 'week') {
+      const firstDayOpt = Array.from(els.dailyPrintDateSelect.options || []).find((o) => o.value && o.value !== 'week');
+      if (firstDayOpt) els.dailyPrintDateSelect.value = firstDayOpt.value;
+    }
+  }
   let latestFilteredArtItems = [];
 
   function renderRipCriticalAlerts(alerts = []) {
@@ -1908,9 +1938,13 @@
       ? Boolean(els.artQueueExportThumbs ? els.artQueueExportThumbs.checked : true)
       : Boolean(els.dailyReportIncludeThumbs ? els.dailyReportIncludeThumbs.checked : true);
 
-    const reportMode = !isArtSource && latestDailyPrintReportMeta?.reportMode === 'weekly' ? 'weekly' : 'daily';
+    const reportMode = !isArtSource
+      ? (latestDailyPrintReportMeta?.reportMode === 'monthly'
+        ? 'monthly'
+        : (latestDailyPrintReportMeta?.reportMode === 'weekly' ? 'weekly' : 'daily'))
+      : 'daily';
     const rawItems = isArtSource ? latestFilteredArtItems : latestDailyPrintReportItems;
-    if (reportMode !== 'weekly' && (!Array.isArray(rawItems) || !rawItems.length)) {
+    if (reportMode === 'daily' && (!Array.isArray(rawItems) || !rawItems.length)) {
       showToast('No hay trabajos visibles en la lista para exportar.', 'warn');
       return;
     }
@@ -1918,20 +1952,25 @@
       showToast('Aún no hay resumen semanal disponible para exportar.', 'warn');
       return;
     }
+    if (reportMode === 'monthly' && !latestDailyPrintReportMeta?.monthlySummary) {
+      showToast('Aún no hay resumen mensual disponible para exportar.', 'warn');
+      return;
+    }
 
     const items = (rawItems || []).map((it) => {
       if (isArtSource) {
+        const cleanDesigner = cleanDesignerText(it.designerName);
         const tagArr = [
           it.advisorName ? `Asesor: ${it.advisorName}` : '',
-          it.designerName ? `Diseño: ${it.designerName}` : '',
+          cleanDesigner ? `Diseño: ${cleanDesigner}` : '',
           ...(Array.isArray(it.finishTags) ? it.finishTags : []),
           ...(Array.isArray(it.tags) ? it.tags : []),
           it.orderCode ? `#${it.orderCode}` : '',
         ].filter(Boolean);
         return {
           timeText: observedDate(it.printedAt || it.detectedAt),
-          sourceText: it.designerName
-            ? `Diseño: ${it.designerName}${it.advisorName ? ` · Asesor: ${it.advisorName}` : ''}`
+          sourceText: cleanDesigner
+            ? `Diseño: ${cleanDesigner}${it.advisorName ? ` · Asesor: ${it.advisorName}` : ''}`
             : (it.advisorName || it.sourceHostname || 'New Artes Finales'),
           jobText: it.jobTitle || it.fileName || 'Arte',
           sizeText: it.widthCm && it.heightCm ? `${it.widthCm}×${it.heightCm} cm` : '—',
@@ -1955,25 +1994,32 @@
     const todayStr = new Date().toISOString().slice(0, 10);
     const title = isArtSource
       ? 'Reporte de Cola de Artes Finales'
-      : (reportMode === 'weekly'
-        ? 'Resumen General Semanal de Impresión'
-        : `Informe de Impresión Diaria${latestDailyPrintReportMeta?.selectedLabel ? ` · ${latestDailyPrintReportMeta.selectedLabel}` : ''}`);
+      : (reportMode === 'monthly'
+        ? `Resumen Ejecutivo Mensual · ${latestDailyPrintReportMeta?.monthlySummary?.monthLabel || ''}`
+        : (reportMode === 'weekly'
+          ? 'Resumen General Semanal de Impresión'
+          : `Informe de Impresión Diaria${latestDailyPrintReportMeta?.selectedLabel ? ` · ${latestDailyPrintReportMeta.selectedLabel}` : ''}`));
     const subtitle = isArtSource
       ? `Alcance: ${activeArtScope} · Total filtrado: ${items.length} trabajo(s)`
-      : (reportMode === 'weekly'
-        ? `Solo datos generales · ${latestDailyPrintReportMeta?.weeklySummary?.rangeLabel || 'Últimos 7 días'}`
-        : `Impresos por orden de impresión, material, medidas, m² y totales`);
+      : (reportMode === 'monthly'
+        ? `Vista ejecutiva mensual (${latestDailyPrintReportMeta?.monthlySummary?.rangeLabel || ''})`
+        : (reportMode === 'weekly'
+          ? `Solo datos generales · ${latestDailyPrintReportMeta?.weeklySummary?.rangeLabel || 'Últimos 7 días'}`
+          : 'Impresos por orden de impresión, material, medidas, m² y totales'));
     const defaultFileName = isArtSource
       ? `VisualCorp-Cola-Artes-${todayStr}`
-      : (reportMode === 'weekly'
-        ? `VisualCorp-Resumen-Semanal-${todayStr}`
-        : `VisualCorp-Impresion-${latestDailyPrintReportMeta?.selectedDateKey || todayStr}`);
+      : (reportMode === 'monthly'
+        ? `VisualCorp-Resumen-Mensual-${latestDailyPrintReportMeta?.monthlySummary?.monthKey || todayStr.slice(0, 7)}`
+        : (reportMode === 'weekly'
+          ? `VisualCorp-Resumen-Semanal-${todayStr}`
+          : `VisualCorp-Impresion-${latestDailyPrintReportMeta?.selectedDateKey || todayStr}`));
 
     try {
       const res = await window.letopBridge.exportDailyReport({
         format,
         reportMode,
         weeklySummary: reportMode === 'weekly' ? latestDailyPrintReportMeta.weeklySummary : null,
+        monthlySummary: reportMode === 'monthly' ? latestDailyPrintReportMeta.monthlySummary : null,
         includeThumbs,
         title,
         subtitle,
@@ -2097,6 +2143,262 @@
     els.dailyPrintWeeklyPanel.replaceChildren(grid);
   }
 
+  function renderDailyMonthlySummaryPanel(monthly) {
+    if (!els.dailyPrintMonthlyPanel || !monthly) return;
+    const weeks = Array.isArray(monthly.weeks) ? monthly.weeks : [];
+    const days = Array.isArray(monthly.days) ? monthly.days : [];
+    const mats = Array.isArray(monthly.materials) ? monthly.materials : [];
+    const advisors = Array.isArray(monthly.advisors) ? monthly.advisors : [];
+    const designers = Array.isArray(monthly.designers) ? monthly.designers : [];
+    const cmyk = monthly.cmykMl || {};
+
+    const root = document.createElement('div');
+    root.className = 'monthly-dashboard';
+
+    // 1. 6 Executive KPI Cards
+    const kpiGrid = document.createElement('div');
+    kpiGrid.className = 'monthly-kpi-grid';
+    const kpis = [
+      {
+        label: 'Trabajos en el mes',
+        val: String(monthly.totalJobs || 0),
+        sub: `${monthly.printedCount || 0} impresos · ${monthly.pendingCount || 0} pend.`,
+      },
+      {
+        label: 'Producción total',
+        val: `${Number(monthly.totalSqm || 0).toFixed(2)} m²`,
+        sub: `${monthly.activeDays || 0} días activos de ${monthly.daysInMonth || 30}`,
+      },
+      {
+        label: 'Promedio diario activo',
+        val: `${Number(monthly.dailyAvgSqm || 0).toFixed(2)} m²`,
+        sub: 'Por día con producción',
+      },
+      {
+        label: 'Tinta estimada',
+        val: Number(monthly.totalInkMl || 0) >= 1000
+          ? `${Number(monthly.totalInkLiters || 0).toFixed(2)} L`
+          : `${Number(monthly.totalInkMl || 0).toFixed(0)} ml`,
+        sub: `~${Number(monthly.totalInkMl || 0).toFixed(0)} ml totales`,
+      },
+      {
+        label: 'Copias totales',
+        val: `${monthly.totalCopies || 0}V`,
+        sub: `${mats.length} material(es) distinto(s)`,
+      },
+      {
+        label: 'Velocidad / Tiempo RIP',
+        val: monthly.avgSpeedSqmPerHour > 0 ? `${Number(monthly.avgSpeedSqmPerHour).toFixed(1)} m²/h` : '--',
+        sub: monthly.totalPrintMinutes > 0
+          ? `${monthly.totalPrintMinutes} min medidos (${monthly.sessionCount || 0} ses.)`
+          : 'Sin sesiones RIP en el mes',
+      },
+    ];
+    for (const k of kpis) {
+      const box = document.createElement('div');
+      box.className = 'monthly-kpi-card';
+      const lbl = document.createElement('span');
+      lbl.className = 'art-summary-label';
+      lbl.textContent = k.label;
+      const val = document.createElement('strong');
+      val.className = 'monthly-kpi-val';
+      val.textContent = k.val;
+      const sub = document.createElement('small');
+      sub.className = 'meta-muted';
+      sub.textContent = k.sub;
+      box.append(lbl, val, sub);
+      kpiGrid.appendChild(box);
+    }
+    root.appendChild(kpiGrid);
+
+    // 2. CMYK ink distribution bar (if > 0)
+    const totalCmyk = Number(cmyk.c || 0) + Number(cmyk.m || 0) + Number(cmyk.y || 0) + Number(cmyk.k || 0);
+    if (totalCmyk > 0) {
+      const cmykCard = document.createElement('div');
+      cmykCard.className = 'glass-card monthly-subcard';
+      const cmykTitle = document.createElement('h3');
+      cmykTitle.textContent = `Consumo estimado de tinta CMYK (${Number(monthly.totalInkMl || 0).toFixed(0)} ml)`;
+      const cmykBar = document.createElement('div');
+      cmykBar.className = 'monthly-cmyk-bar';
+      const channels = [
+        { key: 'C', val: Number(cmyk.c || 0), cls: 'is-c' },
+        { key: 'M', val: Number(cmyk.m || 0), cls: 'is-m' },
+        { key: 'Y', val: Number(cmyk.y || 0), cls: 'is-y' },
+        { key: 'K', val: Number(cmyk.k || 0), cls: 'is-k' },
+      ];
+      for (const ch of channels) {
+        const seg = document.createElement('div');
+        seg.className = `monthly-cmyk-seg ${ch.cls}`;
+        seg.style.width = `${Math.max(4, (ch.val / totalCmyk) * 100).toFixed(1)}%`;
+        seg.title = `${ch.key}: ${ch.val.toFixed(1)} ml`;
+        cmykBar.appendChild(seg);
+      }
+      const cmykLegend = document.createElement('div');
+      cmykLegend.className = 'art-summary-mats';
+      for (const ch of channels) {
+        const pill = document.createElement('span');
+        pill.className = 'pill pill-neutral';
+        pill.textContent = `${ch.key}: ${ch.val.toFixed(0)} ml (${((ch.val / totalCmyk) * 100).toFixed(0)}%)`;
+        cmykLegend.appendChild(pill);
+      }
+      cmykCard.append(cmykTitle, cmykBar, cmykLegend);
+      root.appendChild(cmykCard);
+    }
+
+    // 3. Daily trend CSS bar chart across the month
+    if (days.length) {
+      const chartCard = document.createElement('div');
+      chartCard.className = 'glass-card monthly-subcard';
+      const chHead = document.createElement('div');
+      chHead.className = 'monthly-chart-head';
+      const chTitle = document.createElement('h3');
+      chTitle.textContent = `Producción diaria · ${monthly.monthLabel || monthly.monthKey}`;
+      const chMax = Math.max(0.1, ...days.map((d) => Number(d.totalSqm || 0)));
+      const chPeak = document.createElement('small');
+      chPeak.className = 'meta-muted';
+      chPeak.textContent = `Pico diario: ${chMax > 0.1 ? chMax.toFixed(2) : '0.00'} m²`;
+      chHead.append(chTitle, chPeak);
+
+      const chart = document.createElement('div');
+      chart.className = 'monthly-daily-chart';
+      for (const d of days) {
+        const sqm = Number(d.totalSqm || 0);
+        const hPct = sqm > 0 ? Math.max(8, Math.round((sqm / chMax) * 100)) : 2;
+        const col = document.createElement('div');
+        col.className = `monthly-day-col${sqm > 0 ? ' has-data' : ''}`;
+        col.title = `Día ${d.dayNum}: ${d.totalJobs} trabajos · ${sqm.toFixed(2)} m² · ~${Number(d.totalInkMl || 0).toFixed(0)} ml`;
+        const bar = document.createElement('div');
+        bar.className = 'monthly-day-bar';
+        bar.style.height = `${hPct}%`;
+        const lbl = document.createElement('span');
+        lbl.className = 'monthly-day-num';
+        lbl.textContent = d.dayNum === 1 || d.dayNum % 5 === 0 || d.dayNum === days.length ? String(d.dayNum) : '';
+        col.append(bar, lbl);
+        chart.appendChild(col);
+      }
+      chartCard.append(chHead, chart);
+      root.appendChild(chartCard);
+    }
+
+    // 4. Material breakdown visual bars + Weeks & People tables
+    const grid = document.createElement('div');
+    grid.className = 'daily-weekly-grid';
+
+    const matCard = document.createElement('div');
+    matCard.className = 'glass-card';
+    const matH = document.createElement('h3');
+    matH.textContent = 'm² y Tinta por material';
+    matH.style.margin = '0 0 10px 0';
+    matH.style.fontSize = '14px';
+    matCard.appendChild(matH);
+    if (!mats.length) {
+      const em = document.createElement('div');
+      em.className = 'empty-box';
+      em.textContent = 'Sin materiales registrados este mes.';
+      matCard.appendChild(em);
+    } else {
+      const barsWrap = document.createElement('div');
+      barsWrap.className = 'monthly-mat-bars';
+      for (const m of mats) {
+        const row = document.createElement('div');
+        row.className = 'monthly-mat-row';
+        const top = document.createElement('div');
+        top.className = 'monthly-mat-top';
+        const left = document.createElement('strong');
+        left.textContent = m.code;
+        const right = document.createElement('span');
+        right.className = 'meta-muted';
+        const inkBit = m.inkMl > 0 ? ` · 💧${Number(m.inkMl).toFixed(0)}ml` : '';
+        right.textContent = `${m.count} trab. (${m.copies}V) · ${Number(m.sqm || 0).toFixed(2)} m² (${m.pct}%)${inkBit}`;
+        top.append(left, right);
+        const track = document.createElement('div');
+        track.className = 'monthly-mat-track';
+        const fill = document.createElement('div');
+        fill.className = 'monthly-mat-fill';
+        fill.style.width = `${Math.max(3, Math.min(100, Number(m.pct || 0)))}%`;
+        track.appendChild(fill);
+        row.append(top, track);
+        barsWrap.appendChild(row);
+      }
+      matCard.appendChild(barsWrap);
+    }
+    grid.appendChild(matCard);
+
+    const buildTableCard = (heading, headers, bodyRows, footRow) => {
+      const card = document.createElement('div');
+      card.className = 'glass-card';
+      const h = document.createElement('h3');
+      h.textContent = heading;
+      h.style.margin = '0 0 8px 0';
+      h.style.fontSize = '14px';
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'audit-table';
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      for (const col of headers) {
+        const th = document.createElement('th');
+        th.textContent = col;
+        htr.appendChild(th);
+      }
+      thead.appendChild(htr);
+      const tbody = document.createElement('tbody');
+      for (const r of bodyRows) {
+        const tr = document.createElement('tr');
+        for (const v of r) {
+          const td = document.createElement('td');
+          td.textContent = String(v);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.append(thead, tbody);
+      if (footRow) {
+        const tfoot = document.createElement('tfoot');
+        const ftr = document.createElement('tr');
+        ftr.className = 'daily-print-totals-row';
+        for (const v of footRow) {
+          const td = document.createElement('td');
+          td.textContent = String(v);
+          ftr.appendChild(td);
+        }
+        tfoot.appendChild(ftr);
+        tbl.appendChild(tfoot);
+      }
+      wrap.appendChild(tbl);
+      card.append(h, wrap);
+      return card;
+    };
+
+    grid.appendChild(buildTableCard(
+      `Semanas de ${monthly.monthLabel || monthly.monthKey}`,
+      ['Semana', 'Trabajos', 'Impresos', 'm²', 'Tinta'],
+      weeks.map((w) => [w.label, w.totalJobs, w.printedCount, `${Number(w.totalSqm || 0).toFixed(2)} m²`, `${Number(w.totalInkMl || 0).toFixed(0)} ml`]),
+      ['TOTAL MES', monthly.totalJobs, monthly.printedCount, `${Number(monthly.totalSqm || 0).toFixed(2)} m²`, `${Number(monthly.totalInkMl || 0).toFixed(0)} ml`]
+    ));
+
+    if (advisors.length) {
+      grid.appendChild(buildTableCard(
+        'Top Asesores del Mes',
+        ['Asesor', 'Artes', 'm²'],
+        advisors.map((a) => [a.name, a.count, `${Number(a.sqm || 0).toFixed(2)} m²`]),
+        null
+      ));
+    }
+    if (designers.length) {
+      grid.appendChild(buildTableCard(
+        'Top Diseñadores del Mes',
+        ['Diseñador', 'Artes', 'm²'],
+        designers.map((d) => [d.name, d.count, `${Number(d.sqm || 0).toFixed(2)} m²`]),
+        null
+      ));
+    }
+
+    root.appendChild(grid);
+    els.dailyPrintMonthlyPanel.replaceChildren(root);
+  }
+
   async function refreshDailyPrintLog() {
     const request = ++dailyPrintRequest;
     els.dailyPrintRefresh.disabled = true;
@@ -2104,11 +2406,15 @@
     try {
       if (typeof window.letopBridge.getDailyPrintLog !== 'function') throw new Error('unavailable');
       const selVal = String(els.dailyPrintDateSelect?.value || '');
-      const mode = selVal === 'week' ? 'week' : 'day';
-      const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(selVal) ? selVal : '';
+      const mode = activeDailyPeriod === 'month'
+        ? 'month'
+        : ((activeDailyPeriod === 'week' || selVal === 'week') ? 'week' : 'day');
+      const dateKey = mode === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(selVal) ? selVal : '';
+      const monthKey = String(els.dailyPrintMonthSelect?.value || '');
       const onlyPrinted = els.dailyPrintOnlyPrinted ? Boolean(els.dailyPrintOnlyPrinted.checked) : true;
+      syncDailyPeriodUi(mode);
 
-      const result = await window.letopBridge.getDailyPrintLog({ mode, dateKey, onlyPrinted });
+      const result = await window.letopBridge.getDailyPrintLog({ mode, dateKey, monthKey, onlyPrinted });
       if (request !== dailyPrintRequest) return;
       if (!result || result.error || !Array.isArray(result.entries)) throw new Error(result?.error || 'invalid response');
 
@@ -2126,16 +2432,47 @@
         weekOpt.textContent = 'Resumen Semanal (Solo datos generales)';
         fragOpt.appendChild(weekOpt);
         els.dailyPrintDateSelect.replaceChildren(fragOpt);
-        const validChoice = currentChoice === 'week' || result.weekDays.some((w) => w.dateKey === currentChoice)
-          ? currentChoice
-          : (result.selectedDateKey || result.todayKey);
+        const validChoice = mode === 'week'
+          ? 'week'
+          : (result.weekDays.some((w) => w.dateKey === currentChoice) ? currentChoice : (result.selectedDateKey || result.todayKey));
         els.dailyPrintDateSelect.value = validChoice;
+      }
+
+      if (els.dailyPrintMonthSelect && Array.isArray(result.availableMonths)) {
+        const fragM = document.createDocumentFragment();
+        for (const m of result.availableMonths) {
+          const opt = document.createElement('option');
+          opt.value = m.monthKey;
+          opt.textContent = m.label;
+          fragM.appendChild(opt);
+        }
+        els.dailyPrintMonthSelect.replaceChildren(fragM);
+        els.dailyPrintMonthSelect.value = result.selectedMonthKey || result.availableMonths[0]?.monthKey || '';
       }
 
       const activeDayLabel = result.weekDays?.find((w) => w.dateKey === result.selectedDateKey)?.label || result.selectedDateKey || 'Hoy';
 
-      if (mode === 'week' && result.weeklySummary) {
+      if (mode === 'month' && result.monthlySummary) {
         els.dailyPrintTableWrap?.classList.add('hidden');
+        els.dailyPrintWeeklyPanel?.classList.add('hidden');
+        els.dailyPrintMonthlyPanel?.classList.remove('hidden');
+        renderDailyMaterialSummaryBar(result.monthlySummary);
+        renderDailyMonthlySummaryPanel(result.monthlySummary);
+        latestDailyPrintReportItems = [];
+        latestDailyPrintReportMeta = {
+          reportMode: 'monthly',
+          weeklySummary: result.weeklySummary,
+          monthlySummary: result.monthlySummary,
+          selectedDateKey: result.monthlySummary.monthKey,
+          selectedLabel: result.monthlySummary.monthLabel,
+        };
+        const inkNote = result.monthlySummary.totalInkMl > 0
+          ? ` · 💧 ~${Number(result.monthlySummary.totalInkMl).toFixed(0)} ml (${Number(result.monthlySummary.totalInkLiters || 0).toFixed(2)} L)`
+          : '';
+        els.dailyPrintMessage.textContent = `Vista del Mes (${result.monthlySummary.monthLabel}): ${result.monthlySummary.totalJobs} trabajos · ${result.monthlySummary.totalCopies}V · ${Number(result.monthlySummary.totalSqm || 0).toFixed(2)} m²${inkNote}.`;
+      } else if (mode === 'week' && result.weeklySummary) {
+        els.dailyPrintTableWrap?.classList.add('hidden');
+        els.dailyPrintMonthlyPanel?.classList.add('hidden');
         els.dailyPrintWeeklyPanel?.classList.remove('hidden');
         renderDailyMaterialSummaryBar(result.weeklySummary);
         renderDailyWeeklySummaryPanel(result.weeklySummary);
@@ -2143,12 +2480,14 @@
         latestDailyPrintReportMeta = {
           reportMode: 'weekly',
           weeklySummary: result.weeklySummary,
+          monthlySummary: null,
           selectedDateKey: 'week',
           selectedLabel: result.weeklySummary.rangeLabel,
         };
         els.dailyPrintMessage.textContent = `Resumen Semanal (${result.weeklySummary.rangeLabel}): ${result.weeklySummary.totalJobs} trabajos · ${result.weeklySummary.totalCopies}V · ${Number(result.weeklySummary.totalSqm || 0).toFixed(2)} m².`;
       } else {
         els.dailyPrintWeeklyPanel?.classList.add('hidden');
+        els.dailyPrintMonthlyPanel?.classList.add('hidden');
         els.dailyPrintTableWrap?.classList.remove('hidden');
         const reportItems = [];
         const fragment = document.createDocumentFragment();
@@ -2183,7 +2522,7 @@
           const strong = document.createElement('strong');
           strong.textContent = label;
           jobCell.appendChild(strong);
-          const tagList = Array.isArray(q.allTags) ? q.allTags : [];
+          const tagList = (Array.isArray(q.allTags) ? q.allTags : []).filter((tg) => !/^Diseñ[oa]:\s*(?:[A-Z]:)?S-1-\d+/i.test(String(tg || '')));
           if (tagList.length) {
             const tagsDiv = document.createElement('div');
             tagsDiv.className = 'daily-print-tags';
@@ -3563,6 +3902,17 @@
       await refreshDailyPrintLog();
     });
     els.dailyPrintDateSelect?.addEventListener('change', () => {
+      syncDailyPeriodUi(els.dailyPrintDateSelect.value === 'week' ? 'week' : 'day');
+      void refreshDailyPrintLog();
+    });
+    for (const btn of els.dailyPeriodBtns || []) {
+      btn.addEventListener('click', () => {
+        syncDailyPeriodUi(btn.dataset.dailyPeriod || 'day');
+        void refreshDailyPrintLog();
+      });
+    }
+    els.dailyPrintMonthSelect?.addEventListener('change', () => {
+      syncDailyPeriodUi('month');
       void refreshDailyPrintLog();
     });
     els.dailyPrintOnlyPrinted?.addEventListener('change', () => {
@@ -6598,9 +6948,6 @@
       els.workOrdersStatusText.textContent = `${filtered.length} orden(es) mostradas (${openCount} abiertas en total)`;
     }
 
-    latestFilteredArtItems = filtered;
-    renderArtQueueSummary(filtered);
-
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-box';
@@ -6859,7 +7206,7 @@
           ? `Abono (Debe $${Number(item.saleBalance || 0).toFixed(2)})`
           : (item.paymentStatus === 'unpaid' ? `Sin abono ($${Number(item.saleBalance || 0).toFixed(2)})` : null)),
       item.advisorName ? `Asesor: ${item.advisorName}` : null,
-      item.designerName ? `Diseño: ${item.designerName}` : null,
+      cleanDesignerText(item.designerName) ? `Diseño: ${cleanDesignerText(item.designerName)}` : null,
       formatBytesCompact(item.sizeBytes),
     ].filter(Boolean).join(' · ');
   }
@@ -7349,7 +7696,8 @@
       addPill(code && item.materialLabel ? `${code} · ${item.materialLabel}` : (item.materialLabel || code), 'is-material');
     }
     if (item.advisorName) addPill(`Asesor: ${item.advisorName}`, 'is-advisor');
-    if (item.designerName) addPill(`Diseño: ${item.designerName}`);
+    const safeDesigner = cleanDesignerText(item.designerName);
+    if (safeDesigner) addPill(`Diseño: ${safeDesigner}`);
     if (item.deliveryTimeText) addPill(`Entrega: ${item.deliveryTimeText}`, 'is-time');
     for (const ft of Array.isArray(item.finishTags) ? item.finishTags.slice(0, 3) : []) {
       addPill(ft, 'is-finish');
@@ -7458,7 +7806,8 @@
         return item.advisorName ? `Asesor: ${item.advisorName}` : 'Sin asesor asignado';
       }
       if (groupBy === 'designer') {
-        return item.designerName ? `Diseño: ${item.designerName}` : 'Sin diseñador';
+        const safeDes = cleanDesignerText(item.designerName);
+        return safeDes ? `Diseño: ${safeDes}` : 'Sin diseñador';
       }
       if (groupBy === 'urgency') {
         if (item.status === 'printed') return 'Ya impresos (últimos 7 días)';
@@ -7699,9 +8048,10 @@
       tr.appendChild(tdMat);
 
       const tdPeople = document.createElement('td');
+      const safeTableDesigner = cleanDesignerText(item.designerName);
       tdPeople.textContent = [
         item.advisorName ? `Asesor: ${item.advisorName}` : 'Asesor: —',
-        item.designerName ? `Diseño: ${item.designerName}` : null,
+        safeTableDesigner ? `Diseño: ${safeTableDesigner}` : null,
       ].filter(Boolean).join(' · ');
       tr.appendChild(tdPeople);
 
@@ -8560,6 +8910,19 @@
       openExplorerDeleteAction();
       return;
     }
+    if (ev.key === 'F5') {
+      ev.preventDefault();
+      void loadArtExplorerDir(artExplorerState.relPath, { keepSelection: true });
+      return;
+    }
+    if (ev.key === 'Enter') {
+      const selected = getSelectedExplorerEntries();
+      if (selected.length === 1) {
+        ev.preventDefault();
+        void handleExplorerOpenEntry(selected[0]);
+        return;
+      }
+    }
     if (ev.key === 'Backspace' && artExplorerState.relPath) {
       ev.preventDefault();
       void loadArtExplorerDir(artExplorerState.parentRelPath);
@@ -8569,6 +8932,22 @@
       artExplorerState.selected.clear();
       renderArtExplorer();
     }
+  }
+
+  const ART_MATERIAL_COLORS = {
+    EC: '#06b6d4',
+    VN: '#f59e0b',
+    'VN LAM': '#a855f7',
+    LC: '#10b981',
+    BL: '#38bdf8',
+    TL: '#f43f5e',
+    MR: '#ec4899',
+    OTRO: '#64748b',
+  };
+
+  function getArtMaterialColor(code) {
+    const k = String(code || 'OTRO').trim().toUpperCase().replace(/_/g, ' ');
+    return ART_MATERIAL_COLORS[k] || '#22d3ee';
   }
 
   function renderArtQueueSummary(items = []) {
@@ -8597,25 +8976,39 @@
         totalForecastSec += Number(item.printTimeForecast.estimatedSeconds || 0);
       }
       const ink = resolveArtInkEstimate(item);
-      if (ink?.totalMl > 0) totalInkMl += Number(ink.totalMl);
+      const itemInkMl = ink?.totalMl > 0 ? Number(ink.totalMl) : 0;
+      totalInkMl += itemInkMl;
 
       const matKey = String(item?.materialCode || 'OTRO').trim().toUpperCase().replace(/_/g, ' ');
-      const prev = byMaterial.get(matKey) || { code: matKey, count: 0, sqm: 0 };
+      const prev = byMaterial.get(matKey) || {
+        rawCode: String(item?.materialCode || '').trim(),
+        code: matKey,
+        count: 0,
+        copies: 0,
+        sqm: 0,
+        inkMl: 0,
+      };
       prev.count += 1;
+      prev.copies += copies;
       prev.sqm += sqm;
+      prev.inkMl += itemInkMl;
       byMaterial.set(matKey, prev);
     }
 
     if (els.artSummaryCountVal) els.artSummaryCountVal.textContent = printingCount > 0 ? `${list.length} (${printingCount} en impr.)` : String(list.length);
     if (els.artSummaryCopiesVal) els.artSummaryCopiesVal.textContent = `${totalCopies}V`;
     if (els.artSummarySqmVal) {
+      els.artSummarySqmVal.textContent = `${totalSqm.toFixed(2)} m²`;
+    }
+    if (els.artSummarySqmSub) {
       const extraBits = [];
       if (totalForecastSec >= 60) {
         const mins = Math.round(totalForecastSec / 60);
         extraBits.push(mins >= 60 ? `~${Math.floor(mins / 60)}h ${mins % 60}m` : `~${mins}m`);
       }
       if (totalInkMl > 0) extraBits.push(`💧~${totalInkMl.toFixed(0)}ml`);
-      els.artSummarySqmVal.textContent = extraBits.length ? `${totalSqm.toFixed(2)} m² · ${extraBits.join(' · ')}` : `${totalSqm.toFixed(2)} m²`;
+      els.artSummarySqmSub.textContent = extraBits.join(' · ');
+      els.artSummarySqmSub.classList.toggle('hidden', extraBits.length === 0);
     }
 
     if (els.artSummaryMaterialsBar) {
@@ -8627,15 +9020,53 @@
         els.artSummaryMaterialsBar.replaceChildren(span);
         return;
       }
-      const frag = document.createDocumentFragment();
+      const activeMatFilter = String(els.artQueueMaterialFilter?.value || '').trim().toLowerCase();
+      const wrap = document.createElement('div');
+      wrap.className = 'art-mat-breakdown-wrap';
+
+      const safeTotal = totalSqm > 0 ? totalSqm : entries.reduce((acc, e) => acc + e.count, 0) || 1;
+      const bar = document.createElement('div');
+      bar.className = 'art-mat-stacked-bar';
       for (const m of entries.slice(0, 8)) {
-        const pill = document.createElement('span');
-        pill.className = 'pill pill-cyan';
-        const areaNote = m.sqm > 0 ? ` · ${m.sqm.toFixed(2)} m²` : '';
-        pill.textContent = `${m.code}: ${m.count}${areaNote}`;
-        frag.appendChild(pill);
+        const share = totalSqm > 0 ? (m.sqm / safeTotal) : (m.count / safeTotal);
+        if (share <= 0) continue;
+        const seg = document.createElement('div');
+        seg.className = 'art-mat-stacked-seg';
+        seg.style.width = `${Math.max(4, share * 100).toFixed(1)}%`;
+        seg.style.background = getArtMaterialColor(m.code);
+        seg.title = `${m.code}: ${m.count} art · ${m.sqm.toFixed(2)} m² (${(share * 100).toFixed(0)}%)`;
+        bar.appendChild(seg);
       }
-      els.artSummaryMaterialsBar.replaceChildren(frag);
+      wrap.appendChild(bar);
+
+      const chips = document.createElement('div');
+      chips.className = 'art-summary-mats';
+      for (const m of entries.slice(0, 8)) {
+        const sharePct = totalSqm > 0 ? Math.round((m.sqm / safeTotal) * 100) : Math.round((m.count / safeTotal) * 100);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isCurrentFilter = activeMatFilter && m.rawCode && m.rawCode.toLowerCase() === activeMatFilter;
+        btn.className = `art-mat-chip${isCurrentFilter ? ' is-selected' : ''}`;
+        const dot = document.createElement('span');
+        dot.className = 'art-mat-dot';
+        dot.style.background = getArtMaterialColor(m.code);
+        const txt = document.createElement('span');
+        const areaNote = m.sqm > 0 ? ` · ${m.sqm.toFixed(2)} m² (${sharePct}%)` : ` (${sharePct}%)`;
+        const inkNote = m.inkMl > 0 ? ` · 💧${m.inkMl.toFixed(0)}ml` : '';
+        txt.textContent = `${m.code}: ${m.count}${areaNote}${inkNote}`;
+        btn.append(dot, txt);
+        if (m.rawCode && els.artQueueMaterialFilter) {
+          btn.title = isCurrentFilter ? 'Clic para quitar filtro de material' : `Clic para filtrar por ${m.code}`;
+          btn.addEventListener('click', () => {
+            const targetVal = isCurrentFilter ? '' : m.rawCode;
+            els.artQueueMaterialFilter.value = targetVal;
+            if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+          });
+        }
+        chips.appendChild(btn);
+      }
+      wrap.appendChild(chips);
+      els.artSummaryMaterialsBar.replaceChildren(wrap);
     }
   }
 
@@ -8767,7 +9198,7 @@
     }
 
     const advisors = [...new Set(allItems.map((i) => i.advisorName).filter(Boolean))].sort();
-    const designers = [...new Set(allItems.map((i) => i.designerName).filter(Boolean))].sort();
+    const designers = [...new Set(allItems.map((i) => cleanDesignerText(i.designerName)).filter(Boolean))].sort();
     populateDynamicArtFilter(els.artQueueAdvisorFilter, 'Todos los asesores', advisors);
     populateDynamicArtFilter(els.artQueueDesignerFilter, 'Todos los diseñadores', designers);
 
@@ -8797,7 +9228,7 @@
       if (preflightOnly && !(Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0)) return false;
       if (matFilter && String(item.materialCode || '').toLowerCase() !== matFilter) return false;
       if (advFilter && item.advisorName !== advFilter) return false;
-      if (desFilter && item.designerName !== desFilter) return false;
+      if (desFilter && cleanDesignerText(item.designerName) !== desFilter) return false;
       if (urgFilter === 'urgent' && !item.isUrgent) return false;
       if (urgFilter === 'wait_2h' && Number(item.waitingMinutes || 0) < 120) return false;
       if (urgFilter === 'wait_24h' && Number(item.waitingMinutes || 0) < 1440) return false;
@@ -8952,17 +9383,143 @@
   }
 
   let fleetEvidencePollTimer = null;
+  let fleetEvidenceLiveTimer = null;
   let lastEvidencePrinter = null;
+  let lastEvidenceTarget = null;
+  let fleetEvidenceRequestToken = 0;
+
+  function stopFleetEvidenceLiveLoop() {
+    if (fleetEvidenceLiveTimer) {
+      clearTimeout(fleetEvidenceLiveTimer);
+      fleetEvidenceLiveTimer = null;
+    }
+  }
 
   function closeFleetEvidenceModal() {
+    fleetEvidenceRequestToken += 1;
     if (fleetEvidencePollTimer) {
       clearTimeout(fleetEvidencePollTimer);
       fleetEvidencePollTimer = null;
     }
+    stopFleetEvidenceLiveLoop();
+    if (els.fleetEvidenceLiveToggle) els.fleetEvidenceLiveToggle.checked = false;
     els.fleetEvidenceModalOverlay?.classList.add('hidden');
     els.fleetEvidenceImg?.removeAttribute('src');
     els.fleetEvidenceImg?.classList.add('hidden');
+    els.fleetEvidenceDownloadBtn?.classList.add('hidden');
     els.fleetEvidenceDiagBox?.classList.add('hidden');
+  }
+
+  async function openRemotePcScreen(targetInfo, { silentRefresh = false } = {}) {
+    if (!els.fleetEvidenceModalOverlay || !targetInfo) return;
+    const reqToken = ++fleetEvidenceRequestToken;
+    stopFleetEvidenceLiveLoop();
+    if (fleetEvidencePollTimer) {
+      clearTimeout(fleetEvidencePollTimer);
+      fleetEvidencePollTimer = null;
+    }
+    lastEvidenceTarget = targetInfo;
+    if (targetInfo.targetId) {
+      lastEvidencePrinter = {
+        targetId: targetInfo.targetId,
+        printerAssetId: targetInfo.printerAssetId || '',
+        deviceId: targetInfo.deviceId || '',
+        printerName: targetInfo.label || targetInfo.machineName || 'Estación',
+        machineName: targetInfo.machineName || '',
+      };
+    } else {
+      lastEvidencePrinter = null;
+    }
+
+    const mode = els.fleetEvidenceModeSelect?.value === 'window' ? 'window' : 'desktop';
+    const label = targetInfo.label || targetInfo.machineName || 'Estación';
+    const machine = targetInfo.machineName || label;
+
+    if (!silentRefresh) {
+      if (els.fleetEvidenceModalTitle) els.fleetEvidenceModalTitle.textContent = `Pantalla remota · ${label}`;
+      if (els.fleetEvidenceModalMeta) els.fleetEvidenceModalMeta.textContent = `${machine} · conectando directo LAN/Tailscale...`;
+      if (els.fleetEvidenceStatusPill) {
+        els.fleetEvidenceStatusPill.className = 'pill pill-amber';
+        els.fleetEvidenceStatusPill.textContent = 'Capturando...';
+      }
+      els.fleetEvidenceModeSelect?.classList.remove('hidden');
+      els.fleetEvidenceRetryBtn?.classList.remove('hidden');
+      els.fleetEvidenceDownloadBtn?.classList.add('hidden');
+      if (els.fleetEvidenceEmpty) {
+        els.fleetEvidenceEmpty.textContent = 'Capturando pantalla de la PC remota...';
+        els.fleetEvidenceEmpty.classList.remove('hidden');
+      }
+      els.fleetEvidenceImg?.classList.add('hidden');
+      els.fleetEvidenceDiagBox?.classList.add('hidden');
+      els.fleetEvidenceModalOverlay.classList.remove('hidden');
+    } else if (els.fleetEvidenceStatusPill) {
+      els.fleetEvidenceStatusPill.className = 'pill pill-cyan';
+      els.fleetEvidenceStatusPill.textContent = 'Actualizando...';
+    }
+
+    if (!window.letopBridge?.captureRemotePcScreen) {
+      if (targetInfo.targetId) {
+        await sendSelectedFleetAction('capture_screenshot', els.fleetEvidenceRetryBtn);
+      } else if (els.fleetEvidenceEmpty) {
+        els.fleetEvidenceEmpty.textContent = 'Actualiza la app para usar captura directa de pantalla.';
+      }
+      return;
+    }
+
+    const res = await window.letopBridge.captureRemotePcScreen({
+      deviceId: targetInfo.deviceId || '',
+      targetId: targetInfo.targetId || '',
+      printerAssetId: targetInfo.printerAssetId || '',
+      mode,
+      maxWidth: 1280,
+      quality: 74,
+    });
+    if (reqToken !== fleetEvidenceRequestToken || els.fleetEvidenceModalOverlay?.classList.contains('hidden')) return;
+
+    if (res?.ok && res.transport === 'gateway' && res.screenshot?.dataUrl) {
+      if (els.fleetEvidenceStatusPill) {
+        els.fleetEvidenceStatusPill.className = 'pill pill-green';
+        els.fleetEvidenceStatusPill.textContent = els.fleetEvidenceLiveToggle?.checked ? 'En vivo · Directo' : 'Recibido · Directo';
+      }
+      if (els.fleetEvidenceModalMeta) {
+        const dims = res.screenshot.width && res.screenshot.height ? ` (${res.screenshot.width}×${res.screenshot.height})` : '';
+        els.fleetEvidenceModalMeta.textContent = `${res.message || 'Captura directa recibida.'}${dims} · ${formatTime(res.screenshot.capturedAt || new Date().toISOString())}`;
+      }
+      if (els.fleetEvidenceEmpty) els.fleetEvidenceEmpty.classList.add('hidden');
+      if (els.fleetEvidenceImg) {
+        els.fleetEvidenceImg.src = res.screenshot.dataUrl;
+        els.fleetEvidenceImg.classList.remove('hidden');
+      }
+      els.fleetEvidenceDownloadBtn?.classList.remove('hidden');
+      if (els.fleetEvidenceLiveToggle?.checked) {
+        fleetEvidenceLiveTimer = setTimeout(() => {
+          if (lastEvidenceTarget && els.fleetEvidenceLiveToggle?.checked && !els.fleetEvidenceModalOverlay?.classList.contains('hidden')) {
+            void openRemotePcScreen(lastEvidenceTarget, { silentRefresh: true });
+          }
+        }, 3000);
+      }
+      return;
+    }
+
+    if (res?.ok && res.transport === 'supabase_command' && res.commandId) {
+      if (els.fleetEvidenceModalMeta) {
+        els.fleetEvidenceModalMeta.textContent = `${machine} · esperando captura vía nube Supabase...`;
+      }
+      void pollFleetCommandEvidence(res.commandId, { printerName: label, machineName: machine }, 'capture_screenshot', 0);
+      return;
+    }
+
+    if (els.fleetEvidenceStatusPill) {
+      els.fleetEvidenceStatusPill.className = 'pill pill-danger';
+      els.fleetEvidenceStatusPill.textContent = 'Error';
+    }
+    if (els.fleetEvidenceModalMeta) {
+      els.fleetEvidenceModalMeta.textContent = res?.message || 'No se pudo capturar la pantalla remota.';
+    }
+    if (!silentRefresh && els.fleetEvidenceEmpty) {
+      els.fleetEvidenceEmpty.textContent = res?.message || 'No se pudo capturar la pantalla remota.';
+      els.fleetEvidenceEmpty.classList.remove('hidden');
+    }
   }
 
   function openFleetEvidencePending(printer, actionKey) {
@@ -8981,6 +9538,8 @@
       els.fleetEvidenceStatusPill.className = 'pill pill-amber';
       els.fleetEvidenceStatusPill.textContent = 'Esperando PC...';
     }
+    els.fleetEvidenceModeSelect?.classList.toggle('hidden', !isShot);
+    els.fleetEvidenceDownloadBtn?.classList.add('hidden');
     if (els.fleetEvidenceRetryBtn) {
       els.fleetEvidenceRetryBtn.classList.toggle('hidden', !isShot);
     }
@@ -9011,6 +9570,14 @@
         if (els.fleetEvidenceImg) {
           els.fleetEvidenceImg.src = res.screenshot.dataUrl;
           els.fleetEvidenceImg.classList.remove('hidden');
+        }
+        els.fleetEvidenceDownloadBtn?.classList.remove('hidden');
+        if (els.fleetEvidenceLiveToggle?.checked && lastEvidenceTarget) {
+          fleetEvidenceLiveTimer = setTimeout(() => {
+            if (lastEvidenceTarget && els.fleetEvidenceLiveToggle?.checked && !els.fleetEvidenceModalOverlay?.classList.contains('hidden')) {
+              void openRemotePcScreen(lastEvidenceTarget, { silentRefresh: true });
+            }
+          }, 3000);
         }
         return;
       }
@@ -9291,18 +9858,33 @@
 
           const quickBtns = document.createElement('div');
           quickBtns.className = 'fleet-printer-actions';
-          for (const [actKey, label] of [['capture_screenshot', 'Ver pantalla'], ['bridge_diagnostics', 'Diagnosticar']]) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'btn btn-ghost btn-sm';
-            btn.textContent = label;
-            btn.addEventListener('click', async () => {
-              selectedFleetTargetId = p.targetId;
-              renderFleetSelectedControls();
-              await sendSelectedFleetAction(actKey, btn);
+          const screenBtn = document.createElement('button');
+          screenBtn.type = 'button';
+          screenBtn.className = 'btn btn-ghost btn-sm';
+          screenBtn.textContent = 'Ver pantalla';
+          screenBtn.addEventListener('click', () => {
+            selectedFleetTargetId = p.targetId;
+            renderFleetSelectedControls();
+            void openRemotePcScreen({
+              deviceId: p.deviceId,
+              targetId: p.targetId,
+              printerAssetId: p.printerAssetId,
+              label: p.printerName,
+              machineName: p.machineName,
             });
-            quickBtns.appendChild(btn);
-          }
+          });
+          quickBtns.appendChild(screenBtn);
+
+          const diagBtn = document.createElement('button');
+          diagBtn.type = 'button';
+          diagBtn.className = 'btn btn-ghost btn-sm';
+          diagBtn.textContent = 'Diagnosticar';
+          diagBtn.addEventListener('click', async () => {
+            selectedFleetTargetId = p.targetId;
+            renderFleetSelectedControls();
+            await sendSelectedFleetAction('bridge_diagnostics', diagBtn);
+          });
+          quickBtns.appendChild(diagBtn);
           card.appendChild(quickBtns);
 
           pFrag.appendChild(card);
@@ -9645,19 +10227,38 @@
         }
 
         const linkedPrinter = printers.find((p) => p.deviceId === node.deviceId);
-        if (linkedPrinter) {
-          for (const [actKey, label] of [['capture_screenshot', 'Ver pantalla'], ['bridge_diagnostics', 'Diagnosticar']]) {
-            const pBtn = document.createElement('button');
-            pBtn.type = 'button';
-            pBtn.className = 'btn btn-ghost btn-sm';
-            pBtn.textContent = label;
-            pBtn.addEventListener('click', async () => {
+        if (node.online) {
+          const pcScreenBtn = document.createElement('button');
+          pcScreenBtn.type = 'button';
+          pcScreenBtn.className = 'btn btn-ghost btn-sm';
+          pcScreenBtn.textContent = 'Ver pantalla';
+          pcScreenBtn.title = 'Capturar pantalla en vivo vía LAN/Tailscale (o RIP)';
+          pcScreenBtn.addEventListener('click', () => {
+            if (linkedPrinter) {
               selectedFleetTargetId = linkedPrinter.targetId;
               renderFleetSelectedControls();
-              await sendSelectedFleetAction(actKey, pBtn);
+            }
+            void openRemotePcScreen({
+              deviceId: node.deviceId,
+              targetId: linkedPrinter?.targetId || '',
+              printerAssetId: linkedPrinter?.printerAssetId || '',
+              label: node.displayName || node.hostname || 'PC Taller',
+              machineName: node.hostname || node.displayName || '',
             });
-            remoteBar.appendChild(pBtn);
-          }
+          });
+          remoteBar.appendChild(pcScreenBtn);
+        }
+        if (linkedPrinter) {
+          const diagBtn = document.createElement('button');
+          diagBtn.type = 'button';
+          diagBtn.className = 'btn btn-ghost btn-sm';
+          diagBtn.textContent = 'Diagnosticar';
+          diagBtn.addEventListener('click', async () => {
+            selectedFleetTargetId = linkedPrinter.targetId;
+            renderFleetSelectedControls();
+            await sendSelectedFleetAction('bridge_diagnostics', diagBtn);
+          });
+          remoteBar.appendChild(diagBtn);
 
           if (window.letopBridge?.sendAdminFleetCommand) {
             const remoteOps = [
@@ -10456,7 +11057,9 @@
     remotePcFsState.entries = Array.isArray(res.entries) ? res.entries : [];
     renderRemotePcFsBreadcrumbs(remotePcFsState.currentDir);
     if (els.remotePcFsPathText) {
-      els.remotePcFsPathText.textContent = `${res.totalCount || remotePcFsState.entries.length} elementos${res.truncated ? ' (truncado)' : ''}`;
+      const totalFileBytes = remotePcFsState.entries.reduce((acc, e) => acc + (e?.isDir ? 0 : Number(e?.sizeBytes || 0)), 0);
+      const sizeSummary = totalFileBytes > 0 ? ` · ${formatBytesCompact(totalFileBytes)}` : '';
+      els.remotePcFsPathText.textContent = `${res.totalCount || remotePcFsState.entries.length} elementos${sizeSummary}${res.truncated ? ' (truncado)' : ''}`;
     }
     renderRemotePcFsList();
   }
@@ -11218,10 +11821,37 @@
       if (ev.target === els.fleetEvidenceModalOverlay) closeFleetEvidenceModal();
     });
     els.fleetEvidenceRetryBtn?.addEventListener('click', () => {
-      if (lastEvidencePrinter) {
+      if (lastEvidenceTarget) {
+        void openRemotePcScreen(lastEvidenceTarget);
+      } else if (lastEvidencePrinter) {
         selectedFleetTargetId = lastEvidencePrinter.targetId;
         void sendSelectedFleetAction('capture_screenshot', els.fleetEvidenceRetryBtn);
       }
+    });
+    els.fleetEvidenceModeSelect?.addEventListener('change', () => {
+      if (lastEvidenceTarget && !els.fleetEvidenceModalOverlay?.classList.contains('hidden')) {
+        void openRemotePcScreen(lastEvidenceTarget);
+      }
+    });
+    els.fleetEvidenceLiveToggle?.addEventListener('change', () => {
+      if (els.fleetEvidenceLiveToggle.checked && lastEvidenceTarget) {
+        void openRemotePcScreen(lastEvidenceTarget, { silentRefresh: true });
+      } else {
+        stopFleetEvidenceLiveLoop();
+      }
+    });
+    els.fleetEvidenceDownloadBtn?.addEventListener('click', () => {
+      const src = els.fleetEvidenceImg?.getAttribute('src') || '';
+      if (!src.startsWith('data:image/')) return;
+      const a = document.createElement('a');
+      const safeName = String(lastEvidenceTarget?.label || lastEvidencePrinter?.printerName || 'pantalla')
+        .replace(/[^a-z0-9_-]+/gi, '-').toLowerCase();
+      a.href = src;
+      a.download = `pantalla-${safeName}-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('Captura descargada.', 'success');
     });
     els.closeArtPreviewModalBtn?.addEventListener('click', closeArtPreviewModal);
     els.artPreviewModalOverlay?.addEventListener('click', (ev) => {
@@ -11676,6 +12306,11 @@
         }
       } finally {
         els.pkgDispatchRunBtn.disabled = false;
+      }
+    });
+    els.remotePcFsTargetSelect?.addEventListener('change', () => {
+      if (els.remotePcFsTargetSelect.value) {
+        void connectRemotePcFs(els.remotePcFsTargetSelect.value);
       }
     });
     els.remotePcFsConnectBtn?.addEventListener('click', () => { void connectRemotePcFs(); });

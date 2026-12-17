@@ -337,12 +337,20 @@
             <div class="card-head">
               <div>
                 <h2>Historial de Impresión y Producción</h2>
-                <p class="card-desc">Elige cualquier día de la semana (en orden de impresión con totales y m² por material) o el Resumen General Semanal.</p>
+                <p class="card-desc">Elige cualquier día, el Resumen Semanal o la Vista del Mes ejecutiva (trabajos, m², materiales y tintas).</p>
               </div>
               <div class="daily-print-controls">
+                <div class="daily-period-tabs" role="tablist" aria-label="Período de historial">
+                  <button type="button" class="daily-period-btn is-active" data-daily-period="day">Día</button>
+                  <button type="button" class="daily-period-btn" data-daily-period="week">Semana</button>
+                  <button type="button" class="daily-period-btn" data-daily-period="month">Vista del Mes</button>
+                </div>
                 <select id="dailyPrintDateSelect" class="input select-input input-compact" aria-label="Elegir día o resumen semanal">
                   <option value="today">Hoy (cargando…)</option>
                   <option value="week">Resumen Semanal (Solo datos generales)</option>
+                </select>
+                <select id="dailyPrintMonthSelect" class="input select-input input-compact hidden" aria-label="Elegir mes">
+                  <option value="">Mes actual</option>
                 </select>
                 <label class="toggle-inline" title="Mostrar únicamente trabajos confirmados como impresos">
                   <input id="dailyPrintOnlyPrinted" type="checkbox" checked />
@@ -353,6 +361,7 @@
             <div id="dailyPrintMaterialSummary" class="art-summary-mats"></div>
             <p id="dailyPrintMessage" class="card-desc" role="status" aria-live="polite">Cargando historial…</p>
             <div id="dailyPrintWeeklyPanel" class="daily-weekly-panel hidden"></div>
+            <div id="dailyPrintMonthlyPanel" class="daily-monthly-panel hidden"></div>
             <div id="dailyPrintTableWrap" class="table-wrap"><table class="audit-table daily-print-table"><thead><tr><th scope="col">#</th><th scope="col">Vista</th><th scope="col">Hora</th><th scope="col">Trabajo y Tags</th><th scope="col">Material</th><th scope="col">Medidas</th><th scope="col">m²</th><th scope="col">Estado</th></tr></thead><tbody id="dailyPrintRows"></tbody><tfoot id="dailyPrintTotalsFoot"></tfoot></table></div>
           </div>
 
@@ -444,6 +453,7 @@
             <div class="art-summary-card">
               <span class="art-summary-label">Área estimada</span>
               <strong id="artSummarySqmVal" class="art-summary-val">0.00 m²</strong>
+              <small id="artSummarySqmSub" class="art-summary-sub hidden"></small>
             </div>
             <div class="art-summary-card art-summary-card-wide">
               <span class="art-summary-label">Desglose por material (VN · EC · LC · BL · TL)</span>
@@ -3407,8 +3417,17 @@
             <h2 id="fleetEvidenceModalTitle">Evidencia de estación remota</h2>
             <p id="fleetEvidenceModalMeta" class="card-desc">Esperando respuesta...</p>
           </div>
-          <div class="header-actions">
+          <div class="header-actions export-toolbar-group">
             <span id="fleetEvidenceStatusPill" class="pill pill-amber">Solicitando</span>
+            <select id="fleetEvidenceModeSelect" class="input select-input input-compact" aria-label="Modo de captura de pantalla">
+              <option value="desktop">Pantalla completa</option>
+              <option value="window">Ventana RIP</option>
+            </select>
+            <label class="toggle-inline" title="Actualizar captura automáticamente cada 3 segundos">
+              <input id="fleetEvidenceLiveToggle" type="checkbox" />
+              <span>En vivo 3s</span>
+            </label>
+            <button id="fleetEvidenceDownloadBtn" type="button" class="btn btn-ghost btn-sm hidden">Guardar PNG</button>
             <button id="fleetEvidenceRetryBtn" type="button" class="btn btn-blue btn-sm hidden">Capturar de nuevo</button>
             <button id="closeFleetEvidenceModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
           </div>

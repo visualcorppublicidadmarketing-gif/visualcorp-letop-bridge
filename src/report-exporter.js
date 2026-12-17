@@ -91,10 +91,15 @@ function summarizeReportItems(items = []) {
 }
 
 function buildDailyReportHtml(payload = {}) {
-  const reportMode = payload.reportMode === 'weekly' ? 'weekly' : 'daily';
+  const reportMode = payload.reportMode === 'monthly'
+    ? 'monthly'
+    : (payload.reportMode === 'weekly' ? 'weekly' : 'daily');
   const items = Array.isArray(payload.items) ? payload.items : [];
   const includeThumbs = payload.includeThumbs !== false;
-  const title = String(payload.title || (reportMode === 'weekly' ? 'Resumen General Semanal de Impresión' : 'Reporte de Producción e Impresión')).trim();
+  const defaultTitle = reportMode === 'monthly'
+    ? 'Resumen General Mensual de Impresión'
+    : (reportMode === 'weekly' ? 'Resumen General Semanal de Impresión' : 'Reporte de Producción e Impresión');
+  const title = String(payload.title || defaultTitle).trim();
   const subtitle = String(payload.subtitle || 'Visual Corp Control').trim();
   const branchLabel = String(payload.branchLabel || 'Visual Corp · Milagro').trim();
   const deviceLabel = String(payload.deviceLabel || 'Estación local').trim();
@@ -102,7 +107,11 @@ function buildDailyReportHtml(payload = {}) {
 
   const summary = summarizeReportItems(items);
   const weekly = payload.weeklySummary && typeof payload.weeklySummary === 'object' ? payload.weeklySummary : null;
-  const effectiveSummary = reportMode === 'weekly' && weekly ? weekly : summary;
+  const monthly = payload.monthlySummary && typeof payload.monthlySummary === 'object' ? payload.monthlySummary : null;
+  const effectiveSummary = reportMode === 'monthly' && monthly
+    ? monthly
+    : (reportMode === 'weekly' && weekly ? weekly : summary);
+  const isSummaryMode = reportMode === 'weekly' || reportMode === 'monthly';
   const maxThumbItems = 120;
 
   const materialRowsList = Array.isArray(effectiveSummary.materials) ? effectiveSummary.materials : [];
@@ -127,6 +136,7 @@ function buildDailyReportHtml(payload = {}) {
               <th class="num-col">Trabajos</th>
               <th class="num-col">Copias</th>
               <th class="num-col">Área (m²)</th>
+              ${isSummaryMode ? '<th class="num-col">Tinta est.</th>' : ''}
               <th class="num-col">% Participación</th>
             </tr>
           </thead>
@@ -138,6 +148,7 @@ function buildDailyReportHtml(payload = {}) {
                 <td class="num-col">${Number(m.count || 0)}</td>
                 <td class="num-col">${Number(m.copies || 0)}V</td>
                 <td class="num-col">${Number(m.sqm || 0).toFixed(2)} m²</td>
+                ${isSummaryMode ? `<td class="num-col">${Number(m.inkMl || 0).toFixed(0)} ml</td>` : ''}
                 <td class="num-col">${pct}%</td>
               </tr>`;
             }).join('\n')}
@@ -148,6 +159,7 @@ function buildDailyReportHtml(payload = {}) {
               <td class="num-col">${Number(effectiveSummary.totalJobs || 0)}</td>
               <td class="num-col">${Number(effectiveSummary.totalCopies || 0)}V</td>
               <td class="num-col">${Number(effectiveSummary.totalSqm || 0).toFixed(2)} m²</td>
+              ${isSummaryMode ? `<td class="num-col">${Number(effectiveSummary.totalInkMl || 0).toFixed(0)} ml</td>` : ''}
               <td class="num-col">100%</td>
             </tr>
           </tfoot>
@@ -156,7 +168,77 @@ function buildDailyReportHtml(payload = {}) {
     : '';
 
   let mainBodyHtml = '';
-  if (reportMode === 'weekly' && weekly) {
+  if (reportMode === 'monthly' && monthly) {
+    const weekRows = Array.isArray(monthly.weeks) ? monthly.weeks : [];
+    const advisors = Array.isArray(monthly.advisors) ? monthly.advisors : [];
+    const designers = Array.isArray(monthly.designers) ? monthly.designers : [];
+    const cmyk = monthly.cmykMl || {};
+
+    mainBodyHtml = `
+      <div class="section-block">
+        <div class="section-title">Resumen Ejecutivo · ${escapeHtml(monthly.monthLabel || monthly.rangeLabel || 'Mes actual')}</div>
+        <div class="mat-bar" style="margin-top:6px;">
+          <span class="mat-chip"><strong>Días activos:</strong> ${Number(monthly.activeDays || 0)} / ${Number(monthly.daysInMonth || 30)}</span>
+          <span class="mat-chip"><strong>Promedio diario:</strong> ${Number(monthly.dailyAvgSqm || 0).toFixed(2)} m²/día</span>
+          <span class="mat-chip"><strong>Tinta total:</strong> ${Number(monthly.totalInkMl || 0).toFixed(0)} ml (${Number(monthly.totalInkLiters || 0).toFixed(2)} L)</span>
+          <span class="mat-chip"><strong>CMYK:</strong> C ${Number(cmyk.c || 0).toFixed(0)} · M ${Number(cmyk.m || 0).toFixed(0)} · Y ${Number(cmyk.y || 0).toFixed(0)} · K ${Number(cmyk.k || 0).toFixed(0)} ml</span>
+          ${Number(monthly.totalPrintMinutes || 0) > 0 ? `<span class="mat-chip"><strong>Tiempo RIP medido:</strong> ${Number(monthly.totalPrintMinutes)} min (${Number(monthly.avgSpeedSqmPerHour || 0).toFixed(1)} m²/h)</span>` : ''}
+        </div>
+      </div>
+      <div class="section-block">
+        <div class="section-title">Producción por semana del mes (${escapeHtml(monthly.monthLabel || '')})</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Semana</th>
+              <th class="num-col">Trabajos</th>
+              <th class="num-col">Impresos</th>
+              <th class="num-col">Copias</th>
+              <th class="num-col">Área (m²)</th>
+              <th class="num-col">Tinta (ml)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${weekRows.length ? weekRows.map((w) => `<tr>
+              <td><strong>${escapeHtml(w.label)}</strong></td>
+              <td class="num-col">${Number(w.totalJobs || 0)}</td>
+              <td class="num-col">${Number(w.printedCount || 0)}</td>
+              <td class="num-col">${Number(w.totalCopies || 0)}V</td>
+              <td class="num-col">${Number(w.totalSqm || 0).toFixed(2)} m²</td>
+              <td class="num-col">${Number(w.totalInkMl || 0).toFixed(0)} ml</td>
+            </tr>`).join('\n') : '<tr><td colspan="6" class="empty-row">Sin registros en este mes.</td></tr>'}
+          </tbody>
+          <tfoot>
+            <tr class="totals-row">
+              <td>TOTAL MES</td>
+              <td class="num-col">${Number(monthly.totalJobs || 0)}</td>
+              <td class="num-col">${Number(monthly.printedCount || 0)}</td>
+              <td class="num-col">${Number(monthly.totalCopies || 0)}V</td>
+              <td class="num-col">${Number(monthly.totalSqm || 0).toFixed(2)} m²</td>
+              <td class="num-col">${Number(monthly.totalInkMl || 0).toFixed(0)} ml</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      ${materialsBreakdownHtml}
+      ${(advisors.length || designers.length) ? `<div class="split-two">
+        <div class="section-block">
+          <div class="section-title">Top Asesores del Mes</div>
+          <table>
+            <thead><tr><th>Asesor</th><th class="num-col">Artes</th><th class="num-col">m²</th></tr></thead>
+            <tbody>${advisors.map((a) => `<tr><td>${escapeHtml(a.name)}</td><td class="num-col">${a.count}</td><td class="num-col">${Number(a.sqm || 0).toFixed(2)} m²</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="section-block">
+          <div class="section-title">Top Diseñadores del Mes</div>
+          <table>
+            <thead><tr><th>Diseñador</th><th class="num-col">Artes</th><th class="num-col">m²</th></tr></thead>
+            <tbody>${designers.map((d) => `<tr><td>${escapeHtml(d.name)}</td><td class="num-col">${d.count}</td><td class="num-col">${Number(d.sqm || 0).toFixed(2)} m²</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </div>` : ''}
+    `;
+  } else if (reportMode === 'weekly' && weekly) {
     const dayRows = Array.isArray(weekly.days) ? weekly.days : [];
     const advisors = Array.isArray(weekly.advisors) ? weekly.advisors : [];
     const designers = Array.isArray(weekly.designers) ? weekly.designers : [];
@@ -584,14 +666,14 @@ function buildDailyReportHtml(payload = {}) {
           <div><strong>Sucursal:</strong> ${escapeHtml(branchLabel)}</div>
           <div><strong>Estación:</strong> ${escapeHtml(deviceLabel)}</div>
           <div><strong>Generado:</strong> ${escapeHtml(dateLabel)}</div>
-          <div><strong>Miniaturas:</strong> ${reportMode === 'weekly' ? 'No aplica (Resumen general)' : (includeThumbs ? 'Incluidas' : 'Omitidas')}</div>
+          <div><strong>Miniaturas:</strong> ${isSummaryMode ? 'No aplica (Resumen general)' : (includeThumbs ? 'Incluidas' : 'Omitidas')}</div>
         </div>
       </div>
     </div>
 
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">${reportMode === 'weekly' ? 'Trabajos en semana' : 'Trabajos en lista'}</div>
+        <div class="kpi-label">${reportMode === 'monthly' ? 'Trabajos en mes' : (reportMode === 'weekly' ? 'Trabajos en semana' : 'Trabajos en lista')}</div>
         <div class="kpi-val">${Number(effectiveSummary.totalJobs || 0)}</div>
       </div>
       <div class="kpi-card">
@@ -603,8 +685,8 @@ function buildDailyReportHtml(payload = {}) {
         <div class="kpi-val">${Number(effectiveSummary.totalSqm || 0).toFixed(2)} m²</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">${reportMode === 'weekly' ? 'Materiales distintos' : 'Urgentes'}</div>
-        <div class="kpi-val">${reportMode === 'weekly' ? materialRowsList.length : Number(effectiveSummary.urgentCount || 0)}</div>
+        <div class="kpi-label">${reportMode === 'monthly' ? 'Tinta est. (L / ml)' : (reportMode === 'weekly' ? 'Materiales distintos' : 'Urgentes')}</div>
+        <div class="kpi-val">${reportMode === 'monthly' ? `${Number(effectiveSummary.totalInkLiters || 0).toFixed(2)} L` : (reportMode === 'weekly' ? materialRowsList.length : Number(effectiveSummary.urgentCount || 0))}</div>
       </div>
     </div>
 
@@ -633,7 +715,10 @@ async function exportDailyReport(payload = {}, deps = {}) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const baseName = String(payload.defaultFileName || `VisualCorp-Reporte-Impresion-${today}`)
+  const defaultPrefix = payload.reportMode === 'monthly'
+    ? `Reporte-Mensual-Impresion-${String(payload.monthlySummary?.monthKey || today.slice(0, 7))}`
+    : `VisualCorp-Reporte-Impresion-${today}`;
+  const baseName = String(payload.defaultFileName || defaultPrefix)
     .replace(/[<>:"/\\|?*]+/g, '-');
 
   const filtersByFormat = {

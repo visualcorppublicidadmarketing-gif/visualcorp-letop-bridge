@@ -112,6 +112,7 @@ const {
   parseArtFilename,
   matchPcRoleMapping,
   resolveOriginTags,
+  sanitizeDesignerLabel,
   readTiffHeaderFromBuffer,
   readTiffHeaderMeta,
 } = require('./art-nomenclature');
@@ -752,6 +753,44 @@ function buildWeekDaysCatalog(daysCount = 7) {
   return out;
 }
 
+function resolveMonthDescriptor(monthKey = '') {
+  const monthNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const now = new Date();
+  const match = /^(\d{4})-(\d{2})$/.exec(String(monthKey || '').trim());
+  let year = now.getFullYear();
+  let monthIndex = now.getMonth();
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]) - 1;
+    if (y >= 2020 && y <= 2100 && m >= 0 && m <= 11) {
+      year = y;
+      monthIndex = m;
+    }
+  }
+  const mm = String(monthIndex + 1).padStart(2, '0');
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  return {
+    monthKey: `${year}-${mm}`,
+    year,
+    monthIndex,
+    daysInMonth,
+    monthStart: `${year}-${mm}-01`,
+    monthEnd: `${year}-${mm}-${String(daysInMonth).padStart(2, '0')}`,
+    label: `${monthNames[monthIndex]} ${year}`,
+  };
+}
+
+function buildMonthsCatalog(monthsCount = 6) {
+  const base = new Date();
+  const out = [];
+  for (let offset = 0; offset < monthsCount; offset += 1) {
+    const d = new Date(base.getFullYear(), base.getMonth() - offset, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    out.push(resolveMonthDescriptor(key));
+  }
+  return out;
+}
+
 function computeQueueItemSqm(row) {
   const direct = Number(row?.total_sqm ?? row?.totalSqm);
   if (Number.isFinite(direct) && direct > 0) return direct;
@@ -1294,6 +1333,7 @@ module.exports = {
   MATERIAL_CODES,
   parseArtFilename,
   resolveOriginTags,
+  sanitizeDesignerLabel,
   readTiffHeaderFromBuffer,
   scanArtQueueRoot,
   ArtStabilityTracker,
@@ -9898,13 +9938,13 @@ function bootstrap() {
     }
   }
 
-  async function resolveRemotePcClient(targetDeviceId) {
+  async function resolveRemotePcClient(targetDeviceId, { requireExplorerAllowed = true } = {}) {
     const cleanId = String(targetDeviceId || '').trim();
     if (!isUuid(cleanId)) {
       return { ok: false, message: 'Selecciona una PC destino válida.' };
     }
     if (cleanId === config.deviceId) {
-      if (config.allowRemotePcExplorer === false) {
+      if (requireExplorerAllowed && config.allowRemotePcExplorer === false) {
         return { ok: false, message: 'El Explorador Remoto de Archivos está desactivado en Ajustes de esta PC.' };
       }
       const port = Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT;
@@ -9916,6 +9956,8 @@ function bootstrap() {
       return {
         ok: true,
         host: '127.0.0.1',
+        port,
+        pcName: config.deviceName || os.hostname() || 'Esta PC',
         client: createRemotePcExplorerClient({ baseUrl: `http://127.0.0.1:${port}`, token }),
       };
     }
@@ -9958,7 +10000,7 @@ function bootstrap() {
     if (!tel) {
       return { ok: false, message: 'La PC seleccionada aún no reporta telemetría en línea.' };
     }
-    if (tel.pc_explorer_allowed === false) {
+    if (requireExplorerAllowed && tel.pc_explorer_allowed === false) {
       return {
         ok: false,
         message: `${targetDev?.display_name || tel.hostname || 'Esa PC'} desactivó el permiso de Explorador Remoto en Ajustes.`,
@@ -10003,10 +10045,13 @@ function bootstrap() {
     ipcMain.handle('bridge:get-daily-print-log', async (_event, options = {}) => {
       const todayKey = getLocalDateKey();
       const weekDays = buildWeekDaysCatalog(7);
-      const reqMode = options?.mode === 'week' ? 'week' : 'day';
+      const availableMonths = buildMonthsCatalog(6);
+      const reqMode = options?.mode === 'month' ? 'month' : (options?.mode === 'week' ? 'week' : 'day');
       const selectedDateKey = /^\d{4}-\d{2}-\d{2}$/.test(String(options?.dateKey || '').trim())
         ? String(options.dateKey).trim()
         : todayKey;
+      const monthDesc = resolveMonthDescriptor(options?.monthKey);
+      const selectedMonthKey = monthDesc.monthKey;
       const onlyPrinted = Boolean(options?.onlyPrinted);
 
       let entries = [];
@@ -10021,22 +10066,30 @@ function bootstrap() {
         }
       }
 
-      let rawWeekRows = [];
-      const oldestDayKey = weekDays[weekDays.length - 1]?.dateKey || todayKey;
+      const rangeStart = reqMode === 'month'
+        ? monthDesc.monthStart
+        : (weekDays[weekDays.length - 1]?.dateKey || todayKey);
+      const rangeEnd = reqMode === 'month' ? monthDesc.monthEnd : '';
+
+      let rawRangeRows = [];
       if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
         try {
-          const { data } = await supabaseClient
+          let query = supabaseClient
             .from('fleet_art_queue')
             .select('id,file_name,file_key,job_title,material_code,material_label,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,tags,finish_tags,order_code,is_urgent,status,queue_date,printed_at,printed_folder,detected_at,thumb_path,tiff_meta')
             .eq('organization_id', config.organizationId)
             .eq('branch_id', config.branchId)
             .neq('status', 'archived')
-            .gte('queue_date', oldestDayKey)
+            .gte('queue_date', rangeStart);
+          if (rangeEnd) {
+            query = query.lte('queue_date', rangeEnd);
+          }
+          const { data } = await query
             .order('detected_at', { ascending: true })
-            .limit(500);
-          if (Array.isArray(data)) rawWeekRows = data;
+            .limit(reqMode === 'month' ? 3000 : 500);
+          if (Array.isArray(data)) rawRangeRows = data;
         } catch {
-          rawWeekRows = [];
+          rawRangeRows = [];
         }
       }
 
@@ -10051,32 +10104,39 @@ function bootstrap() {
             const nm = String(it?.fileName || '').trim().toLowerCase();
             if (nm && !snapByName.has(nm)) snapByName.set(nm, it);
           }
-          if (!rawWeekRows.length && snapItems.length) {
-            rawWeekRows = snapItems.map((it) => ({
-              id: it.id || it.fileKey,
-              file_name: it.fileName,
-              file_key: it.fileKey,
-              job_title: it.jobTitle,
-              material_code: it.materialCode,
-              material_label: it.materialLabel,
-              width_cm: it.widthCm,
-              height_cm: it.heightCm,
-              copies: it.copies,
-              total_sqm: it.totalSqm,
-              advisor_name: it.advisorName,
-              designer_name: it.designerName,
-              tags: it.tags,
-              finish_tags: it.finishTags,
-              order_code: it.orderCode,
-              is_urgent: it.isUrgent,
-              status: it.status,
-              queue_date: it.queueDate || todayKey,
-              printed_at: it.printedAt,
-              printed_folder: it.printedFolder,
-              detected_at: it.detectedAt,
-              thumb_path: it.thumbPath || it.localThumbPath || '',
-              tiff_meta: it.tiffMeta || {},
-            }));
+          if (!rawRangeRows.length && snapItems.length) {
+            rawRangeRows = snapItems
+              .filter((it) => {
+                const dk = it.printedAt ? getLocalDateKey(new Date(it.printedAt)) : (it.queueDate || todayKey);
+                if (dk < rangeStart) return false;
+                if (rangeEnd && dk > rangeEnd) return false;
+                return true;
+              })
+              .map((it) => ({
+                id: it.id || it.fileKey,
+                file_name: it.fileName,
+                file_key: it.fileKey,
+                job_title: it.jobTitle,
+                material_code: it.materialCode,
+                material_label: it.materialLabel,
+                width_cm: it.widthCm,
+                height_cm: it.heightCm,
+                copies: it.copies,
+                total_sqm: it.totalSqm,
+                advisor_name: it.advisorName,
+                designer_name: it.designerName,
+                tags: it.tags,
+                finish_tags: it.finishTags,
+                order_code: it.orderCode,
+                is_urgent: it.isUrgent,
+                status: it.status,
+                queue_date: it.queueDate || todayKey,
+                printed_at: it.printedAt,
+                printed_folder: it.printedFolder,
+                detected_at: it.detectedAt,
+                thumb_path: it.thumbPath || it.localThumbPath || '',
+                tiff_meta: it.tiffMeta || {},
+              }));
           }
         }
       } catch {
@@ -10084,11 +10144,15 @@ function bootstrap() {
       }
 
       const artCacheRoot = path.join(app.getPath('userData'), 'art-cache');
-      const normalizedWeekRows = rawWeekRows.map((q) => {
+      const normalizedRows = rawRangeRows.map((q) => {
         const hit = (q?.file_key && snapByKey.get(q.file_key))
           || snapByName.get(String(q?.file_name || '').trim().toLowerCase());
         const sqm = computeQueueItemSqm(q);
-        const inkMl = Number(q?.tiff_meta?.inkEstimate?.totalMl || hit?.tiffMeta?.inkEstimate?.totalMl || 0);
+        const inkEst = q?.tiff_meta?.inkEstimate || hit?.tiffMeta?.inkEstimate || null;
+        const inkMl = Number(inkEst?.totalMl || 0);
+        const chMl = inkEst?.channelsMl || null;
+        const chPct = inkEst?.channels || null;
+        const cleanDesigner = sanitizeDesignerLabel(q?.designer_name || hit?.designerName || '');
         const qDate = q?.queue_date || todayKey;
         let thumbPath = hit?.localThumbPath || hit?.thumbPath || q?.thumb_path || '';
         if (q?.file_key) {
@@ -10101,20 +10165,26 @@ function bootstrap() {
 
         const tagSet = new Set();
         if (q?.advisor_name) tagSet.add(`Asesor: ${q.advisor_name}`);
-        if (q?.designer_name) tagSet.add(`Diseño: ${q.designer_name}`);
+        if (cleanDesigner) tagSet.add(`Diseño: ${cleanDesigner}`);
         for (const t of (Array.isArray(q?.finish_tags) ? q.finish_tags : [])) {
           if (t) tagSet.add(String(t));
         }
         for (const t of (Array.isArray(q?.tags) ? q.tags : [])) {
-          if (t) tagSet.add(String(t));
+          const s = String(t || '').trim();
+          if (!s) continue;
+          if (/^Diseñ[oa]:\s*(?:[A-Z]:)?S-1-\d+/i.test(s)) continue;
+          tagSet.add(s);
         }
         if (q?.order_code) tagSet.add(`#${q.order_code}`);
         if (q?.printed_folder) tagSet.add(String(q.printed_folder));
 
         return {
           ...q,
+          designer_name: cleanDesigner,
           totalSqm: sqm,
           inkMl: Number.isFinite(inkMl) && inkMl > 0 ? Number(inkMl.toFixed(1)) : 0,
+          inkChannelsMl: chMl,
+          inkChannelsPct: chPct,
           effectiveDateKey,
           allTags: Array.from(tagSet),
           thumbPath,
@@ -10124,19 +10194,14 @@ function bootstrap() {
         };
       });
 
-      const dayRows = normalizedWeekRows
-        .filter((r) => r.effectiveDateKey === selectedDateKey)
-        .filter((r) => (!onlyPrinted || r.status === 'printed'))
-        .sort((a, b) => {
-          const ta = Date.parse(String(a.printed_at || a.detected_at || '')) || 0;
-          const tb = Date.parse(String(b.printed_at || b.detected_at || '')) || 0;
-          return ta - tb || String(a.file_name || '').localeCompare(String(b.file_name || ''), 'es');
-        });
-
       const summarizeGroup = (rows) => {
         let totalCopies = 0;
         let totalSqm = 0;
         let totalInkMl = 0;
+        let inkC = 0;
+        let inkM = 0;
+        let inkY = 0;
+        let inkK = 0;
         let printedCount = 0;
         let pendingCount = 0;
         const byMat = new Map();
@@ -10149,6 +10214,24 @@ function bootstrap() {
           totalCopies += c;
           totalSqm += s;
           totalInkMl += ink;
+          if (r.inkChannelsMl && typeof r.inkChannelsMl === 'object') {
+            inkC += Number(r.inkChannelsMl.c || 0);
+            inkM += Number(r.inkChannelsMl.m || 0);
+            inkY += Number(r.inkChannelsMl.y || 0);
+            inkK += Number(r.inkChannelsMl.k || 0);
+          } else if (ink > 0 && r.inkChannelsPct && typeof r.inkChannelsPct === 'object') {
+            const sumPct = Math.max(1, Number(r.inkChannelsPct.c || 0) + Number(r.inkChannelsPct.m || 0) + Number(r.inkChannelsPct.y || 0) + Number(r.inkChannelsPct.k || 0));
+            inkC += (ink * Number(r.inkChannelsPct.c || 0)) / sumPct;
+            inkM += (ink * Number(r.inkChannelsPct.m || 0)) / sumPct;
+            inkY += (ink * Number(r.inkChannelsPct.y || 0)) / sumPct;
+            inkK += (ink * Number(r.inkChannelsPct.k || 0)) / sumPct;
+          } else if (ink > 0) {
+            inkC += ink * 0.25;
+            inkM += ink * 0.25;
+            inkY += ink * 0.25;
+            inkK += ink * 0.25;
+          }
+
           if (r.status === 'printed') printedCount += 1;
           else pendingCount += 1;
 
@@ -10160,13 +10243,13 @@ function bootstrap() {
           prevM.inkMl += ink;
           byMat.set(mat, prevM);
 
-          const adv = String(r.advisor_name || 'Sin asesor').trim();
+          const adv = String(r.advisor_name || 'Sin asesor').trim() || 'Sin asesor';
           const prevA = byAdv.get(adv) || { name: adv, count: 0, sqm: 0 };
           prevA.count += 1;
           prevA.sqm += s;
           byAdv.set(adv, prevA);
 
-          const des = String(r.designer_name || 'Sin diseñador').trim();
+          const des = sanitizeDesignerLabel(r.designer_name) || 'Sin diseñador';
           const prevD = byDes.get(des) || { name: des, count: 0, sqm: 0 };
           prevD.count += 1;
           prevD.sqm += s;
@@ -10180,6 +10263,13 @@ function bootstrap() {
           totalCopies,
           totalSqm: Number(totalSqm.toFixed(2)),
           totalInkMl: Number(totalInkMl.toFixed(1)),
+          totalInkLiters: Number((totalInkMl / 1000).toFixed(2)),
+          cmykMl: {
+            c: Number(inkC.toFixed(1)),
+            m: Number(inkM.toFixed(1)),
+            y: Number(inkY.toFixed(1)),
+            k: Number(inkK.toFixed(1)),
+          },
           materials: Array.from(byMat.values())
             .map((m) => ({
               ...m,
@@ -10188,14 +10278,25 @@ function bootstrap() {
               pct: Number(((m.sqm / safeSqm) * 100).toFixed(1)),
             }))
             .sort((a, b) => b.sqm - a.sqm || b.count - a.count),
-          advisors: Array.from(byAdv.values()).map((a) => ({ ...a, sqm: Number(a.sqm.toFixed(2)) })).sort((a, b) => b.sqm - a.sqm).slice(0, 8),
-          designers: Array.from(byDes.values()).map((d) => ({ ...d, sqm: Number(d.sqm.toFixed(2)) })).sort((a, b) => b.sqm - a.sqm).slice(0, 8),
+          advisors: Array.from(byAdv.values()).map((a) => ({ ...a, sqm: Number(a.sqm.toFixed(2)) })).sort((a, b) => b.sqm - a.sqm).slice(0, 10),
+          designers: Array.from(byDes.values()).map((d) => ({ ...d, sqm: Number(d.sqm.toFixed(2)) })).sort((a, b) => b.sqm - a.sqm).slice(0, 10),
         };
       };
 
-      const weekRowsForSummary = onlyPrinted
-        ? normalizedWeekRows.filter((r) => r.status === 'printed')
-        : normalizedWeekRows;
+      const dayRows = reqMode === 'month'
+        ? []
+        : normalizedRows
+          .filter((r) => r.effectiveDateKey === selectedDateKey)
+          .filter((r) => (!onlyPrinted || r.status === 'printed'))
+          .sort((a, b) => {
+            const ta = Date.parse(String(a.printed_at || a.detected_at || '')) || 0;
+            const tb = Date.parse(String(b.printed_at || b.detected_at || '')) || 0;
+            return ta - tb || String(a.file_name || '').localeCompare(String(b.file_name || ''), 'es');
+          });
+
+      const weekRowsForSummary = reqMode === 'month'
+        ? []
+        : (onlyPrinted ? normalizedRows.filter((r) => r.status === 'printed') : normalizedRows);
       const byDay = [...weekDays].reverse().map((wd) => {
         const subset = weekRowsForSummary.filter((r) => r.effectiveDateKey === wd.dateKey);
         const sum = summarizeGroup(subset);
@@ -10214,9 +10315,109 @@ function bootstrap() {
       const weeklySummary = {
         ...summarizeGroup(weekRowsForSummary),
         days: byDay,
-        rangeLabel: `${byDay[0]?.label || oldestDayKey} → ${byDay[byDay.length - 1]?.label || todayKey}`,
+        rangeLabel: `${byDay[0]?.label || weekDays[weekDays.length - 1]?.dateKey || todayKey} → ${byDay[byDay.length - 1]?.label || todayKey}`,
       };
       const dailySummary = summarizeGroup(dayRows);
+
+      let monthlySummary = null;
+      if (reqMode === 'month') {
+        const monthRowsFiltered = normalizedRows
+          .filter((r) => {
+            const dk = r.effectiveDateKey || '';
+            return dk >= monthDesc.monthStart && dk <= monthDesc.monthEnd;
+          })
+          .filter((r) => (!onlyPrinted || r.status === 'printed'));
+
+        let totalPrintSeconds = 0;
+        let sessionSqmSum = 0;
+        let sessionCount = 0;
+        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+          try {
+            const { data: sessRows } = await supabaseClient
+              .from('fleet_print_sessions')
+              .select('elapsed_seconds,total_sqm,effective_sqm_per_hour,started_at')
+              .eq('organization_id', config.organizationId)
+              .eq('branch_id', config.branchId)
+              .gte('started_at', `${monthDesc.monthStart}T00:00:00`)
+              .lte('started_at', `${monthDesc.monthEnd}T23:59:59.999`)
+              .limit(1500);
+            for (const s of (Array.isArray(sessRows) ? sessRows : [])) {
+              const sec = Number(s?.elapsed_seconds || 0);
+              const sqmS = Number(s?.total_sqm || 0);
+              if (sec > 0) {
+                totalPrintSeconds += sec;
+                sessionSqmSum += sqmS;
+                sessionCount += 1;
+              }
+            }
+          } catch {
+            // Optional print session metrics
+          }
+        }
+
+        const monthDays = [];
+        const weekBuckets = new Map();
+        for (let dayNum = 1; dayNum <= monthDesc.daysInMonth; dayNum += 1) {
+          const dd = String(dayNum).padStart(2, '0');
+          const dKey = `${monthDesc.monthKey}-${dd}`;
+          const subset = monthRowsFiltered.filter((r) => r.effectiveDateKey === dKey);
+          const sum = summarizeGroup(subset);
+          monthDays.push({
+            dayNum,
+            dateKey: dKey,
+            totalJobs: sum.totalJobs,
+            printedCount: sum.printedCount,
+            totalCopies: sum.totalCopies,
+            totalSqm: sum.totalSqm,
+            totalInkMl: sum.totalInkMl,
+          });
+          const wIdx = Math.ceil(dayNum / 7);
+          const wStart = (wIdx - 1) * 7 + 1;
+          const wEnd = Math.min(monthDesc.daysInMonth, wIdx * 7);
+          const prevW = weekBuckets.get(wIdx) || {
+            weekNum: wIdx,
+            label: `Semana ${wIdx} (${String(wStart).padStart(2, '0')}–${String(wEnd).padStart(2, '0')})`,
+            totalJobs: 0,
+            printedCount: 0,
+            totalCopies: 0,
+            totalSqm: 0,
+            totalInkMl: 0,
+          };
+          prevW.totalJobs += sum.totalJobs;
+          prevW.printedCount += sum.printedCount;
+          prevW.totalCopies += sum.totalCopies;
+          prevW.totalSqm += sum.totalSqm;
+          prevW.totalInkMl += sum.totalInkMl;
+          weekBuckets.set(wIdx, prevW);
+        }
+
+        const baseSum = summarizeGroup(monthRowsFiltered);
+        const activeDays = monthDays.filter((d) => d.totalJobs > 0 || d.totalSqm > 0).length;
+        const dailyAvgSqm = activeDays > 0 ? Number((baseSum.totalSqm / activeDays).toFixed(2)) : 0;
+        const totalPrintMinutes = Math.round(totalPrintSeconds / 60);
+        const avgSpeedSqmPerHour = totalPrintSeconds >= 60 && sessionSqmSum > 0
+          ? Number((sessionSqmSum / (totalPrintSeconds / 3600)).toFixed(2))
+          : 0;
+
+        monthlySummary = {
+          ...baseSum,
+          monthKey: monthDesc.monthKey,
+          monthLabel: monthDesc.label,
+          rangeLabel: `${monthDesc.monthStart} → ${monthDesc.monthEnd}`,
+          daysInMonth: monthDesc.daysInMonth,
+          activeDays,
+          dailyAvgSqm,
+          totalPrintMinutes,
+          sessionCount,
+          avgSpeedSqmPerHour,
+          weeks: Array.from(weekBuckets.values()).map((w) => ({
+            ...w,
+            totalSqm: Number(w.totalSqm.toFixed(2)),
+            totalInkMl: Number(w.totalInkMl.toFixed(1)),
+          })),
+          days: monthDays,
+        };
+      }
 
       let ripDiskLogs = { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] };
       try {
@@ -10241,7 +10442,11 @@ function bootstrap() {
           if (Array.isArray(posData?.orders)) {
             posOrders = posData.orders.filter((o) => {
               const rawDt = String(o?.created_at || o?.order_date || '');
-              return !rawDt || (reqMode === 'week' ? rawDt.slice(0, 10) >= oldestDayKey : rawDt.slice(0, 10) === selectedDateKey);
+              if (!rawDt) return true;
+              const d = rawDt.slice(0, 10);
+              if (reqMode === 'month') return d >= monthDesc.monthStart && d <= monthDesc.monthEnd;
+              if (reqMode === 'week') return d >= rangeStart;
+              return d === selectedDateKey;
             });
           }
         } catch {
@@ -10251,7 +10456,10 @@ function bootstrap() {
       let wasteReport = null;
       let ripAlerts = [];
       try {
-        wasteReport = computeMaterialWasteReport(reqMode === 'week' ? weekRowsForSummary : queueEntries, posOrders);
+        const wasteInput = reqMode === 'month'
+          ? (onlyPrinted ? normalizedRows.filter((r) => r.status === 'printed') : normalizedRows)
+          : (reqMode === 'week' ? weekRowsForSummary : queueEntries);
+        wasteReport = computeMaterialWasteReport(wasteInput, posOrders);
         ripAlerts = extractCriticalRipAlerts(ripDiskLogs);
       } catch {
         wasteReport = null;
@@ -10263,12 +10471,15 @@ function bootstrap() {
         mode: reqMode,
         todayKey,
         selectedDateKey,
+        selectedMonthKey,
         onlyPrinted,
         weekDays,
+        availableMonths,
         entries,
         queueEntries,
         dailySummary,
         weeklySummary,
+        monthlySummary,
         ripDiskLogs,
         wasteReport,
         ripAlerts,
@@ -11801,7 +12012,7 @@ function bootstrap() {
         }
         const { data: cmdRow, error: cmdErr } = await supabaseClient
           .from('printer_remote_commands')
-          .select('id,action_key,status,ack_payload,result_message,updated_at')
+          .select('id,action_key,status,ack_payload,error_message,acknowledged_at')
           .eq('id', commandId)
           .maybeSingle();
         if (cmdErr || !cmdRow) {
@@ -11815,9 +12026,18 @@ function bootstrap() {
         let screenshot = null;
         let diagnostics = null;
         if (cmdRow.status === 'succeeded' && cmdRow.action_key === 'capture_screenshot') {
-          const { data: shotData } = await supabaseClient.rpc('take_printer_screenshot', {
+          const { data: shotData, error: shotErr } = await supabaseClient.rpc('take_printer_screenshot', {
             p_command_id: commandId,
           });
+          if (shotErr) {
+            return {
+              ok: false,
+              done: true,
+              status: 'failed',
+              actionKey: cmdRow.action_key,
+              message: `Error leyendo captura privada: ${shotErr.message}`,
+            };
+          }
           if (shotData && typeof shotData === 'object') screenshot = shotData;
         } else if (cmdRow.status === 'succeeded' && cmdRow.action_key === 'bridge_diagnostics') {
           const { data: diagData } = await supabaseClient.rpc('take_printer_diagnostics', {
@@ -11831,7 +12051,7 @@ function bootstrap() {
           done: true,
           status: cmdRow.status,
           actionKey: cmdRow.action_key,
-          message: cmdRow.ack_payload?.message || cmdRow.result_message || '',
+          message: cmdRow.ack_payload?.message || cmdRow.error_message || '',
           screenshot,
           diagnostics,
         };
@@ -14276,6 +14496,91 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:capture-remote-pc-screen', async (_event, payload = {}) => {
+      try {
+        const deviceId = String(payload?.deviceId || '').trim();
+        const targetId = String(payload?.targetId || '').trim();
+        const printerAssetId = String(payload?.printerAssetId || '').trim();
+        const mode = payload?.mode === 'window' ? 'window' : 'desktop';
+        const maxWidth = Math.max(480, Math.min(1920, Number(payload?.maxWidth) || 1280));
+        const quality = Math.max(40, Math.min(90, Number(payload?.quality) || 72));
+
+        let gatewayError = '';
+        if (isUuid(deviceId)) {
+          const resolved = await resolveRemotePcClient(deviceId, { requireExplorerAllowed: false });
+          if (resolved.ok && typeof resolved.client?.captureScreenshot === 'function') {
+            const direct = await resolved.client.captureScreenshot({ mode, maxWidth, quality });
+            if (direct?.ok && direct?.dataUrl) {
+              return {
+                ok: true,
+                transport: 'gateway',
+                pcName: resolved.pcName || 'PC Remota',
+                screenshot: {
+                  dataUrl: direct.dataUrl,
+                  width: Number(direct.width) || 0,
+                  height: Number(direct.height) || 0,
+                  capturedAt: direct.capturedAt || new Date().toISOString(),
+                  source: direct.source || mode,
+                },
+                message: `Captura directa LAN/Tailscale (${resolved.host}) recibida.`,
+              };
+            }
+            gatewayError = String(direct?.message || '');
+          } else {
+            gatewayError = String(resolved?.message || '');
+          }
+        }
+
+        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId) && isUuid(targetId) && isUuid(printerAssetId) && isUuid(deviceId)) {
+          const { data: userData } = await supabaseClient.auth.getUser().catch(() => ({ data: null }));
+          const userId = userData?.user?.id || '';
+          if (!isUuid(userId)) {
+            return {
+              ok: false,
+              message: gatewayError || 'Inicia sesión con Google (Admin) en Ajustes para ver pantallas remotas.',
+            };
+          }
+          const commandId = crypto.randomUUID();
+          const { error } = await supabaseClient.from('printer_remote_commands').insert({
+            id: commandId,
+            organization_id: config.organizationId,
+            branch_id: config.branchId,
+            target_id: targetId,
+            printer_asset_id: printerAssetId,
+            device_id: deviceId,
+            controller_device_id: null,
+            requested_by: userId,
+            source: 'web',
+            action_key: 'capture_screenshot',
+            payload: { requestedFrom: 'visual-corp-control-screen-view', mode },
+            status: 'queued',
+            expires_at: new Date(Date.now() + 60000).toISOString(),
+          });
+          if (error) {
+            return {
+              ok: false,
+              message: /policy|permission|rls/i.test(error.message || '')
+                ? 'Tu sesión actual no tiene permisos Admin para capturar pantallas remotas. Inicia sesión con Google Admin en Ajustes.'
+                : (gatewayError ? `${gatewayError} · ${error.message}` : error.message),
+            };
+          }
+          return {
+            ok: true,
+            transport: 'supabase_command',
+            commandId,
+            message: 'Captura solicitada vía nube Supabase...',
+          };
+        }
+
+        return {
+          ok: false,
+          message: gatewayError || 'No se pudo conectar con esta PC para capturar su pantalla (actualiza a v2.39.0 o verifica que esté en línea).',
+        };
+      } catch (error) {
+        return { ok: false, message: error?.message || 'Error solicitando captura de pantalla remota.' };
+      }
+    });
+
     ipcMain.handle('bridge:send-admin-fleet-command', async (_event, payload = {}) => {
       try {
         if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
@@ -16384,6 +16689,36 @@ function bootstrap() {
       getCacheRootDir: () => path.join(app.getPath('userData'), 'art-cache'),
       getToken: () => config.remoteGatewayToken,
       isPcExplorerAllowed: () => config.allowRemotePcExplorer !== false,
+      captureScreen: async ({ mode = 'desktop', maxWidth = 1280, quality = 72 } = {}) => {
+        const cleanMode = mode === 'window' ? 'window' : 'desktop';
+        let shot = null;
+        if (cleanMode === 'window') {
+          const target = getTargetProfileParams();
+          if (!target.processName) {
+            const preset = RIP_PRESETS.find((item) => item.id === config.ripPresetId);
+            target.processName = path.win32.parse(target.exePath).name || preset?.targetProfile?.processName || '';
+          }
+          shot = await enqueueWin32Action(() => capturePrinterScreenshot(target));
+        } else {
+          shot = await captureWithDesktopFallback({
+            remoteTarget: null,
+            maxLength: REMOTE_SCREENSHOT_MAX_LENGTH,
+            desktopCapturer: typeof desktopCapturer !== 'undefined' ? desktopCapturer : null,
+            captureDesktopWin32: () => enqueueWin32Action(() => callWin32({ mode: 'screenshot', maxWidth, quality }, 12000)),
+          });
+        }
+        if (!shot?.ok || !shot?.screenshotDataUrl) {
+          return { ok: false, message: shot?.message || 'No se pudo capturar la pantalla local.' };
+        }
+        return {
+          ok: true,
+          dataUrl: shot.screenshotDataUrl,
+          width: shot.width,
+          height: shot.height,
+          capturedAt: shot.capturedAt || new Date().toISOString(),
+          source: shot.source || cleanMode,
+        };
+      },
       onPcExplorerAudit: (op, target) => appendLog('info', `[Explorador Remoto PC] ${op}: ${String(target || '').slice(0, 140)}`),
       onRemoteSessionChange: (session) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -16397,13 +16732,7 @@ function bootstrap() {
       cacheRootDir: path.join(app.getPath('userData'), 'art-cache'),
       appendLog,
     });
-    if (
-      config.remoteGatewayToken
-      && (
-        config.allowRemotePcExplorer !== false
-        || (config.remoteGatewayEnabled && (normalizeSafeFolderPath(config.artQueueDirPath) || (config.gatewayExtraShares || []).length > 0))
-      )
-    ) {
+    if (config.remoteGatewayToken) {
       void remoteFileGateway.start(Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT);
     }
     registerIpcHandlers();

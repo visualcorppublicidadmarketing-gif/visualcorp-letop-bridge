@@ -59,6 +59,7 @@ const {
 } = require('../src/rip-intelligence');
 const { WORKER_PERFORMANCE_PROFILES, resolveWorkerProfile, evaluatePendingRootPresence } = require('../src/art-queue-worker');
 const { isLikelyNonPrinterStationName } = require('../src/team-directory');
+const { resolveOriginTags, sanitizeDesignerLabel } = require('../src/art-nomenclature');
 const {
   isProtectedSystemPath,
   listPcDirectory,
@@ -1321,4 +1322,101 @@ test('v2.38.0 deterministic PC order, daily/weekly report exporter (loadFile, to
   assert.match(htmlSrc, /dailyPrintDateSelect/);
   assert.match(htmlSrc, /dailyPrintTotalsFoot/);
   assert.match(htmlSrc, /dailyPrintWeeklyPanel/);
+});
+
+test('v2.39.0 SID sanitization, direct gateway screenshot, monthly executive report & zero-freeze fix', async () => {
+  // 1. Windows SID stripped from designer labels
+  assert.equal(sanitizeDesignerLabel('O:S-1-5-21-2181629072-3785452880-2613939079-1001'), '');
+  assert.equal(sanitizeDesignerLabel('S-1-5-21-1234-5678-9012-1000'), '');
+  assert.equal(sanitizeDesignerLabel('Esteban'), 'Esteban');
+  const originWithSid = resolveOriginTags({
+    parsed: { materialCode: 'VN', widthCm: 500, heightCm: 66, copies: 1, advisorName: 'Vicky' },
+    sourceOwner: 'O:S-1-5-21-2181629072-3785452880-2613939079-1001',
+    pcRoleMappings: [],
+  });
+  assert.equal(originWithSid.designerName, '');
+  assert.equal(originWithSid.tags.some((t) => /S-1-5-/i.test(t)), false);
+
+  // 2. Monthly report HTML builder
+  const monthlyHtml = buildDailyReportHtml({
+    reportMode: 'monthly',
+    monthlySummary: {
+      monthKey: '2026-12',
+      monthLabel: 'Diciembre 2026',
+      rangeLabel: '2026-12-01 → 2026-12-31',
+      daysInMonth: 31,
+      activeDays: 14,
+      dailyAvgSqm: 22.4,
+      totalJobs: 85,
+      printedCount: 80,
+      pendingCount: 5,
+      totalCopies: 142,
+      totalSqm: 313.6,
+      totalInkMl: 4250,
+      totalInkLiters: 4.25,
+      cmykMl: { c: 1100, m: 1200, y: 1300, k: 650 },
+      totalPrintMinutes: 420,
+      avgSpeedSqmPerHour: 18.5,
+      weeks: [
+        { label: 'Semana 1 (01–07)', totalJobs: 20, printedCount: 20, totalCopies: 30, totalSqm: 80, totalInkMl: 1100 },
+      ],
+      materials: [
+        { code: 'EC', count: 50, copies: 90, sqm: 220, inkMl: 2800, pct: 70.2 },
+      ],
+      advisors: [{ name: 'Vicky', count: 35, sqm: 140 }],
+      designers: [{ name: 'Jonathan', count: 40, sqm: 165 }],
+    },
+  });
+  assert.match(monthlyHtml, /Resumen Ejecutivo · Diciembre 2026/);
+  assert.match(monthlyHtml, /313\.60 m²/);
+  assert.match(monthlyHtml, /4\.25 L/);
+  assert.match(monthlyHtml, /2800 ml/);
+  assert.match(monthlyHtml, /Top Asesores del Mes/);
+  assert.match(monthlyHtml, /Top Diseñadores del Mes/);
+
+  // 3. Direct LAN/Tailscale /api/pc-fs/screenshot gateway test
+  const sampleShotUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAA==';
+  const gw = createRemoteFileGateway({
+    port: 0,
+    host: '127.0.0.1',
+    getToken: () => 'tok-screen-test',
+    getBaseDir: () => os.tmpdir(),
+    isPcExplorerAllowed: () => false, // admin screenshot must work even when file explorer is toggled off
+    captureScreen: async ({ mode }) => ({
+      ok: true,
+      dataUrl: sampleShotUrl,
+      width: 1280,
+      height: 720,
+      capturedAt: '2026-12-17T15:00:00.000Z',
+      source: mode,
+    }),
+  });
+  try {
+    const started = await gw.start(0);
+    assert.equal(started.ok, true);
+    const client = createRemotePcExplorerClient({
+      baseUrl: `http://127.0.0.1:${started.port}`,
+      token: 'tok-screen-test',
+    });
+    const shotRes = await client.captureScreenshot({ mode: 'desktop', maxWidth: 1280, quality: 74 });
+    assert.equal(shotRes.ok, true);
+    assert.equal(shotRes.dataUrl, sampleShotUrl);
+    assert.equal(shotRes.width, 1280);
+  } finally {
+    await gw.stop();
+  }
+
+  // 4. Static regression checks for Art Queue KPI zero-freeze & command polling columns
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  const woMatch = appSrc.match(/function renderWorkOrdersView[\s\S]*?function renderOrders/);
+  const woBody = woMatch ? woMatch[0] : appSrc.slice(appSrc.indexOf('function renderWorkOrdersView'), appSrc.indexOf('function renderWorkOrdersView') + 2500);
+  assert.doesNotMatch(woBody, /renderArtQueueSummary/);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const pollSlice = mainSrc.slice(mainSrc.indexOf("ipcMain.handle('bridge:poll-admin-command-result'"), mainSrc.indexOf("ipcMain.handle('bridge:poll-admin-command-result'") + 1200);
+  assert.doesNotMatch(pollSlice, /result_message/);
+  assert.doesNotMatch(pollSlice, /\bupdated_at\b/);
+  assert.match(pollSlice, /error_message/);
+  assert.match(pollSlice, /acknowledged_at/);
+  assert.match(mainSrc, /ipcMain\.handle\('bridge:capture-remote-pc-screen'/);
 });
