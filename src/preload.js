@@ -204,6 +204,10 @@ contextBridge.exposeInMainWorld('letopBridge', {
   onRemoteScriptPrompt: (callback) => subscribe('bridge:remote-script-prompt', callback),
   onFleetPresenceUpdate: (callback) => subscribe('bridge:fleet-presence-updated', callback),
   onNavigateView: (callback) => subscribe('bridge:navigate-view', callback),
+  updateArtQueueSchedule: (payload) => ipcRenderer.invoke('bridge:update-art-queue-schedule', payload),
+  getConsumablesStock: () => ipcRenderer.invoke('bridge:get-consumables-stock'),
+  upsertConsumableStock: (payload) => ipcRenderer.invoke('bridge:upsert-consumable-stock', payload),
+  triggerFleetMassUpdate: (payload) => ipcRenderer.invoke('bridge:trigger-fleet-mass-update', payload),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -318,4 +322,8 @@ contextBridge.exposeInMainWorld('vcBridge', {
   onArtExplorerProgress: (callback) => subscribe('bridge:art-explorer-progress', callback),
   onRemoteScriptPrompt: (callback) => subscribe('bridge:remote-script-prompt', callback),
   onNavigateView: (callback) => subscribe('bridge:navigate-view', callback),
+  updateArtQueueSchedule: (payload) => ipcRenderer.invoke('bridge:update-art-queue-schedule', payload),
+  getConsumablesStock: () => ipcRenderer.invoke('bridge:get-consumables-stock'),
+  upsertConsumableStock: (payload) => ipcRenderer.invoke('bridge:upsert-consumable-stock', payload),
+  triggerFleetMassUpdate: (payload) => ipcRenderer.invoke('bridge:trigger-fleet-mass-update', payload),
 });

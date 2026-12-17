@@ -38,6 +38,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
     path.join(ROOT, 'src', 'renderer', 'renderer-utils.js'),
     path.join(ROOT, 'src', 'renderer', 'art-calendar-kanban.js'),
     path.join(ROOT, 'src', 'renderer', 'app.js'),
+    path.join(ROOT, 'src', 'production-intelligence.js'),
     path.join(ROOT, 'src', 'network-drives.js'),
     path.join(ROOT, 'src', 'approved-packages.js'),
     path.join(ROOT, 'src', 'hardware-audit.js'),
@@ -58,7 +59,7 @@ await runTest('Sintaxis JS (main.js, preload.js, renderer/app.js)', () => {
 
 await runTest('Invariantes de auto-actualización en package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '2.41.0', 'version debe ser 2.41.0');
+  assert.equal(pkg.version, '2.42.0', 'version debe ser 2.42.0');
   assert.equal(pkg.build?.appId, 'com.visualcorp.letopbridge', 'appId debe permanecer intacto');
   assert.ok(
     Array.isArray(pkg.build?.extraResources) && pkg.build.extraResources.includes('scripts/pc-hardware-audit.ps1'),
@@ -1075,7 +1076,7 @@ await runTest('Catálogo cerrado de paquetes aprobados WinGet sin comandos arbit
 
 await runTest('Resolución cloud LAN/Tailscale y sincronización Bridge v2.9.0', () => {
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkgJson.version, '2.41.0', 'package.json debe marcar version 2.41.0');
+  assert.equal(pkgJson.version, '2.42.0', 'package.json debe marcar version 2.42.0');
   assert.equal(pkgJson.build?.appId, 'com.visualcorp.letopbridge');
   assert.equal(pkgJson.build?.productName, 'Visual Corp Control');
 

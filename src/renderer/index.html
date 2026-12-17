@@ -463,6 +463,35 @@
             </div>
           </div>
 
+          <!-- Operaciones Inteligentes: Rollos, Stock CMYK, Costos y Duplicados 48h -->
+          <div id="artProductionOpsCard" class="glass-card art-ops-card">
+            <div class="card-head">
+              <div>
+                <h2>Asistente de Producción, Stock y Costos</h2>
+                <p class="card-desc">Aprovechamiento de rollos, inventario en tiempo real (m² y CMYK), costos unitarios y duplicados 48h</p>
+              </div>
+              <div class="header-actions export-toolbar-group">
+                <span id="artOpsStatusPill" class="pill pill-neutral">Sin alertas</span>
+                <button id="artOpsToggleBtn" type="button" class="btn btn-ghost btn-sm" aria-expanded="false">Expandir</button>
+              </div>
+            </div>
+            <div id="artOpsBody" class="art-ops-body hidden">
+              <div class="art-ops-tabs" role="tablist" aria-label="Herramientas de producción">
+                <button type="button" class="daily-period-btn is-active" data-art-ops-tab="nesting">Rollos y Aprovechamiento</button>
+                <button type="button" class="daily-period-btn" data-art-ops-tab="stock">Stock y Costos CMYK</button>
+                <button type="button" class="daily-period-btn" data-art-ops-tab="duplicates">Duplicados 48h</button>
+              </div>
+              <div id="artOpsNestingBody" class="art-ops-panel"></div>
+              <div id="artOpsStockBody" class="art-ops-panel hidden"></div>
+              <div id="artOpsDuplicatesBody" class="art-ops-panel hidden"></div>
+              <div class="art-ops-machine-bar">
+                <label for="artOpsMachineRateInput" class="meta-muted">Costo máquina/hora opcional (USD/h, 0 = desactivado):</label>
+                <input id="artOpsMachineRateInput" type="number" min="0" step="0.5" class="input input-compact" style="max-width: 110px;" value="0" />
+                <button id="artOpsSaveMachineRateBtn" type="button" class="btn btn-ghost btn-sm">Guardar tarifa</button>
+              </div>
+            </div>
+          </div>
+
           <div class="glass-card">
             <div class="art-controls-header">
               <div class="art-scope-tabs" role="tablist" aria-label="Alcance de Cola de Artes">
@@ -709,6 +738,7 @@
             <div class="header-actions">
               <span id="fleetTowerOnlinePill" class="pill pill-neutral">0 en línea</span>
               <span id="fleetTowerPrintersPill" class="pill pill-neutral">0 impresoras</span>
+              <button id="fleetMassUpdateBtn" type="button" class="btn btn-ghost btn-sm" title="Actualizar automáticamente solo las PCs en línea con versión inferior">Actualizar flota desactualizada</button>
               <button id="fleetTowerRefreshBtn" type="button" class="btn btn-primary btn-sm">Actualizar flota</button>
             </div>
           </header>
@@ -736,6 +766,24 @@
                 <span class="meta-muted">Qué pasó y qué hacer en cada equipo</span>
               </div>
               <div id="fleetWarningsList" class="fleet-warnings-list"></div>
+            </div>
+          </div>
+
+          <!-- Video Wall (Mosaico de Pantallas en Vivo) -->
+          <div id="fleetVideoWallCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Mosaico de Pantallas en Vivo (Video Wall)</h2>
+                <p class="card-desc">Monitoreo visual por lotes (4 PCs cada 8s); se pausa automáticamente al salir de Torre de Control</p>
+              </div>
+              <div class="header-actions export-toolbar-group">
+                <span id="fleetVideoWallStatusPill" class="pill pill-neutral">En pausa</span>
+                <button id="fleetVideoWallRefreshBtn" type="button" class="btn btn-ghost btn-sm">Capturar ahora</button>
+                <button id="fleetVideoWallToggleBtn" type="button" class="btn btn-primary btn-sm">Iniciar Mosaico</button>
+              </div>
+            </div>
+            <div id="fleetVideoWallGrid" class="fleet-videowall-grid">
+              <div class="empty-box">Pulsa «Iniciar Mosaico» o «Capturar ahora» para ver las pantallas de las PCs en línea en tiempo real.</div>
             </div>
           </div>
 
@@ -3473,6 +3521,7 @@
 
     <script src="view-modes.js"></script>
     <script src="renderer-utils.js"></script>
+    <script src="../production-intelligence.js"></script>
     <script src="art-calendar-kanban.js"></script>
     <script src="app.js"></script>
   </body>

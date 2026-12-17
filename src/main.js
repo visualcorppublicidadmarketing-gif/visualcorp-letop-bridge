@@ -33,6 +33,10 @@ const {
 } = require('./remote-script-runner');
 const SUPERADMIN_DEVICE_IDS = new Set(['6125555e-80f3-4975-a6e4-b6e858f7d6d7']);
 const { createDailyPrintLog } = require('./daily-print-log');
+const {
+  DEFAULT_CONSUMABLES_CATALOG,
+  normalizeMaterialItemKey,
+} = require('./production-intelligence');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const { createPrintTimeLearner, normalizeJobNameForMatch, formatDurationHuman } = require('./print-time-learner');
 const { exportDailyReport } = require('./report-exporter');
@@ -907,6 +911,7 @@ const DEFAULT_CONFIG = {
   gatewayExtraShares: [],
   artExplorerMode: 'auto',
   viewMode: 'admin',
+  machineHourlyCost: 0,
   corporateEmail: '',
   googleProfile: null,
 };
@@ -1435,6 +1440,85 @@ function bootstrap() {
     const nextToken = crypto.randomBytes(24).toString('hex');
     persistConfig({ ...config, remoteGatewayToken: nextToken });
     return nextToken;
+  }
+
+  function compareSemverSimple(aRaw, bRaw) {
+    const parse = (v) => String(v || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const a = parse(aRaw);
+    const b = parse(bRaw);
+    for (let i = 0; i < 3; i += 1) {
+      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) - (b[i] || 0);
+    }
+    return 0;
+  }
+
+  async function deductConsumablesForPrintedArt(artRow) {
+    if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId) || !isUuid(artRow?.id)) {
+      return { ok: false, skipped: true };
+    }
+    const deductions = [];
+    const matKey = normalizeMaterialItemKey(artRow.materialCode || 'EC');
+    const directSqm = Number(artRow.totalSqm);
+    const w = Number(artRow.widthCm);
+    const h = Number(artRow.heightCm);
+    const copies = Math.max(1, Number(artRow.copies) || 1);
+    const sqm = Number.isFinite(directSqm) && directSqm > 0
+      ? directSqm
+      : (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? (w * h * copies) / 10000 : 0);
+    if (sqm > 0) {
+      deductions.push({ itemKey: matKey, delta: Number(sqm.toFixed(3)) });
+    }
+    const ch = artRow?.tiffMeta?.inkEstimate?.channelsMl;
+    if (ch && typeof ch === 'object') {
+      for (const [key, rawVal] of [['INK_C', ch.c], ['INK_M', ch.m], ['INK_Y', ch.y], ['INK_K', ch.k]]) {
+        const val = Number(rawVal);
+        if (Number.isFinite(val) && val > 0) {
+          deductions.push({ itemKey: key, delta: Number(val.toFixed(2)) });
+        }
+      }
+    }
+    if (!deductions.length) return { ok: true, applied: 0 };
+
+    let applied = 0;
+    const nowIso = new Date().toISOString();
+    for (const entry of deductions) {
+      try {
+        const { error: ledErr } = await supabaseClient
+          .from('fleet_consumables_ledger')
+          .insert({
+            organization_id: config.organizationId,
+            branch_id: config.branchId,
+            art_queue_id: artRow.id,
+            item_key: entry.itemKey,
+            delta_qty: -entry.delta,
+          });
+        if (ledErr) {
+          // 23505 = unique violation (already deducted idempotently)
+          if (String(ledErr.code || '') === '23505' || /duplicate/i.test(ledErr.message || '')) {
+            continue;
+          }
+          continue;
+        }
+        const { data: existingRow } = await supabaseClient
+          .from('fleet_consumables_stock')
+          .select('id, current_qty')
+          .eq('organization_id', config.organizationId)
+          .eq('branch_id', config.branchId)
+          .eq('item_key', entry.itemKey)
+          .maybeSingle();
+        if (existingRow?.id) {
+          const nextQty = Math.max(0, Number((Number(existingRow.current_qty || 0) - entry.delta).toFixed(3)));
+          await supabaseClient
+            .from('fleet_consumables_stock')
+            .update({ current_qty: nextQty, updated_at: nowIso })
+            .eq('id', existingRow.id);
+          applied += 1;
+        }
+      } catch {
+        // Non-fatal individual consumable deduction
+      }
+    }
+    return { ok: true, applied };
   }
 
   function buildShareWebDavUrl(share) {
@@ -13054,6 +13138,325 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:update-art-queue-schedule', async (_event, payload = {}) => {
+      try {
+        const id = String(payload?.id || '').trim();
+        if (!isUuid(id)) {
+          return { ok: false, message: 'Este arte aún no está sincronizado en la nube.' };
+        }
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const patch = { updated_at: new Date().toISOString() };
+        if (payload.kanbanColumn !== undefined) {
+          const col = String(payload.kanbanColumn || '').trim();
+          if (col && !['urgent', 'pending', 'printing', 'printed'].includes(col)) {
+            return { ok: false, message: 'Columna Kanban inválida.' };
+          }
+          patch.kanban_column = col || null;
+        }
+        if (payload.scheduledStartAt !== undefined) {
+          if (payload.scheduledStartAt === null || payload.scheduledStartAt === '') {
+            patch.scheduled_start_at = null;
+          } else {
+            const parsed = Date.parse(String(payload.scheduledStartAt));
+            if (!Number.isFinite(parsed)) {
+              return { ok: false, message: 'Fecha u hora programada inválida.' };
+            }
+            patch.scheduled_start_at = new Date(parsed).toISOString();
+          }
+        }
+        const { error } = await supabaseClient
+          .from('fleet_art_queue')
+          .update(patch)
+          .eq('id', id)
+          .eq('organization_id', config.organizationId)
+          .eq('branch_id', config.branchId);
+        if (error) {
+          return { ok: false, message: error.message };
+        }
+        if (artQueueService && typeof artQueueService.refreshRemoteOnly === 'function') {
+          void artQueueService.refreshRemoteOnly().catch(() => {});
+        }
+        return {
+          ok: true,
+          id,
+          kanbanColumn: patch.kanban_column ?? undefined,
+          scheduledStartAt: patch.scheduled_start_at ?? undefined,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:get-consumables-stock', async () => {
+      try {
+        const defaultsMap = new Map(DEFAULT_CONSUMABLES_CATALOG.map((c) => [c.itemKey, { ...c, isPersisted: false }]));
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return {
+            ok: true,
+            items: Array.from(defaultsMap.values()),
+            machineHourlyCost: Number(config.machineHourlyCost || 0),
+          };
+        }
+        const { data, error } = await supabaseClient
+          .from('fleet_consumables_stock')
+          .select('*')
+          .eq('organization_id', config.organizationId)
+          .eq('branch_id', config.branchId);
+        if (error) {
+          return {
+            ok: false,
+            message: error.message,
+            items: Array.from(defaultsMap.values()),
+            machineHourlyCost: Number(config.machineHourlyCost || 0),
+          };
+        }
+        for (const row of (Array.isArray(data) ? data : [])) {
+          const base = defaultsMap.get(row.item_key) || {};
+          defaultsMap.set(row.item_key, {
+            id: row.id,
+            kind: row.kind || base.kind || 'roll',
+            itemKey: row.item_key,
+            label: row.label || base.label || row.item_key,
+            unit: row.unit || base.unit || 'm²',
+            currentQty: Number(row.current_qty ?? base.currentQty ?? 0),
+            minThreshold: Number(row.min_threshold ?? base.minThreshold ?? 0),
+            rollWidthCm: row.roll_width_cm !== null && row.roll_width_cm !== undefined ? Number(row.roll_width_cm) : (base.rollWidthCm ?? null),
+            unitCost: Number(row.unit_cost ?? base.unitCost ?? 0),
+            updatedAt: row.updated_at || null,
+            isPersisted: true,
+          });
+        }
+        return {
+          ok: true,
+          items: Array.from(defaultsMap.values()),
+          machineHourlyCost: Number(config.machineHourlyCost || 0),
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          message: error.message,
+          items: DEFAULT_CONSUMABLES_CATALOG.map((c) => ({ ...c, isPersisted: false })),
+          machineHourlyCost: Number(config.machineHourlyCost || 0),
+        };
+      }
+    });
+
+    ipcMain.handle('bridge:upsert-consumable-stock', async (_event, payload = {}) => {
+      try {
+        if (payload.machineHourlyCost !== undefined) {
+          const nextRate = Math.max(0, Number(payload.machineHourlyCost) || 0);
+          persistConfig({ ...config, machineHourlyCost: Number(nextRate.toFixed(2)) });
+          if (!payload.itemKey) {
+            return { ok: true, machineHourlyCost: config.machineHourlyCost };
+          }
+        }
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const rawKey = String(payload.itemKey || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_').slice(0, 32);
+        if (!rawKey) {
+          return { ok: false, message: 'Clave de consumible inválida.' };
+        }
+        const def = DEFAULT_CONSUMABLES_CATALOG.find((c) => c.itemKey === rawKey) || {};
+        const kind = payload.kind === 'ink' || def.kind === 'ink' ? 'ink' : 'roll';
+        const row = {
+          organization_id: config.organizationId,
+          branch_id: config.branchId,
+          kind,
+          item_key: rawKey,
+          label: String(payload.label || def.label || rawKey).trim().slice(0, 80),
+          unit: String(payload.unit || def.unit || (kind === 'ink' ? 'ml' : 'm²')).trim().slice(0, 12),
+          current_qty: Math.max(0, Number(payload.currentQty ?? 0) || 0),
+          min_threshold: Math.max(0, Number(payload.minThreshold ?? def.minThreshold ?? 0) || 0),
+          roll_width_cm: kind === 'roll'
+            ? (Number(payload.rollWidthCm || def.rollWidthCm || 160) || 160)
+            : null,
+          unit_cost: Math.max(0, Number(payload.unitCost ?? 0) || 0),
+          updated_at: new Date().toISOString(),
+        };
+        const { data, error } = await supabaseClient
+          .from('fleet_consumables_stock')
+          .upsert(row, { onConflict: 'organization_id,branch_id,item_key' })
+          .select('*')
+          .maybeSingle();
+        if (error) {
+          return { ok: false, message: error.message };
+        }
+        return {
+          ok: true,
+          machineHourlyCost: Number(config.machineHourlyCost || 0),
+          item: data
+            ? {
+                id: data.id,
+                kind: data.kind,
+                itemKey: data.item_key,
+                label: data.label,
+                unit: data.unit,
+                currentQty: Number(data.current_qty || 0),
+                minThreshold: Number(data.min_threshold || 0),
+                rollWidthCm: data.roll_width_cm !== null ? Number(data.roll_width_cm) : null,
+                unitCost: Number(data.unit_cost || 0),
+                updatedAt: data.updated_at,
+                isPersisted: true,
+              }
+            : null,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
+    ipcMain.handle('bridge:trigger-fleet-mass-update', async (_event, payload = {}) => {
+      try {
+        if (!supabaseClient || !isUuid(config.organizationId) || !isUuid(config.branchId)) {
+          return { ok: false, message: 'Sin conexión a sucursal en Supabase.' };
+        }
+        const { data: userData } = await supabaseClient.auth.getUser();
+        const userId = userData?.user?.id || '';
+        if (!isUuid(userId)) {
+          return { ok: false, message: 'Inicia sesión con Google (Admin) en Ajustes para actualizar la flota.' };
+        }
+        const latestVersion = String(payload?.targetVersion || app.getVersion() || '').replace(/^v/i, '').trim();
+        const [devsRes, telRes, targetsRes] = await Promise.all([
+          supabaseClient
+            .from('printer_controller_devices')
+            .select('id,display_name,owner_email,device_type,status,revoked_at')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .eq('device_type', 'windows_bridge')
+            .eq('status', 'active')
+            .is('revoked_at', null),
+          supabaseClient
+            .from('fleet_device_telemetry')
+            .select('device_id,bridge_version,updated_at')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId),
+          supabaseClient
+            .from('printer_control_targets')
+            .select('id,printer_asset_id,bridge_device_id,active')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .eq('active', true),
+        ]);
+
+        const telByDev = new Map((telRes.data || []).map((t) => [t.device_id, t]));
+        const targetByDev = new Map();
+        for (const t of (targetsRes.data || [])) {
+          if (t.bridge_device_id && !targetByDev.has(t.bridge_device_id)) {
+            targetByDev.set(t.bridge_device_id, t);
+          }
+        }
+        const isLocalSuperadminDevice = SUPERADMIN_DEVICE_IDS.has(String(config.deviceId || '').trim());
+        const senderEmail = String(
+          config.googleProfile?.userEmail
+          || (isLocalSuperadminDevice ? 'estebanico10@gmail.com' : '')
+          || userData?.user?.email
+          || ''
+        ).trim();
+
+        const nowMs = Date.now();
+        let dispatchedCount = 0;
+        let skippedUpToDate = 0;
+        let skippedOffline = 0;
+        const details = [];
+
+        const silentUpdatePs = [
+          "$ProgressPreference = 'SilentlyContinue'",
+          "$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases/latest' -TimeoutSec 20",
+          "$exe = $rel.assets | Where-Object { $_.name -match '^Visual\\.Corp\\.Control\\.Setup\\..*\\.exe$|^Visual Corp Control Setup .*\\.exe$' } | Select-Object -First 1",
+          "if (-not $exe) { throw 'No se encontro instalador en latest release' }",
+          "$out = Join-Path $env:TEMP ('vc-update-' + [guid]::NewGuid().ToString('N') + '.exe')",
+          "Invoke-WebRequest -Uri $exe.browser_download_url -OutFile $out -TimeoutSec 180",
+          "Start-Process -FilePath $out -ArgumentList '/S' -WindowStyle Hidden",
+        ].join('; ');
+
+        for (const dev of (devsRes.data || [])) {
+          if (!dev?.id || dev.id === config.deviceId) continue;
+          const tel = telByDev.get(dev.id);
+          const updatedMs = tel?.updated_at ? Date.parse(tel.updated_at) : 0;
+          if (!updatedMs || nowMs - updatedMs > 3 * 60_000) {
+            skippedOffline += 1;
+            continue;
+          }
+          const devVer = String(tel?.bridge_version || '0.0.0').replace(/^v/i, '').trim();
+          if (compareSemverSimple(devVer, latestVersion) >= 0) {
+            skippedUpToDate += 1;
+            continue;
+          }
+
+          const printerTarget = targetByDev.get(dev.id);
+          if (printerTarget) {
+            const { error: cmdErr } = await supabaseClient.from('printer_remote_commands').insert({
+              id: crypto.randomUUID(),
+              organization_id: config.organizationId,
+              branch_id: config.branchId,
+              target_id: printerTarget.id,
+              printer_asset_id: printerTarget.printer_asset_id,
+              device_id: dev.id,
+              controller_device_id: null,
+              requested_by: userId,
+              source: 'web',
+              action_key: 'trigger_update',
+              payload: { requestedFrom: 'fleet-mass-update', targetVersion: latestVersion },
+              status: 'queued',
+              expires_at: new Date(Date.now() + 90000).toISOString(),
+            });
+            if (!cmdErr) {
+              dispatchedCount += 1;
+              details.push(`${dev.display_name || dev.id.slice(0, 8)} (v${devVer} → trigger_update)`);
+              continue;
+            }
+          }
+
+          const perm = canSenderDispatchToTarget({
+            senderEmail,
+            targetOwnerEmail: dev.owner_email || '',
+            targetDeviceId: dev.id,
+            superadminDeviceIds: SUPERADMIN_DEVICE_IDS,
+          });
+          if (!perm.allowed) continue;
+
+          const { error: scriptErr } = await supabaseClient.from('fleet_remote_scripts').insert({
+            organization_id: config.organizationId,
+            branch_id: config.branchId,
+            target_device_id: dev.id,
+            title: `Auto-actualización Visual Corp Control v${latestVersion}`,
+            shell: 'powershell',
+            script_body: silentUpdatePs,
+            run_as_admin: false,
+            timeout_seconds: 120,
+            execution_mode: 'immediate',
+            scheduled_for: null,
+            status: 'pending',
+            requested_by: userId,
+            requested_by_name: config.operatorName || senderEmail || 'Admin Control',
+            requested_by_email: senderEmail || null,
+          });
+          if (!scriptErr) {
+            dispatchedCount += 1;
+            details.push(`${dev.display_name || dev.id.slice(0, 8)} (v${devVer} → PowerShell Setup)`);
+          }
+        }
+
+        appendLog('info', `Actualización masiva de flota: ${dispatchedCount} enviadas, ${skippedUpToDate} al día, ${skippedOffline} desconectadas.`);
+        return {
+          ok: true,
+          targetVersion: latestVersion,
+          dispatchedCount,
+          skippedUpToDate,
+          skippedOffline,
+          details,
+          message: dispatchedCount > 0
+            ? `Actualización enviada a ${dispatchedCount} PC(s) desactualizadas (${skippedUpToDate} ya al día, ${skippedOffline} desconectadas).`
+            : `Todas las PCs en línea (${skippedUpToDate}) ya están en v${latestVersion} o superiores (${skippedOffline} desconectadas).`,
+        };
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:art-queue-autodetect', async () => {
       try {
         const mappings = await listActiveSmbMappings({ forceRefresh: true }).catch(() => []);
@@ -16686,6 +17089,7 @@ function bootstrap() {
           }
         }
       },
+      onArtMarkedPrinted: (artRow) => deductConsumablesForPrintedArt(artRow),
     });
     setupTray();
     void ensureAdminWindowsPlatformPrereqs();

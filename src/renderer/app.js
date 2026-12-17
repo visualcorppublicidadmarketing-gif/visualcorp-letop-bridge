@@ -51,6 +51,15 @@
     artSummarySqmVal: document.getElementById('artSummarySqmVal'),
     artSummarySqmSub: document.getElementById('artSummarySqmSub'),
     artSummaryMaterialsBar: document.getElementById('artSummaryMaterialsBar'),
+    artProductionOpsCard: document.getElementById('artProductionOpsCard'),
+    artOpsStatusPill: document.getElementById('artOpsStatusPill'),
+    artOpsToggleBtn: document.getElementById('artOpsToggleBtn'),
+    artOpsBody: document.getElementById('artOpsBody'),
+    artOpsNestingBody: document.getElementById('artOpsNestingBody'),
+    artOpsStockBody: document.getElementById('artOpsStockBody'),
+    artOpsDuplicatesBody: document.getElementById('artOpsDuplicatesBody'),
+    artOpsMachineRateInput: document.getElementById('artOpsMachineRateInput'),
+    artOpsSaveMachineRateBtn: document.getElementById('artOpsSaveMachineRateBtn'),
     artQueueWorkerSummary: document.getElementById('artQueueWorkerSummary'),
     artQueueCountPill: document.getElementById('artQueueCountPill'),
     artQueueUrgentPill: document.getElementById('artQueueUrgentPill'),
@@ -171,12 +180,18 @@
     cancelArtDeleteBtn: document.getElementById('cancelArtDeleteBtn'),
     confirmArtDeleteBtn: document.getElementById('confirmArtDeleteBtn'),
     fleetTowerRefreshBtn: document.getElementById('fleetTowerRefreshBtn'),
+    fleetMassUpdateBtn: document.getElementById('fleetMassUpdateBtn'),
     fleetTowerSubtitle: document.getElementById('fleetTowerSubtitle'),
     fleetTowerOnlinePill: document.getElementById('fleetTowerOnlinePill'),
     fleetTowerPrintersPill: document.getElementById('fleetTowerPrintersPill'),
     fleetPingSelectedBtn: document.getElementById('fleetPingSelectedBtn'),
     fleetAuditSelectedBtn: document.getElementById('fleetAuditSelectedBtn'),
     fleetPrintersGrid: document.getElementById('fleetPrintersGrid'),
+    fleetVideoWallCard: document.getElementById('fleetVideoWallCard'),
+    fleetVideoWallStatusPill: document.getElementById('fleetVideoWallStatusPill'),
+    fleetVideoWallRefreshBtn: document.getElementById('fleetVideoWallRefreshBtn'),
+    fleetVideoWallToggleBtn: document.getElementById('fleetVideoWallToggleBtn'),
+    fleetVideoWallGrid: document.getElementById('fleetVideoWallGrid'),
     fleetWarningsPanel: document.getElementById('fleetWarningsPanel'),
     fleetWarningsTitle: document.getElementById('fleetWarningsTitle'),
     fleetWarningsList: document.getElementById('fleetWarningsList'),
@@ -992,6 +1007,12 @@
       pane.classList.toggle('active', pane.id === `view-${viewId}`);
     }
     syncAutoCaptureTimer();
+    if (viewId !== 'fleet-tower' && typeof stopVideoWall === 'function' && videoWallActive) {
+      stopVideoWall({ silent: true });
+    }
+    if ((viewId === 'art-queue' || viewId === 'daily-print') && typeof loadConsumablesStock === 'function') {
+      void loadConsumablesStock({ forceRender: false });
+    }
     if (viewId === 'daily-print') { dailyPrintContext = null; }
     if (appState) {
       renderActiveView(appState, { forceForms: false });
@@ -2482,6 +2503,36 @@
         designers.map((d) => [d.name, d.count, `${Number(d.sqm || 0).toFixed(2)} m²`]),
         null
       ));
+    }
+
+    // Optional configured monthly production cost summary (remains hidden unless user configured unit costs > 0)
+    const hasUnitCosts = Object.values(consumablesStockMap || {}).some((c) => Number(c?.unitCost || 0) > 0);
+    if (hasUnitCosts) {
+      let monthMatCost = 0;
+      for (const m of mats) {
+        const key = window.vcProdIntel?.normalizeMaterialItemKey?.(m.code) || String(m.code || '').toUpperCase();
+        const price = Number(consumablesStockMap[key]?.unitCost || 0);
+        if (price > 0) monthMatCost += Number(m.sqm || 0) * price;
+      }
+      const monthInkCost = (Number(cmyk.c || 0) * Number(consumablesStockMap.INK_C?.unitCost || 0))
+        + (Number(cmyk.m || 0) * Number(consumablesStockMap.INK_M?.unitCost || 0))
+        + (Number(cmyk.y || 0) * Number(consumablesStockMap.INK_Y?.unitCost || 0))
+        + (Number(cmyk.k || 0) * Number(consumablesStockMap.INK_K?.unitCost || 0));
+      const monthMachCost = machineHourlyCost > 0 && Number(monthly.totalPrintMinutes || 0) > 0
+        ? (Number(monthly.totalPrintMinutes) / 60) * machineHourlyCost
+        : 0;
+      const monthTotalCost = monthMatCost + monthInkCost + monthMachCost;
+      if (monthTotalCost > 0) {
+        const costBanner = document.createElement('div');
+        costBanner.className = 'glass-card monthly-subcard';
+        const h = document.createElement('h3');
+        h.textContent = `Costo estimado de producción del mes: $${monthTotalCost.toFixed(2)}`;
+        const p = document.createElement('p');
+        p.className = 'meta-muted';
+        p.textContent = `Materiales: $${monthMatCost.toFixed(2)} · Tinta CMYK: $${monthInkCost.toFixed(2)}${monthMachCost > 0 ? ` · Máquina: $${monthMachCost.toFixed(2)}` : ''}`;
+        costBanner.append(h, p);
+        root.appendChild(costBanner);
+      }
     }
 
     root.appendChild(grid);
@@ -6865,6 +6916,9 @@
   async function init() {
     bindEvents();
     syncSequenceTargetInput();
+    if (typeof loadConsumablesStock === 'function') {
+      void loadConsumablesStock({ forceRender: false });
+    }
 
     window.letopBridge.onStateChange((state) => scheduleRenderState(state));
     window.letopBridge.onUpdateStatus((status) => renderUpdateStatus(status));
@@ -7252,7 +7306,7 @@
     let timeAxis = 'smart';
     try {
       const m = window.localStorage.getItem('vc_art_cal_mode');
-      if (m === 'day' || m === 'week') mode = m;
+      if (m === 'day' || m === 'week' || m === 'month') mode = m;
       const ax = window.localStorage.getItem('vc_art_cal_axis');
       if (['smart', 'arrival', 'printed'].includes(ax)) timeAxis = ax;
     } catch {}
@@ -7275,6 +7329,446 @@
     try {
       window.localStorage.setItem('vc_kanban_overrides_v1', JSON.stringify(artKanbanState.overrides));
     } catch {}
+  }
+
+  let consumablesStockItems = [];
+  let consumablesStockMap = {};
+  let machineHourlyCost = 0;
+  let artOpsOpen = false;
+  let artOpsActiveTab = 'nesting';
+  let latestDuplicateMap = {};
+  let rollWidthsOverrides = (() => {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem('vc_roll_widths_v1') || '{}');
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    } catch {
+      return {};
+    }
+  })();
+  let videoWallActive = false;
+  let videoWallTimer = null;
+  let videoWallBusy = false;
+  const videoWallFrames = new Map();
+
+  function rebuildConsumablesStockMap(items = []) {
+    const next = {};
+    for (const c of (Array.isArray(items) ? items : [])) {
+      if (c?.itemKey) next[c.itemKey] = c;
+    }
+    consumablesStockMap = next;
+  }
+
+  async function loadConsumablesStock({ forceRender = true } = {}) {
+    if (!window.letopBridge?.getConsumablesStock) return null;
+    try {
+      const res = await window.letopBridge.getConsumablesStock();
+      if (res && Array.isArray(res.items)) {
+        consumablesStockItems = res.items;
+        machineHourlyCost = Number(res.machineHourlyCost || 0);
+        rebuildConsumablesStockMap(consumablesStockItems);
+        if (els.artOpsMachineRateInput) {
+          els.artOpsMachineRateInput.value = String(machineHourlyCost);
+        }
+        if (forceRender && latestArtQueueSnap) {
+          renderArtQueueView(latestArtQueueSnap, { force: true });
+        } else if (els.artProductionOpsCard) {
+          renderArtProductionOps(latestArtQueueSnap?.items || []);
+        }
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
+  async function notifyArtReady(item) {
+    if (!item) return;
+    const intel = window.vcProdIntel;
+    const res = intel?.buildWhatsAppReadyUrl
+      ? intel.buildWhatsAppReadyUrl(item)
+      : { message: `Trabajo "${item.jobTitle || item.fileName}" listo en taller.`, hasPhone: false, waUrl: '' };
+    if (res.message && window.letopBridge?.copyText) {
+      await window.letopBridge.copyText(res.message).catch(() => {});
+    }
+    if (res.hasPhone && res.waUrl && window.letopBridge?.openExternal) {
+      await window.letopBridge.openExternal(res.waUrl);
+      showToast('WhatsApp abierto y mensaje copiado al portapapeles.', 'success');
+    } else {
+      showToast('Mensaje de entrega copiado al portapapeles (sin teléfono en orden).', 'info');
+    }
+  }
+
+  function renderArtProductionOps(allItems = []) {
+    if (!els.artProductionOpsCard) return;
+    const intel = window.vcProdIntel;
+    const items = Array.isArray(allItems) ? allItems : [];
+    const effectiveRollWidths = { ...rollWidthsOverrides };
+    for (const c of consumablesStockItems) {
+      if (c.kind === 'roll' && Number(c.rollWidthCm) >= 30 && !effectiveRollWidths[c.itemKey]) {
+        effectiveRollWidths[c.itemKey] = Number(c.rollWidthCm);
+      }
+    }
+
+    const plans = intel?.computeRollNestingPlan
+      ? intel.computeRollNestingPlan(items, { rollWidthsByMaterial: effectiveRollWidths })
+      : [];
+    const dupRes = intel?.detectPotentialDuplicates
+      ? intel.detectPotentialDuplicates(items, { windowHours: 48 })
+      : { alerts: [], byItemKey: {} };
+    latestDuplicateMap = dupRes.byItemKey || {};
+
+    const lowStockItems = consumablesStockItems.filter((c) => Number(c.minThreshold || 0) > 0 && Number(c.currentQty || 0) <= Number(c.minThreshold || 0) && c.isPersisted);
+    const oversizedCount = plans.reduce((acc, p) => acc + (p.oversizedItems?.length || 0), 0);
+    const dupCount = dupRes.alerts?.length || 0;
+    const totalAlerts = lowStockItems.length + oversizedCount + dupCount;
+
+    if (els.artOpsStatusPill) {
+      if (totalAlerts > 0) {
+        const parts = [];
+        if (lowStockItems.length) parts.push(`${lowStockItems.length} stock bajo`);
+        if (dupCount) parts.push(`${dupCount} dup. 48h`);
+        if (oversizedCount) parts.push(`${oversizedCount} excede rollo`);
+        els.artOpsStatusPill.className = 'pill pill-amber';
+        els.artOpsStatusPill.textContent = parts.join(' · ');
+      } else {
+        els.artOpsStatusPill.className = 'pill pill-success';
+        els.artOpsStatusPill.textContent = `${plans.length} rollo(s) calc. · Sin alertas`;
+      }
+    }
+
+    if (!artOpsOpen) return;
+
+    // 1. Nesting & Roll Assistant
+    if (els.artOpsNestingBody) {
+      if (!plans.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = 'No hay artes pendientes con medidas válidas para calcular rollos.';
+        els.artOpsNestingBody.replaceChildren(empty);
+      } else {
+        const grid = document.createElement('div');
+        grid.className = 'art-nesting-grid';
+        for (const p of plans) {
+          const card = document.createElement('div');
+          card.className = 'art-nesting-card';
+
+          const top = document.createElement('div');
+          top.className = 'art-nesting-head';
+          const title = document.createElement('strong');
+          title.textContent = `${p.code} (${p.count} trab. · ${p.copies}V)`;
+          const sel = document.createElement('select');
+          sel.className = 'input select-input input-compact';
+          sel.setAttribute('aria-label', `Ancho rollo ${p.code}`);
+          for (const wCm of [152, 160, 180, 220, 320]) {
+            const opt = document.createElement('option');
+            opt.value = String(wCm);
+            opt.textContent = `Rollo ${(wCm / 100).toFixed(2)} m`;
+            if (Math.round(p.rollWidthCm) === wCm) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          sel.addEventListener('change', () => {
+            rollWidthsOverrides[p.itemKey] = Number(sel.value);
+            try { window.localStorage.setItem('vc_roll_widths_v1', JSON.stringify(rollWidthsOverrides)); } catch {}
+            renderArtProductionOps(latestArtQueueSnap?.items || []);
+          });
+          top.append(title, sel);
+
+          const stats = document.createElement('div');
+          stats.className = 'art-nesting-stats';
+          stats.innerHTML = `<span>Consumo lineal: <strong>${p.linearMeters.toFixed(2)} m</strong></span><span>Área útil: <strong>${p.artSqm.toFixed(2)} m²</strong></span><span>Aprovechamiento: <strong>${p.efficiencyPct}%</strong> (${p.wastePct}% merma)</span>`;
+
+          const bar = document.createElement('div');
+          bar.className = 'art-cal-live-bar';
+          const fill = document.createElement('div');
+          fill.className = 'art-cal-live-fill';
+          fill.style.width = `${Math.max(4, Math.min(100, p.efficiencyPct))}%`;
+          bar.appendChild(fill);
+
+          card.append(top, stats, bar);
+          if (p.oversizedItems?.length) {
+            const warn = document.createElement('small');
+            warn.className = 'art-ops-oversized';
+            warn.textContent = `⚠ ${p.oversizedItems.length} archivo(s) exceden ${(p.rollWidthCm / 100).toFixed(2)} m (${p.oversizedItems.map((o) => `${o.jobTitle || o.fileName} ${o.widthCm}×${o.heightCm}`).slice(0, 2).join(', ')})`;
+            card.appendChild(warn);
+          }
+          grid.appendChild(card);
+        }
+        els.artOpsNestingBody.replaceChildren(grid);
+      }
+    }
+
+    // 2. Stock CMYK / Rolls & Unit Costs Table
+    if (els.artOpsStockBody) {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'audit-table art-stock-table';
+      tbl.innerHTML = '<thead><tr><th>Insumo</th><th>Disponible</th><th>Mín. alerta</th><th>Ancho (cm)</th><th>Costo unit. ($)</th><th>Acciones</th></tr></thead>';
+      const tbody = document.createElement('tbody');
+      for (const row of consumablesStockItems) {
+        const isLow = row.isPersisted && Number(row.minThreshold || 0) > 0 && Number(row.currentQty || 0) <= Number(row.minThreshold || 0);
+        const tr = document.createElement('tr');
+        if (isLow) tr.className = 'art-stock-low';
+
+        const tdLbl = document.createElement('td');
+        tdLbl.textContent = `${row.label} (${row.unit})${isLow ? ' · ⚠ Bajo' : ''}`;
+
+        const mkNumInput = (val, step = '1') => {
+          const inp = document.createElement('input');
+          inp.type = 'number';
+          inp.min = '0';
+          inp.step = step;
+          inp.className = 'input input-compact';
+          inp.style.maxWidth = '92px';
+          inp.value = String(Number(val ?? 0));
+          return inp;
+        };
+
+        const qtyInp = mkNumInput(row.currentQty, '0.1');
+        const minInp = mkNumInput(row.minThreshold, '1');
+        const widthInp = row.kind === 'roll' ? mkNumInput(row.rollWidthCm || 160, '1') : null;
+        const costInp = mkNumInput(row.unitCost, '0.01');
+
+        const tdQty = document.createElement('td');
+        tdQty.appendChild(qtyInp);
+        const tdMin = document.createElement('td');
+        tdMin.appendChild(minInp);
+        const tdWidth = document.createElement('td');
+        if (widthInp) tdWidth.appendChild(widthInp);
+        else tdWidth.textContent = '--';
+        const tdCost = document.createElement('td');
+        tdCost.appendChild(costInp);
+
+        const tdAct = document.createElement('td');
+        tdAct.className = 'art-stock-actions';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-primary btn-xs';
+        saveBtn.textContent = 'Guardar';
+        saveBtn.addEventListener('click', async () => {
+          saveBtn.disabled = true;
+          try {
+            const res = await window.letopBridge.upsertConsumableStock({
+              itemKey: row.itemKey,
+              kind: row.kind,
+              label: row.label,
+              unit: row.unit,
+              currentQty: Number(qtyInp.value || 0),
+              minThreshold: Number(minInp.value || 0),
+              rollWidthCm: widthInp ? Number(widthInp.value || 160) : null,
+              unitCost: Number(costInp.value || 0),
+            });
+            showToast(res?.ok ? `Stock de ${row.itemKey} guardado.` : (res?.message || 'Error guardando stock.'), res?.ok ? 'success' : 'error');
+            if (res?.ok) await loadConsumablesStock({ forceRender: true });
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn btn-ghost btn-xs';
+        const incAmt = row.kind === 'ink' ? 500 : 50;
+        addBtn.textContent = `+${incAmt}${row.unit}`;
+        addBtn.addEventListener('click', async () => {
+          qtyInp.value = String(Number((Number(qtyInp.value || 0) + incAmt).toFixed(2)));
+          saveBtn.click();
+        });
+
+        tdAct.append(addBtn, saveBtn);
+        tr.append(tdLbl, tdQty, tdMin, tdWidth, tdCost, tdAct);
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      els.artOpsStockBody.replaceChildren(wrap);
+    }
+
+    // 3. 48h Duplicate Alerts
+    if (els.artOpsDuplicatesBody) {
+      const alerts = dupRes.alerts || [];
+      if (!alerts.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = 'No se detectaron artes potencialmente duplicados en las últimas 48h.';
+        els.artOpsDuplicatesBody.replaceChildren(empty);
+      } else {
+        const list = document.createElement('div');
+        list.className = 'art-dup-list';
+        for (const al of alerts) {
+          const row = document.createElement('div');
+          row.className = 'art-dup-row';
+          const info = document.createElement('div');
+          info.innerHTML = `<strong>${escapeHtml(al.pendingItem.jobTitle || al.pendingItem.fileName)}</strong> <span class="meta-muted">(${escapeHtml(al.pendingItem.materialCode || '')} ${al.pendingItem.widthCm || ''}×${al.pendingItem.heightCm || ''} cm) · ${escapeHtml(al.reason)}</span>`;
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'btn btn-ghost btn-xs';
+          openBtn.textContent = 'Ver ubicación';
+          openBtn.addEventListener('click', async () => {
+            await window.letopBridge.openArtFile({
+              fileName: al.pendingItem.fileName,
+              printedFolder: al.pendingItem.printedFolder || '',
+            });
+          });
+          row.append(info, openBtn);
+          list.appendChild(row);
+        }
+        els.artOpsDuplicatesBody.replaceChildren(list);
+      }
+    }
+  }
+
+  function renderVideoWallGrid() {
+    if (!els.fleetVideoWallGrid) return;
+    const nodes = (latestFleetOverview?.nodes || []).filter((n) => n.online);
+    if (!nodes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-box';
+      empty.textContent = 'No hay estaciones PC en línea en este momento.';
+      els.fleetVideoWallGrid.replaceChildren(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) {
+      const frame = videoWallFrames.get(node.deviceId);
+      const tile = document.createElement('article');
+      tile.className = 'fleet-videowall-tile';
+
+      const stage = document.createElement('div');
+      stage.className = 'fleet-videowall-stage';
+      if (frame?.dataUrl) {
+        const img = document.createElement('img');
+        img.className = 'fleet-videowall-img';
+        img.src = frame.dataUrl;
+        img.alt = `Pantalla ${node.displayName}`;
+        stage.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'empty-box';
+        ph.textContent = frame?.error || 'Sin captura aún';
+        stage.appendChild(ph);
+      }
+      stage.addEventListener('click', () => {
+        const target = Array.isArray(node.printers) ? node.printers[0] : null;
+        void openRemotePcScreen({
+          deviceId: node.deviceId,
+          targetId: target?.targetId || '',
+          printerAssetId: target?.printerAssetId || '',
+          label: node.displayName,
+          machineName: node.hostname || node.displayName,
+        });
+      });
+
+      const foot = document.createElement('div');
+      foot.className = 'fleet-videowall-foot';
+      const meta = document.createElement('div');
+      meta.innerHTML = `<strong>${escapeHtml(node.displayName)}</strong><small class="meta-muted">${escapeHtml(node.assignedPerson || node.assignedArea || node.stationRole || '')}${frame?.capturedAt ? ` · ${formatTime(frame.capturedAt)}` : ''}</small>`;
+      foot.appendChild(meta);
+
+      tile.append(stage, foot);
+      frag.appendChild(tile);
+    }
+    els.fleetVideoWallGrid.replaceChildren(frag);
+  }
+
+  async function captureVideoWallBatch() {
+    if (videoWallBusy || !window.letopBridge?.captureRemotePcScreen) return;
+    const nodes = (latestFleetOverview?.nodes || []).filter((n) => n.online && n.deviceId);
+    if (!nodes.length) {
+      renderVideoWallGrid();
+      return;
+    }
+    videoWallBusy = true;
+    if (els.fleetVideoWallStatusPill) {
+      els.fleetVideoWallStatusPill.className = 'pill pill-cyan';
+      els.fleetVideoWallStatusPill.textContent = `Capturando (${nodes.length} PCs)…`;
+    }
+    try {
+      const BATCH_SIZE = 4;
+      for (let i = 0; i < nodes.length; i += BATCH_SIZE) {
+        if (activeView !== 'fleet-tower') break;
+        const slice = nodes.slice(i, i + BATCH_SIZE);
+        await Promise.all(slice.map(async (node) => {
+          const target = Array.isArray(node.printers) ? node.printers[0] : null;
+          try {
+            const res = await window.letopBridge.captureRemotePcScreen({
+              deviceId: node.deviceId,
+              targetId: target?.targetId || '',
+              printerAssetId: target?.printerAssetId || '',
+              mode: 'desktop',
+              maxWidth: 640,
+              quality: 55,
+            });
+            if (res?.ok && res.screenshot?.dataUrl) {
+              videoWallFrames.set(node.deviceId, {
+                dataUrl: res.screenshot.dataUrl,
+                capturedAt: res.screenshot.capturedAt || new Date().toISOString(),
+                error: '',
+              });
+            } else {
+              const prev = videoWallFrames.get(node.deviceId);
+              videoWallFrames.set(node.deviceId, {
+                dataUrl: prev?.dataUrl || '',
+                capturedAt: prev?.capturedAt || '',
+                error: res?.message || 'Pendiente / Sin Gateway',
+              });
+            }
+          } catch (err) {
+            const prev = videoWallFrames.get(node.deviceId);
+            videoWallFrames.set(node.deviceId, {
+              dataUrl: prev?.dataUrl || '',
+              capturedAt: prev?.capturedAt || '',
+              error: err?.message || 'Error captura',
+            });
+          }
+        }));
+        renderVideoWallGrid();
+      }
+      if (els.fleetVideoWallStatusPill) {
+        els.fleetVideoWallStatusPill.className = videoWallActive ? 'pill pill-green' : 'pill pill-neutral';
+        els.fleetVideoWallStatusPill.textContent = videoWallActive
+          ? `En vivo · ${formatTime(new Date().toISOString())}`
+          : `Capturado · ${formatTime(new Date().toISOString())}`;
+      }
+    } finally {
+      videoWallBusy = false;
+    }
+  }
+
+  function stopVideoWall({ silent = false } = {}) {
+    videoWallActive = false;
+    if (videoWallTimer) {
+      clearInterval(videoWallTimer);
+      videoWallTimer = null;
+    }
+    if (els.fleetVideoWallToggleBtn) {
+      els.fleetVideoWallToggleBtn.textContent = 'Iniciar Mosaico';
+      els.fleetVideoWallToggleBtn.className = 'btn btn-primary btn-sm';
+    }
+    if (!silent && els.fleetVideoWallStatusPill) {
+      els.fleetVideoWallStatusPill.className = 'pill pill-neutral';
+      els.fleetVideoWallStatusPill.textContent = 'En pausa';
+    }
+  }
+
+  function startVideoWall() {
+    videoWallActive = true;
+    if (videoWallTimer) {
+      clearInterval(videoWallTimer);
+      videoWallTimer = null;
+    }
+    if (els.fleetVideoWallToggleBtn) {
+      els.fleetVideoWallToggleBtn.textContent = 'Detener Mosaico';
+      els.fleetVideoWallToggleBtn.className = 'btn btn-danger-outline btn-sm';
+    }
+    void captureVideoWallBatch();
+    videoWallTimer = setInterval(() => {
+      if (!videoWallActive || activeView !== 'fleet-tower') {
+        stopVideoWall({ silent: true });
+        return;
+      }
+      void captureVideoWallBatch();
+    }, 8000);
   }
 
   function formatBytesCompact(bytes) {
@@ -8001,6 +8495,32 @@
       card.appendChild(inkBox);
       card.appendChild(buildArtTagsRow(item));
 
+      const dupKey = String(item.id || item.fileKey || item.fileName || '');
+      const dupInfo = item.status !== 'printed' && dupKey ? latestDuplicateMap[dupKey] : null;
+      const costInfo = window.vcProdIntel?.computeJobProductionCost
+        ? window.vcProdIntel.computeJobProductionCost(item, { stockMap: consumablesStockMap, machineHourlyCost })
+        : null;
+      if (dupInfo || (costInfo?.hasConfiguredCosts && costInfo.totalCost > 0)) {
+        const extraRow = document.createElement('div');
+        extraRow.className = 'art-tags-row';
+        if (dupInfo) {
+          const dupBadge = document.createElement('span');
+          dupBadge.className = 'art-tag art-dup-badge';
+          dupBadge.textContent = `⚠ Posible duplicado 48h · ${dupInfo.reason}`;
+          extraRow.appendChild(dupBadge);
+        }
+        if (costInfo?.hasConfiguredCosts && costInfo.totalCost > 0) {
+          const costBadge = document.createElement('span');
+          costBadge.className = 'art-tag art-cost-pill';
+          const marginBit = costInfo.marginUsd !== null
+            ? ` · Margen ${costInfo.marginUsd >= 0 ? `+$${costInfo.marginUsd.toFixed(2)}` : `-$${Math.abs(costInfo.marginUsd).toFixed(2)}`} (${costInfo.marginPct}%)`
+            : '';
+          costBadge.textContent = `Costo ~$${costInfo.totalCost.toFixed(2)}${marginBit}`;
+          extraRow.appendChild(costBadge);
+        }
+        card.appendChild(extraRow);
+      }
+
       if (item.status === 'failed' && item.lastError) {
         const errHint = document.createElement('small');
         errHint.className = 'art-card-error';
@@ -8046,6 +8566,16 @@
 
       const btnGroup = document.createElement('div');
       btnGroup.className = 'art-card-action-btns';
+
+      if (item.status === 'printed') {
+        const notifyBtn = document.createElement('button');
+        notifyBtn.type = 'button';
+        notifyBtn.className = 'btn btn-ghost btn-sm';
+        notifyBtn.textContent = '📲 Avisar listo';
+        notifyBtn.title = 'Copiar mensaje de entrega y abrir WhatsApp si hay teléfono';
+        notifyBtn.addEventListener('click', () => void notifyArtReady(item));
+        btnGroup.appendChild(notifyBtn);
+      }
 
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
@@ -9239,7 +9769,7 @@
       snap.dirPath || '',
       allItems.length,
       (snap.notifications || []).slice(0, 12).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(','),
-      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}@${i.livePrint.etaText || ''}` : ''}:${i.printTimeForecast?.estimatedText || ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
+      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.kanbanColumn || ''}:${i.scheduledStartAt || ''}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}@${i.livePrint.etaText || ''}` : ''}:${i.printTimeForecast?.estimatedText || ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
     ].join('::');
     if (!force && viewSig === lastArtQueueRenderSig) {
       return;
@@ -9417,6 +9947,7 @@
 
     latestFilteredArtItems = filtered;
     renderArtQueueSummary(filtered);
+    renderArtProductionOps(allItems);
 
     if (activeArtViewMode === 'calendar' && typeof window.vcArtViews?.renderArtCalendarView === 'function') {
       window.vcArtViews.renderArtCalendarView(els.artQueueGrid, filtered, {
@@ -9428,7 +9959,7 @@
         onUpdateCalendarState: (patch) => {
           if (!patch || typeof patch !== 'object') return;
           if (patch.mode) {
-            artCalendarState.mode = patch.mode === 'day' ? 'day' : 'week';
+            artCalendarState.mode = ['day', 'week', 'month'].includes(patch.mode) ? patch.mode : 'week';
             try { window.localStorage.setItem('vc_art_cal_mode', artCalendarState.mode); } catch {}
           }
           if (patch.anchorDate !== undefined) artCalendarState.anchorDate = patch.anchorDate;
@@ -9438,6 +9969,24 @@
           }
           if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
         },
+        onRescheduleArt: async (item, isoStart) => {
+          if (!item?.id || !window.letopBridge?.updateArtQueueSchedule) {
+            showToast('Este arte aún no está sincronizado en Supabase para reprogramar.', 'info');
+            return;
+          }
+          const prevIso = item.scheduledStartAt || null;
+          item.scheduledStartAt = isoStart;
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+          const res = await window.letopBridge.updateArtQueueSchedule({ id: item.id, scheduledStartAt: isoStart }).catch((e) => ({ ok: false, message: e?.message }));
+          if (!res?.ok) {
+            item.scheduledStartAt = prevIso;
+            if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+            showToast(res?.message || 'No se pudo guardar el nuevo horario.', 'error');
+          } else {
+            showToast(`Reprogramado "${item.jobTitle || item.fileName}" en el calendario.`, 'success');
+          }
+        },
+        onNotifyReady: (item) => void notifyArtReady(item),
         onPreview: (item) => {
           if (item?.thumbUrl || item?.thumbDataUrl) openArtPreviewModal(item);
           else showToast('Sin miniatura disponible aún para este arte.', 'info');
@@ -9468,18 +10017,37 @@
           }
           if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
         },
-        onDropKanbanCard: (itemKey, targetColKey) => {
+        onDropKanbanCard: async (itemKey, targetColKey) => {
           if (!itemKey || !targetColKey) return;
           artKanbanState.overrides[itemKey] = targetColKey;
           persistKanbanOverrides();
-          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+          const matched = (latestArtQueueSnap?.items || []).find((it) => String(it?.id || it?.fileKey || it?.fileName || '').trim() === itemKey);
+          if (matched) matched.kanbanColumn = targetColKey;
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+          if (matched?.id && window.letopBridge?.updateArtQueueSchedule) {
+            const res = await window.letopBridge.updateArtQueueSchedule({ id: matched.id, kanbanColumn: targetColKey }).catch(() => null);
+            if (res?.ok) {
+              showToast(`Kanban sincronizado en nube (${targetColKey}).`, 'success');
+            }
+          }
         },
-        onResetKanbanOverrides: () => {
+        onResetKanbanOverrides: async () => {
+          const prevKeys = Object.keys(artKanbanState.overrides || {});
           artKanbanState.overrides = {};
           persistKanbanOverrides();
-          showToast('Orden manual del Kanban restablecido.', 'info');
-          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+          for (const it of (latestArtQueueSnap?.items || [])) {
+            const k = String(it?.id || it?.fileKey || it?.fileName || '').trim();
+            if (it?.kanbanColumn || prevKeys.includes(k)) {
+              it.kanbanColumn = '';
+              if (it?.id && window.letopBridge?.updateArtQueueSchedule) {
+                void window.letopBridge.updateArtQueueSchedule({ id: it.id, kanbanColumn: '' }).catch(() => {});
+              }
+            }
+          }
+          showToast('Orden manual del Kanban restablecido en la nube.', 'info');
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
         },
+        onNotifyReady: (item) => void notifyArtReady(item),
         onPreview: (item) => {
           if (item?.thumbUrl || item?.thumbDataUrl) openArtPreviewModal(item);
           else showToast('Sin miniatura disponible aún para este arte.', 'info');
@@ -11562,6 +12130,43 @@
     els.artQueueRefreshBtn?.addEventListener('click', () => {
       void refreshArtQueue({ scanNow: true });
     });
+    els.artOpsToggleBtn?.addEventListener('click', () => {
+      artOpsOpen = !artOpsOpen;
+      els.artOpsBody?.classList.toggle('hidden', !artOpsOpen);
+      els.artOpsToggleBtn.setAttribute('aria-expanded', String(artOpsOpen));
+      els.artOpsToggleBtn.textContent = artOpsOpen ? 'Ocultar' : 'Expandir';
+      if (artOpsOpen) {
+        void loadConsumablesStock({ forceRender: true });
+      }
+    });
+    els.artProductionOpsCard?.addEventListener('click', (ev) => {
+      const tabBtn = ev.target?.closest?.('[data-art-ops-tab]');
+      if (!tabBtn) return;
+      artOpsActiveTab = tabBtn.dataset.artOpsTab || 'nesting';
+      for (const b of els.artProductionOpsCard.querySelectorAll('[data-art-ops-tab]')) {
+        b.classList.toggle('is-active', b === tabBtn);
+      }
+      els.artOpsNestingBody?.classList.toggle('hidden', artOpsActiveTab !== 'nesting');
+      els.artOpsStockBody?.classList.toggle('hidden', artOpsActiveTab !== 'stock');
+      els.artOpsDuplicatesBody?.classList.toggle('hidden', artOpsActiveTab !== 'duplicates');
+    });
+    els.artOpsSaveMachineRateBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.upsertConsumableStock) return;
+      const rate = Math.max(0, Number(els.artOpsMachineRateInput?.value || 0));
+      els.artOpsSaveMachineRateBtn.disabled = true;
+      try {
+        const res = await window.letopBridge.upsertConsumableStock({ machineHourlyCost: rate });
+        if (res?.ok) {
+          machineHourlyCost = Number(res.machineHourlyCost || rate);
+          showToast(`Tarifa máquina guardada ($${machineHourlyCost.toFixed(2)}/h).`, 'success');
+          if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+        } else {
+          showToast(res?.message || 'Error guardando tarifa.', 'error');
+        }
+      } finally {
+        els.artOpsSaveMachineRateBtn.disabled = false;
+      }
+    });
     els.artQueueWorkerToggle?.addEventListener('change', async () => {
       const enabled = Boolean(els.artQueueWorkerToggle.checked);
       const res = await window.letopBridge.saveArtQueueConfig({ artQueueWorkerEnabled: enabled });
@@ -12274,6 +12879,26 @@
     });
     els.fleetTowerRefreshBtn?.addEventListener('click', () => {
       void refreshFleetTower();
+    });
+    els.fleetMassUpdateBtn?.addEventListener('click', async () => {
+      if (!window.letopBridge?.triggerFleetMassUpdate) return;
+      els.fleetMassUpdateBtn.disabled = true;
+      const origTxt = els.fleetMassUpdateBtn.textContent;
+      els.fleetMassUpdateBtn.textContent = 'Actualizando flota…';
+      try {
+        const res = await window.letopBridge.triggerFleetMassUpdate({});
+        showToast(res?.message || (res?.ok ? 'Órdenes de actualización enviadas.' : 'Error actualizando flota.'), res?.ok ? 'success' : 'error');
+      } finally {
+        els.fleetMassUpdateBtn.disabled = false;
+        els.fleetMassUpdateBtn.textContent = origTxt;
+      }
+    });
+    els.fleetVideoWallToggleBtn?.addEventListener('click', () => {
+      if (videoWallActive) stopVideoWall();
+      else startVideoWall();
+    });
+    els.fleetVideoWallRefreshBtn?.addEventListener('click', () => {
+      void captureVideoWallBatch();
     });
     els.toggleGatewayBtn?.addEventListener('click', async () => {
       if (!window.letopBridge?.toggleRemoteGateway) return;

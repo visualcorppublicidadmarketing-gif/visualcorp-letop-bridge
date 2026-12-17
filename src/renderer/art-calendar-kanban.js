@@ -10,7 +10,9 @@
   'use strict';
 
   const DAY_NAMES_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const DAY_NAMES_MON = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const MONTH_NAMES_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const MONTH_NAMES_FULL = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -36,6 +38,42 @@
     const d = parseDateKeyLocal(dateKey);
     d.setDate(d.getDate() + Number(deltaDays || 0));
     return toLocalDateKey(d);
+  }
+
+  function shiftMonthDateKey(anchorDateKey, deltaMonths) {
+    const base = parseDateKeyLocal(anchorDateKey);
+    const targetMonth = base.getMonth() + Number(deltaMonths || 0);
+    const first = new Date(base.getFullYear(), targetMonth, 1);
+    const maxDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    first.setDate(Math.min(base.getDate(), maxDay));
+    return toLocalDateKey(first);
+  }
+
+  function buildMonthDates(anchorDateKey) {
+    const base = parseDateKeyLocal(anchorDateKey);
+    const year = base.getFullYear();
+    const month = base.getMonth();
+    const firstOfMonth = new Date(year, month, 1);
+    const lastOfMonth = new Date(year, month + 1, 0);
+    const startOffset = firstOfMonth.getDay() === 0 ? 6 : firstOfMonth.getDay() - 1;
+    const totalNeeded = startOffset + lastOfMonth.getDate();
+    const cellCount = totalNeeded > 35 ? 42 : 35;
+    const gridStart = new Date(year, month, 1 - startOffset);
+    const todayKey = toLocalDateKey(new Date());
+    const out = [];
+    for (let i = 0; i < cellCount; i += 1) {
+      const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+      const key = toLocalDateKey(d);
+      out.push({
+        dateKey: key,
+        dayNum: d.getDate(),
+        monthShort: MONTH_NAMES_SHORT[d.getMonth()],
+        year: d.getFullYear(),
+        isCurrentMonth: d.getMonth() === month && d.getFullYear() === year,
+        isToday: key === todayKey,
+      });
+    }
+    return out;
   }
 
   function buildWeekDates(anchorDateKey) {
@@ -178,7 +216,16 @@
     let isOverduePinned = false;
     let timeOrigin = 'arrival';
 
-    if (timeAxis === 'printed') {
+    const scheduledDate = item?.scheduledStartAt ? new Date(item.scheduledStartAt) : null;
+    const hasValidScheduled = Boolean(scheduledDate && !Number.isNaN(scheduledDate.getTime()));
+
+    if (hasValidScheduled && (timeAxis !== 'printed' || item?.status !== 'printed')) {
+      dateKey = toLocalDateKey(scheduledDate) || detectedKey;
+      startMin = scheduledDate.getHours() * 60 + scheduledDate.getMinutes();
+      allDay = false;
+      isOverduePinned = false;
+      timeOrigin = 'scheduled';
+    } else if (timeAxis === 'printed') {
       if (item?.status === 'printed' && printedDate && !Number.isNaN(printedDate.getTime())) {
         dateKey = printedKey;
         startMin = printedDate.getHours() * 60 + printedDate.getMinutes();
@@ -294,7 +341,7 @@
 
       for (const item of list) {
         const ik = resolveItemKey(item);
-        const forced = ik && localOverrides && localOverrides[ik];
+        const forced = (ik && localOverrides && localOverrides[ik]) || item?.kanbanColumn || '';
         let colKey = 'pending';
         if (forced && byKey.has(forced)) {
           colKey = forced;
@@ -361,6 +408,9 @@
     const row = document.createElement('div');
     row.className = 'art-mini-actions';
     const actions = [
+      ...(item?.status === 'printed' && typeof ctx.onNotifyReady === 'function'
+        ? [{ label: '📲 Avisar', title: 'Notificar cliente / asesor por WhatsApp o copiar mensaje', fn: ctx.onNotifyReady, cls: 'btn btn-ghost btn-xs' }]
+        : []),
       { label: 'Abrir', title: 'Abrir archivo / carpeta', fn: ctx.onOpen, cls: 'btn btn-ghost btn-xs' },
       { label: 'Renombrar', title: 'Renombrar archivo', fn: ctx.onRename, cls: 'btn btn-ghost btn-xs' },
       { label: 'Eliminar', title: 'Eliminar archivo', fn: ctx.onDelete, cls: 'btn btn-danger-outline btn-xs' },
@@ -384,7 +434,7 @@
     if (!container) return;
     const todayKey = ctx.todayKey || toLocalDateKey(new Date());
     const calState = ctx.calendarState || { mode: 'week', anchorDate: todayKey, timeAxis: 'smart' };
-    const mode = calState.mode === 'day' ? 'day' : 'week';
+    const mode = ['day', 'week', 'month'].includes(calState.mode) ? calState.mode : 'week';
     const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(String(calState.anchorDate || ''))
       ? calState.anchorDate
       : todayKey;
@@ -406,7 +456,7 @@
           label: `${DAY_NAMES_SHORT[d.getDay()]} ${d.getDate()} ${MONTH_NAMES_SHORT[d.getMonth()]}`,
         }];
       })()
-      : buildWeekDates(anchorDate);
+      : (mode === 'month' ? buildMonthDates(anchorDate) : buildWeekDates(anchorDate));
 
     const visibleKeys = new Set(visibleDays.map((d) => d.dateKey));
     const resolvedAll = (Array.isArray(items) ? items : []).map((it) => resolveArtCalendarEvent(it, { timeAxis, todayKey }));
@@ -428,18 +478,6 @@
         visibleItemsFlat.push(ev.item);
       }
     }
-
-    // Dynamic hour bounds covering at least 07:00..21:00 and expanding for edge jobs
-    let minHour = 7;
-    let maxHour = 21;
-    for (const dayEvents of gridEventsByDay.values()) {
-      for (const ev of dayEvents) {
-        minHour = Math.min(minHour, Math.floor(ev.startMin / 60));
-        maxHour = Math.max(maxHour, Math.min(24, Math.ceil(ev.endMin / 60)));
-      }
-    }
-    const pxPerHour = 64;
-    const totalGridHeight = (maxHour - minHour) * pxPerHour;
 
     const shell = document.createElement('div');
     shell.className = 'art-cal-shell';
@@ -463,18 +501,24 @@
     prevBtn.type = 'button';
     prevBtn.className = 'btn btn-ghost btn-sm';
     prevBtn.textContent = '◀';
-    prevBtn.title = mode === 'day' ? 'Día anterior' : 'Semana anterior';
+    prevBtn.title = mode === 'day' ? 'Día anterior' : (mode === 'month' ? 'Mes anterior' : 'Semana anterior');
     prevBtn.addEventListener('click', () => {
-      ctx.onUpdateCalendarState?.({ anchorDate: addDaysDateKey(anchorDate, mode === 'day' ? -1 : -7) });
+      const nextAnchor = mode === 'month'
+        ? shiftMonthDateKey(anchorDate, -1)
+        : addDaysDateKey(anchorDate, mode === 'day' ? -1 : -7);
+      ctx.onUpdateCalendarState?.({ anchorDate: nextAnchor });
     });
 
     const nextBtn = document.createElement('button');
     nextBtn.type = 'button';
     nextBtn.className = 'btn btn-ghost btn-sm';
     nextBtn.textContent = '▶';
-    nextBtn.title = mode === 'day' ? 'Día siguiente' : 'Semana siguiente';
+    nextBtn.title = mode === 'day' ? 'Día siguiente' : (mode === 'month' ? 'Mes siguiente' : 'Semana siguiente');
     nextBtn.addEventListener('click', () => {
-      ctx.onUpdateCalendarState?.({ anchorDate: addDaysDateKey(anchorDate, mode === 'day' ? 1 : 7) });
+      const nextAnchor = mode === 'month'
+        ? shiftMonthDateKey(anchorDate, 1)
+        : addDaysDateKey(anchorDate, mode === 'day' ? 1 : 7);
+      ctx.onUpdateCalendarState?.({ anchorDate: nextAnchor });
     });
 
     const rangeLabel = document.createElement('strong');
@@ -482,6 +526,9 @@
     if (mode === 'day') {
       const d = visibleDays[0];
       rangeLabel.textContent = `${d.label} ${d.year}`;
+    } else if (mode === 'month') {
+      const anchorObj = parseDateKeyLocal(anchorDate);
+      rangeLabel.textContent = `${MONTH_NAMES_FULL[anchorObj.getMonth()]} ${anchorObj.getFullYear()}`;
     } else {
       const first = visibleDays[0];
       const last = visibleDays[visibleDays.length - 1];
@@ -494,7 +541,7 @@
 
     const modeTabs = document.createElement('div');
     modeTabs.className = 'daily-period-tabs';
-    for (const [mVal, mLbl] of [['day', 'Vista Diaria'], ['week', 'Vista Semanal']]) {
+    for (const [mVal, mLbl] of [['day', 'Vista Diaria'], ['week', 'Vista Semanal'], ['month', 'Vista Mensual']]) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = `daily-period-btn${mode === mVal ? ' is-active' : ''}`;
@@ -535,7 +582,7 @@
     sumTitle.className = 'pill pill-cyan';
     const durBit = formatDurationShort(periodSum.forecastSec);
     const inkBit = periodSum.inkMl > 0 ? ` · 💧~${periodSum.inkMl.toFixed(0)}ml` : '';
-    sumTitle.textContent = `${mode === 'day' ? 'Día visible' : 'Semana visible'}: ${periodSum.count} trab. · ${periodSum.copies}V · ${periodSum.sqm.toFixed(2)} m²${durBit ? ` · ${durBit}` : ''}${inkBit}`;
+    sumTitle.textContent = `${mode === 'day' ? 'Día visible' : (mode === 'month' ? 'Mes visible' : 'Semana visible')}: ${periodSum.count} trab. · ${periodSum.copies}V · ${periodSum.sqm.toFixed(2)} m²${durBit ? ` · ${durBit}` : ''}${inkBit}`;
     sumBar.appendChild(sumTitle);
     for (const mat of periodSum.materials.slice(0, 6)) {
       const chip = document.createElement('span');
@@ -545,7 +592,122 @@
     }
     shell.appendChild(sumBar);
 
-    // 3. Calendar Grid Container (Sticky day headers + Overdue/All-Day tray + Hourly Columns)
+    // 3. Monthly Grid View
+    if (mode === 'month') {
+      const monthWrap = document.createElement('div');
+      monthWrap.className = 'art-cal-month-wrap';
+
+      const dowHeader = document.createElement('div');
+      dowHeader.className = 'art-cal-month-dow-row';
+      for (const dName of DAY_NAMES_MON) {
+        const dCell = document.createElement('div');
+        dCell.className = 'art-cal-month-dow';
+        dCell.textContent = dName;
+        dowHeader.appendChild(dCell);
+      }
+      monthWrap.appendChild(dowHeader);
+
+      const monthGrid = document.createElement('div');
+      monthGrid.className = 'art-cal-month-grid';
+
+      for (const cell of visibleDays) {
+        const dayEvs = [
+          ...(gridEventsByDay.get(cell.dateKey) || []),
+          ...(allDayEventsByDay.get(cell.dateKey) || []),
+        ].sort((a, b) => a.startMin - b.startMin);
+        const daySum = summarizeArtBucket(dayEvs.map((e) => e.item), getInkEst);
+
+        const cellEl = document.createElement('div');
+        cellEl.className = `art-cal-month-cell${cell.isCurrentMonth ? '' : ' is-outside'}${cell.isToday ? ' is-today' : ''}`;
+
+        const headBtn = document.createElement('button');
+        headBtn.type = 'button';
+        headBtn.className = 'art-cal-month-cell-head';
+        headBtn.title = `Ver día ${cell.dayNum} ${cell.monthShort}`;
+        headBtn.addEventListener('click', () => {
+          ctx.onUpdateCalendarState?.({ mode: 'day', anchorDate: cell.dateKey });
+        });
+
+        const numEl = document.createElement('span');
+        numEl.className = 'art-cal-month-daynum';
+        numEl.textContent = cell.dayNum === 1 ? `${cell.dayNum} ${cell.monthShort}` : String(cell.dayNum);
+        headBtn.appendChild(numEl);
+
+        if (daySum.count > 0) {
+          const badgeEl = document.createElement('span');
+          badgeEl.className = 'art-cal-month-sqm';
+          badgeEl.textContent = `${daySum.count} · ${daySum.sqm.toFixed(1)} m²`;
+          headBtn.appendChild(badgeEl);
+        }
+        cellEl.appendChild(headBtn);
+
+        const chipsWrap = document.createElement('div');
+        chipsWrap.className = 'art-cal-month-chips';
+        const maxShow = 3;
+        for (const ev of dayEvs.slice(0, maxShow)) {
+          const item = ev.item;
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = `art-cal-month-chip${item.status === 'printed' ? ' is-printed' : ''}${item.isUrgent && item.status !== 'printed' ? ' is-urgent' : ''}${item.livePrint && item.status !== 'printed' ? ' is-printing' : ''}`;
+          chip.style.borderLeftColor = getMatColor(item.materialCode);
+          chip.title = `${item.fileName} (${formatMinutesHHMM(ev.startMin)})`;
+          chip.addEventListener('click', () => ctx.onPreview?.(item));
+
+          const timeTag = document.createElement('span');
+          timeTag.className = 'art-cal-month-chip-time';
+          timeTag.textContent = item.livePrint && item.status !== 'printed'
+            ? `${Number(item.livePrint.progressPercent || 0).toFixed(0)}%`
+            : formatMinutesHHMM(ev.startMin);
+
+          const titleSpan = document.createElement('span');
+          titleSpan.className = 'art-cal-month-chip-title';
+          titleSpan.textContent = item.jobTitle || item.fileName;
+
+          chip.append(timeTag, titleSpan);
+          chipsWrap.appendChild(chip);
+        }
+
+        if (dayEvs.length > maxShow) {
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'art-cal-month-more';
+          moreBtn.textContent = `+${dayEvs.length - maxShow} más`;
+          moreBtn.addEventListener('click', () => {
+            ctx.onUpdateCalendarState?.({ mode: 'day', anchorDate: cell.dateKey });
+          });
+          chipsWrap.appendChild(moreBtn);
+        }
+
+        cellEl.appendChild(chipsWrap);
+        monthGrid.appendChild(cellEl);
+      }
+
+      monthWrap.appendChild(monthGrid);
+      shell.appendChild(monthWrap);
+
+      if (!visibleItemsFlat.length) {
+        const hint = document.createElement('div');
+        hint.className = 'empty-box';
+        hint.textContent = 'No hay artes programados o registrados en este mes.';
+        shell.appendChild(hint);
+      }
+      container.replaceChildren(shell);
+      return;
+    }
+
+    // Dynamic hour bounds covering at least 07:00..21:00 and expanding for edge jobs
+    let minHour = 7;
+    let maxHour = 21;
+    for (const dayEvents of gridEventsByDay.values()) {
+      for (const ev of dayEvents) {
+        minHour = Math.min(minHour, Math.floor(ev.startMin / 60));
+        maxHour = Math.max(maxHour, Math.min(24, Math.ceil(ev.endMin / 60)));
+      }
+    }
+    const pxPerHour = 64;
+    const totalGridHeight = (maxHour - minHour) * pxPerHour;
+
+    // 3b. Day / Week Grid Container (Sticky day headers + Overdue/All-Day tray + Hourly Columns)
     const gridWrap = document.createElement('div');
     gridWrap.className = `art-cal-grid-wrap${mode === 'day' ? ' is-day-mode' : ' is-week-mode'}`;
 
@@ -666,6 +828,12 @@
 
     const now = new Date();
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    let draggedCalItem = null;
+    const itemsByKey = new Map();
+    for (const it of (Array.isArray(items) ? items : [])) {
+      const ik = resolveItemKey(it);
+      if (ik) itemsByKey.set(ik, it);
+    }
 
     for (const day of visibleDays) {
       const col = document.createElement('div');
@@ -676,6 +844,28 @@
         const line = document.createElement('div');
         line.className = 'art-cal-hour-slot';
         line.style.height = `${pxPerHour}px`;
+        line.dataset.dateKey = day.dateKey;
+        line.dataset.hour = String(h);
+        if (typeof ctx.onRescheduleArt === 'function') {
+          line.addEventListener('dragover', (ev) => {
+            ev.preventDefault();
+            line.classList.add('is-drop-target');
+          });
+          line.addEventListener('dragleave', () => {
+            line.classList.remove('is-drop-target');
+          });
+          line.addEventListener('drop', (ev) => {
+            ev.preventDefault();
+            line.classList.remove('is-drop-target');
+            const keyFromTransfer = ev.dataTransfer?.getData('text/plain') || '';
+            const droppedItem = (keyFromTransfer && itemsByKey.get(keyFromTransfer)) || draggedCalItem;
+            draggedCalItem = null;
+            if (!droppedItem) return;
+            const dLocal = parseDateKeyLocal(day.dateKey);
+            dLocal.setHours(h, 0, 0, 0);
+            ctx.onRescheduleArt(droppedItem, dLocal.toISOString());
+          });
+        }
         col.appendChild(line);
       }
 
@@ -705,7 +895,25 @@
         block.style.left = `calc(${leftPct.toFixed(2)}% + 2px)`;
         block.style.width = `calc(${colPct.toFixed(2)}% - 4px)`;
         block.style.borderLeftColor = getMatColor(item.materialCode);
-        block.title = `${item.fileName}\nClic para vista previa`;
+        block.title = `${item.fileName}\nClic para vista previa · Arrastra para reprogramar`;
+        const ik = resolveItemKey(item);
+        if (typeof ctx.onRescheduleArt === 'function' && ik) {
+          block.draggable = true;
+          block.addEventListener('dragstart', (dragEv) => {
+            draggedCalItem = item;
+            block.classList.add('is-dragging');
+            if (dragEv.dataTransfer) {
+              dragEv.dataTransfer.effectAllowed = 'move';
+              dragEv.dataTransfer.setData('text/plain', ik);
+            }
+          });
+          block.addEventListener('dragend', () => {
+            block.classList.remove('is-dragging');
+            for (const sl of bodyGrid.querySelectorAll('.art-cal-hour-slot.is-drop-target')) {
+              sl.classList.remove('is-drop-target');
+            }
+          });
+        }
         block.addEventListener('click', () => ctx.onPreview?.(item));
 
         const evHead = document.createElement('div');
@@ -1015,7 +1223,9 @@
   return {
     toLocalDateKey,
     addDaysDateKey,
+    shiftMonthDateKey,
     buildWeekDates,
+    buildMonthDates,
     parseDeliveryHourMinutes,
     formatMinutesHHMM,
     summarizeArtBucket,

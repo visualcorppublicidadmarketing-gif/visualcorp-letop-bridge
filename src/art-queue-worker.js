@@ -1148,6 +1148,7 @@ function createArtQueueService({
   appendLog = () => {},
   onQueueUpdated = () => {},
   onArtNotifications = () => {},
+  onArtMarkedPrinted = () => {},
 }) {
   const FOREGROUND_POLL_MS = 30000;
   const BACKGROUND_POLL_MS = 60000;
@@ -1293,7 +1294,7 @@ function createArtQueueService({
     const notifs = Array.isArray(snap.notifications) ? snap.notifications : [];
     const itemsSig = items
       .slice(0, 180)
-      .map((i) => `${i.id || i.fileKey}:${i.status}:${i.thumbPath || ''}:${i.printedFolder || ''}:${i.updatedAt || i.detectedAt || ''}`)
+      .map((i) => `${i.id || i.fileKey}:${i.status}:${i.kanbanColumn || ''}:${i.scheduledStartAt || ''}:${i.thumbPath || ''}:${i.printedFolder || ''}:${i.updatedAt || i.detectedAt || ''}`)
       .join('|');
     const notifSig = notifs
       .slice(0, 20)
@@ -1858,6 +1859,22 @@ function createArtQueueService({
               })
               .eq('id', row.id);
 
+            try {
+              await onArtMarkedPrinted({
+                id: row.id,
+                fileKey: row.file_key,
+                fileName: row.file_name,
+                materialCode: row.material_code,
+                totalSqm: row.total_sqm !== null ? Number(row.total_sqm) : null,
+                widthCm: row.width_cm !== null ? Number(row.width_cm) : null,
+                heightCm: row.height_cm !== null ? Number(row.height_cm) : null,
+                copies: Number(row.copies || 1),
+                tiffMeta: row.tiff_meta || {},
+              });
+            } catch {
+              // Non-fatal stock ledger deduction
+            }
+
             if (!row.printed_notified_at) {
               await safeNotifyEvent(sb, row.id, 'art_printed');
             }
@@ -2249,6 +2266,8 @@ function createArtQueueService({
         waitingLabel: aging.waitingLabel,
         agingLevel: aging.agingLevel,
         tiffMeta: row.tiff_meta || {},
+        kanbanColumn: row.kanban_column || '',
+        scheduledStartAt: row.scheduled_start_at || null,
         status: row.status,
         lastError: row.last_error || '',
         thumbPath: row.thumb_path || '',

@@ -1535,3 +1535,132 @@ test('v2.41.0 Art Queue Google-style Calendar (Daily/Weekly overlap layout) & Ka
   assert.match(cssSrc, /\.art-cal-grid-wrap/);
   assert.match(cssSrc, /\.art-kanban-board/);
 });
+
+test('v2.42.0 Producción Inteligente, Calendario Mensual/DragDrop, Kanban Cloud Sync, Video Wall y Costos', () => {
+  const {
+    computeRollNestingPlan,
+    detectPotentialDuplicates,
+    computeJobProductionCost,
+    buildWhatsAppReadyUrl,
+  } = require('../src/production-intelligence.js');
+  const {
+    buildMonthDates,
+    shiftMonthDateKey,
+    resolveArtCalendarEvent,
+    buildKanbanColumns,
+  } = require('../src/renderer/art-calendar-kanban.js');
+
+  // 1. Roll & Nesting calculator (efficiency, linear meters, oversized piece detection)
+  const plans = computeRollNestingPlan([
+    { id: 'a1', materialCode: 'VN', widthCm: 100, heightCm: 100, copies: 2, status: 'pending', jobTitle: 'Sticker A' },
+    { id: 'a2', materialCode: 'VN', widthCm: 190, heightCm: 200, copies: 1, status: 'pending', jobTitle: 'Gigante' },
+    { id: 'a3', materialCode: 'VN', widthCm: 100, heightCm: 100, copies: 1, status: 'printed', jobTitle: 'Ya impreso' },
+  ], { rollWidthsByMaterial: { VN: 152 } });
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].rollWidthCm, 152);
+  assert.equal(plans[0].oversizedItems.length, 1);
+  assert.equal(plans[0].oversizedItems[0].jobTitle, 'Gigante');
+  assert.ok(plans[0].linearMeters > 0);
+  assert.ok(plans[0].efficiencyPct > 0 && plans[0].efficiencyPct <= 100);
+
+  // 2. 48h Duplicate Detector
+  const nowIso = new Date().toISOString();
+  const prevIso = new Date(Date.now() - 6 * 3600_000).toISOString();
+  const dupRes = detectPotentialDuplicates([
+    { id: 'd1', jobTitle: 'Promocion Navidad Dusal', materialCode: 'EC', widthCm: 400, heightCm: 250, status: 'printed', printedAt: prevIso },
+    { id: 'd2', jobTitle: 'Promocion Navidad Dusal', materialCode: 'EC', widthCm: 400, heightCm: 250, status: 'pending', detectedAt: nowIso },
+    { id: 'd3', jobTitle: 'Banner Distinto', materialCode: 'VN', widthCm: 100, heightCm: 100, status: 'pending', detectedAt: nowIso },
+  ]);
+  assert.equal(dupRes.alerts.length, 1);
+  assert.ok(dupRes.byItemKey.d2);
+  assert.equal(dupRes.byItemKey.d2.previousWasPrinted, true);
+  assert.equal(dupRes.byItemKey.d3, undefined);
+
+  // 3. Production cost stays $0 neutral until configured, and computes margin when configured
+  const unconfiguredCost = computeJobProductionCost(
+    { materialCode: 'EC', totalSqm: 4, saleTotal: 40, tiffMeta: { inkEstimate: { channelsMl: { c: 10, m: 10, y: 10, k: 10 } } } },
+    { stockMap: { EC: { unitCost: 0 }, INK_C: { unitCost: 0 } }, machineHourlyCost: 0 }
+  );
+  assert.equal(unconfiguredCost.hasConfiguredCosts, false);
+  assert.equal(unconfiguredCost.totalCost, 0);
+  assert.equal(unconfiguredCost.marginUsd, null);
+
+  const configuredCost = computeJobProductionCost(
+    {
+      materialCode: 'EC',
+      totalSqm: 4,
+      saleTotal: 50,
+      actualPrintDuration: { elapsedSeconds: 1800 },
+      tiffMeta: { inkEstimate: { channelsMl: { c: 10, m: 5, y: 5, k: 2 } } },
+    },
+    {
+      stockMap: {
+        EC: { unitCost: 3.5 },
+        INK_C: { unitCost: 0.1 },
+        INK_M: { unitCost: 0.1 },
+        INK_Y: { unitCost: 0.1 },
+        INK_K: { unitCost: 0.1 },
+      },
+      machineHourlyCost: 8,
+    }
+  );
+  assert.equal(configuredCost.hasConfiguredCosts, true);
+  assert.equal(configuredCost.materialCost, 14);
+  assert.equal(configuredCost.inkCost, 2.2);
+  assert.equal(configuredCost.machineCost, 4);
+  assert.equal(configuredCost.totalCost, 20.2);
+  assert.equal(configuredCost.marginUsd, 29.8);
+
+  // 4. WhatsApp 1-click ready URL normalization
+  const waOk = buildWhatsAppReadyUrl({ jobTitle: 'Lona Dusal', customerPhone: '0991234567', orderCode: '1042' });
+  assert.equal(waOk.hasPhone, true);
+  assert.ok(waOk.waUrl.startsWith('https://wa.me/593991234567?text='));
+  const waNoPhone = buildWhatsAppReadyUrl({ jobTitle: 'Vinil Sin Tel' });
+  assert.equal(waNoPhone.hasPhone, false);
+  assert.ok(waNoPhone.message.includes('Vinil Sin Tel'));
+
+  // 5. Month Calendar + scheduledStartAt priority + Cloud Kanban column
+  const monthCells = buildMonthDates('2026-12-17');
+  assert.ok(monthCells.length === 35 || monthCells.length === 42);
+  assert.equal(shiftMonthDateKey('2026-12-17', 1), '2027-01-17');
+  const schedLocal = new Date(2026, 11, 20, 14, 0, 0);
+  const schedEv = resolveArtCalendarEvent({
+    id: 's1',
+    status: 'pending',
+    queueDate: '2026-12-17',
+    detectedAt: '2026-12-17T08:00:00.000Z',
+    scheduledStartAt: schedLocal.toISOString(),
+  }, { timeAxis: 'smart', todayKey: '2026-12-17' });
+  assert.equal(schedEv.dateKey, '2026-12-20');
+  assert.equal(schedEv.startMin, 14 * 60);
+  assert.equal(schedEv.timeOrigin, 'scheduled');
+
+  const kbCloud = buildKanbanColumns([
+    { id: 'k1', status: 'pending', kanbanColumn: 'urgent', totalSqm: 2 },
+  ], { groupBy: 'status' });
+  assert.equal(kbCloud.find((c) => c.key === 'urgent').summary.count, 1);
+
+  // 6. IPC & UI Wiring checks
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+
+  for (const ch of [
+    'bridge:update-art-queue-schedule',
+    'bridge:get-consumables-stock',
+    'bridge:upsert-consumable-stock',
+    'bridge:trigger-fleet-mass-update',
+  ]) {
+    assert.ok(mainSrc.includes(ch), `main.js debe registrar ${ch}`);
+    assert.ok(preloadSrc.includes(ch), `preload.js debe invocar ${ch}`);
+  }
+  assert.match(htmlSrc, /production-intelligence\.js/);
+  assert.match(htmlSrc, /id="artProductionOpsCard"/);
+  assert.match(htmlSrc, /id="fleetVideoWallCard"/);
+  assert.match(htmlSrc, /id="fleetMassUpdateBtn"/);
+  assert.match(appSrc, /captureVideoWallBatch/);
+  assert.match(cssSrc, /\.art-cal-month-grid/);
+  assert.match(cssSrc, /\.fleet-videowall-grid/);
+});
