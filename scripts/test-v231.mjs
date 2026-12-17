@@ -1257,3 +1257,68 @@ test('v2.37.0 live print indicator in Art Queue, fleet print-time hydration & CM
   assert.match(appSrc, /buildArtLivePrintBox/);
   assert.match(appSrc, /estimateInkFromLoadedImg/);
 });
+
+test('v2.38.0 deterministic PC order, daily/weekly report exporter (loadFile, totals, tags, m2) & UI controls', () => {
+  const sampleDaily = [
+    {
+      timeText: '17/12, 09:10',
+      sourceText: 'Diseño: Jonathan',
+      jobText: 'ec dusal 400x250',
+      sizeText: '400×250 cm',
+      copies: 2,
+      totalSqm: 20,
+      materialCode: 'EC',
+      materialText: 'EC',
+      tags: ['Asesor: Marketing', 'Ojales'],
+      statusText: 'Impreso',
+      thumbDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    },
+  ];
+  const dailyHtml = buildDailyReportHtml({
+    reportMode: 'daily',
+    includeThumbs: true,
+    items: sampleDaily,
+  });
+  assert.match(dailyHtml, /TOTALES/);
+  assert.match(dailyHtml, /20\.00 m²/);
+  assert.match(dailyHtml, /Asesor: Marketing/);
+  assert.match(dailyHtml, /Material impreso \(m² por tipo de sustrato\)/);
+  assert.match(dailyHtml, /<img class="thumb-img"/);
+
+  const weeklyHtml = buildDailyReportHtml({
+    reportMode: 'weekly',
+    weeklySummary: {
+      rangeLabel: 'Lun 11/12 → Jue 17/12 (Hoy)',
+      totalJobs: 18,
+      printedCount: 15,
+      pendingCount: 3,
+      totalCopies: 32,
+      totalSqm: 84.5,
+      days: [
+        { dateKey: '2026-12-17', label: 'Jue 17/12 (Hoy)', totalJobs: 5, printedCount: 5, pendingCount: 0, totalCopies: 9, totalSqm: 24.5 },
+      ],
+      materials: [{ code: 'EC', count: 10, copies: 20, sqm: 60.0, pct: 71.0 }],
+      advisors: [{ name: 'Karla', count: 10, sqm: 50 }],
+      designers: [{ name: 'Jonathan', count: 12, sqm: 65 }],
+    },
+  });
+  assert.match(weeklyHtml, /Resumen por día de la semana/);
+  assert.match(weeklyHtml, /TOTAL SEMANA/);
+  assert.match(weeklyHtml, /84\.50 m²/);
+  assert.match(weeklyHtml, /No aplica \(Resumen general\)/);
+  assert.doesNotMatch(weeklyHtml, /ec dusal 400x250/);
+
+  const exporterSrc = fs.readFileSync(path.join(ROOT, 'src', 'report-exporter.js'), 'utf8');
+  assert.match(exporterSrc, /win\.loadFile\(tmpHtmlPath\)/);
+  assert.doesNotMatch(exporterSrc, /data:text\/html/);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /printers\.sort\(/);
+  assert.match(mainSrc, /nodes\.sort\(/);
+  assert.match(mainSrc, /buildWeekDaysCatalog/);
+
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'index.html'), 'utf8');
+  assert.match(htmlSrc, /dailyPrintDateSelect/);
+  assert.match(htmlSrc, /dailyPrintTotalsFoot/);
+  assert.match(htmlSrc, /dailyPrintWeeklyPanel/);
+});

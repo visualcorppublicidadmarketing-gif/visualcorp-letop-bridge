@@ -334,9 +334,26 @@
             </div>
           </div>
           <div class="glass-card">
-            <div class="card-head"><div><h2>Historial local de hoy</h2><p class="card-desc">Registros observados, sin confirmación de impresión completada.</p></div></div>
+            <div class="card-head">
+              <div>
+                <h2>Historial de Impresión y Producción</h2>
+                <p class="card-desc">Elige cualquier día de la semana (en orden de impresión con totales y m² por material) o el Resumen General Semanal.</p>
+              </div>
+              <div class="daily-print-controls">
+                <select id="dailyPrintDateSelect" class="input select-input input-compact" aria-label="Elegir día o resumen semanal">
+                  <option value="today">Hoy (cargando…)</option>
+                  <option value="week">Resumen Semanal (Solo datos generales)</option>
+                </select>
+                <label class="toggle-inline" title="Mostrar únicamente trabajos confirmados como impresos">
+                  <input id="dailyPrintOnlyPrinted" type="checkbox" checked />
+                  <span>Solo impresos</span>
+                </label>
+              </div>
+            </div>
+            <div id="dailyPrintMaterialSummary" class="art-summary-mats"></div>
             <p id="dailyPrintMessage" class="card-desc" role="status" aria-live="polite">Cargando historial…</p>
-            <div class="table-wrap"><table class="audit-table daily-print-table"><thead><tr><th scope="col">Última observación</th><th scope="col">Impresora</th><th scope="col">Archivo observado</th><th scope="col">Progreso</th><th scope="col">Confirmación</th></tr></thead><tbody id="dailyPrintRows"></tbody></table></div>
+            <div id="dailyPrintWeeklyPanel" class="daily-weekly-panel hidden"></div>
+            <div id="dailyPrintTableWrap" class="table-wrap"><table class="audit-table daily-print-table"><thead><tr><th scope="col">#</th><th scope="col">Vista</th><th scope="col">Hora</th><th scope="col">Trabajo y Tags</th><th scope="col">Material</th><th scope="col">Medidas</th><th scope="col">m²</th><th scope="col">Estado</th></tr></thead><tbody id="dailyPrintRows"></tbody><tfoot id="dailyPrintTotalsFoot"></tfoot></table></div>
           </div>
 
           <div id="ripCriticalAlertsBanner" class="alert-banner alert-danger hidden" role="alert">

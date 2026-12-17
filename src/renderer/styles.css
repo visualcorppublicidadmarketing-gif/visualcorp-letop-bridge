@@ -4856,3 +4856,55 @@ code {
   word-break: break-word;
   color: var(--ink);
 }
+
+.daily-print-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.daily-print-thumb {
+  width: 48px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--glass-border);
+  background: #060913;
+  display: block;
+}
+
+.daily-print-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.daily-print-totals-row td {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-weight: 700;
+  border-top: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.daily-weekly-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.daily-weekly-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1020px) {
+  .daily-weekly-grid {
+    grid-template-columns: 1fr;
+  }
+}

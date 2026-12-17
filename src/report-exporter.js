@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 function escapeHtml(value) {
@@ -34,20 +35,28 @@ function resolveLocalThumbDataUrl(item) {
     return item.thumbDataUrl;
   }
   const rawPath = String(item.thumbPath || '').trim();
-  if (!rawPath) return '';
-  try {
-    if (!fs.existsSync(rawPath)) return '';
-    const stat = fs.statSync(rawPath);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > 400_000) return '';
-    const ext = path.extname(rawPath).toLowerCase();
-    const mime = ext === '.png'
-      ? 'image/png'
-      : (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/webp');
-    const b64 = fs.readFileSync(rawPath).toString('base64');
-    return `data:${mime};base64,${b64}`;
-  } catch {
-    return '';
+  if (rawPath) {
+    try {
+      if (fs.existsSync(rawPath)) {
+        const stat = fs.statSync(rawPath);
+        if (stat.isFile() && stat.size > 0 && stat.size <= 400_000) {
+          const ext = path.extname(rawPath).toLowerCase();
+          const mime = ext === '.png'
+            ? 'image/png'
+            : (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/webp');
+          const b64 = fs.readFileSync(rawPath).toString('base64');
+          return `data:${mime};base64,${b64}`;
+        }
+      }
+    } catch {
+      // Fallback to thumbUrl if local file read fails
+    }
   }
+  const remoteUrl = String(item.thumbUrl || '').trim();
+  if (/^https?:\/\//i.test(remoteUrl)) {
+    return remoteUrl;
+  }
+  return '';
 }
 
 function summarizeReportItems(items = []) {
@@ -82,55 +91,199 @@ function summarizeReportItems(items = []) {
 }
 
 function buildDailyReportHtml(payload = {}) {
+  const reportMode = payload.reportMode === 'weekly' ? 'weekly' : 'daily';
   const items = Array.isArray(payload.items) ? payload.items : [];
   const includeThumbs = payload.includeThumbs !== false;
-  const title = String(payload.title || 'Reporte de Producción e Impresión').trim();
+  const title = String(payload.title || (reportMode === 'weekly' ? 'Resumen General Semanal de Impresión' : 'Reporte de Producción e Impresión')).trim();
   const subtitle = String(payload.subtitle || 'Visual Corp Control').trim();
   const branchLabel = String(payload.branchLabel || 'Visual Corp · Milagro').trim();
   const deviceLabel = String(payload.deviceLabel || 'Estación local').trim();
   const dateLabel = String(payload.dateLabel || new Date().toLocaleString('es-EC')).trim();
 
   const summary = summarizeReportItems(items);
-  const maxThumbItems = 40;
+  const weekly = payload.weeklySummary && typeof payload.weeklySummary === 'object' ? payload.weeklySummary : null;
+  const effectiveSummary = reportMode === 'weekly' && weekly ? weekly : summary;
+  const maxThumbItems = 120;
 
-  const materialChipsHtml = summary.materials
-    .filter((m) => m.code !== 'OTRO' || summary.materials.length === 1)
-    .slice(0, 8)
+  const materialRowsList = Array.isArray(effectiveSummary.materials) ? effectiveSummary.materials : [];
+  const totalMatSqm = Math.max(0.01, Number(effectiveSummary.totalSqm) || materialRowsList.reduce((a, m) => a + Number(m.sqm || 0), 0) || 1);
+
+  const materialChipsHtml = materialRowsList
+    .filter((m) => m.code !== 'OTRO' || materialRowsList.length === 1)
+    .slice(0, 10)
     .map((m) => {
-      const areaText = m.sqm > 0 ? ` · ${m.sqm.toFixed(2)} m²` : '';
+      const areaText = Number(m.sqm) > 0 ? ` · ${Number(m.sqm).toFixed(2)} m²` : '';
       return `<span class="mat-chip"><strong>${escapeHtml(m.code)}</strong> ${m.count} art · ${m.copies}V${escapeHtml(areaText)}</span>`;
     })
     .join('');
 
-  const rowsHtml = items.length
-    ? items.map((item, idx) => {
-      const thumbUrl = includeThumbs && idx < maxThumbItems ? resolveLocalThumbDataUrl(item) : '';
-      const timeText = String(item.timeText || item.observedAt || item.detected_at || '—');
-      const sourceText = String(item.sourceText || item.printerName || item.designerName || '—');
-      const jobText = String(item.jobText || item.jobTitle || item.fileName || 'Sin nombre');
-      const sizeText = String(item.sizeText || (item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : '—'));
-      const copiesVal = Math.max(1, Number(item?.copies) || 1);
-      const sqmVal = estimateItemSqm(item);
-      const materialText = String(item.materialText || item.materialCode || item.material_code || '—');
-      const statusText = String(item.statusText || item.status || 'Registrado');
-      const urgentBadge = item.isUrgent ? '<span class="badge-urgent">URGENTE</span>' : '';
+  const materialsBreakdownHtml = materialRowsList.length
+    ? `<div class="section-block">
+        <div class="section-title">Material impreso (m² por tipo de sustrato)</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Material</th>
+              <th class="num-col">Trabajos</th>
+              <th class="num-col">Copias</th>
+              <th class="num-col">Área (m²)</th>
+              <th class="num-col">% Participación</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${materialRowsList.map((m) => {
+              const pct = ((Number(m.sqm || 0) / totalMatSqm) * 100).toFixed(1);
+              return `<tr>
+                <td><span class="pill-mat">${escapeHtml(m.code)}</span></td>
+                <td class="num-col">${Number(m.count || 0)}</td>
+                <td class="num-col">${Number(m.copies || 0)}V</td>
+                <td class="num-col">${Number(m.sqm || 0).toFixed(2)} m²</td>
+                <td class="num-col">${pct}%</td>
+              </tr>`;
+            }).join('\n')}
+          </tbody>
+          <tfoot>
+            <tr class="totals-row">
+              <td>TOTAL MATERIALES</td>
+              <td class="num-col">${Number(effectiveSummary.totalJobs || 0)}</td>
+              <td class="num-col">${Number(effectiveSummary.totalCopies || 0)}V</td>
+              <td class="num-col">${Number(effectiveSummary.totalSqm || 0).toFixed(2)} m²</td>
+              <td class="num-col">100%</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>`
+    : '';
 
-      const thumbCell = includeThumbs
-        ? `<td class="thumb-cell">${thumbUrl ? `<img class="thumb-img" src="${escapeHtml(thumbUrl)}" alt="" />` : '<span class="thumb-empty">Sin vista</span>'}</td>`
-        : '';
+  let mainBodyHtml = '';
+  if (reportMode === 'weekly' && weekly) {
+    const dayRows = Array.isArray(weekly.days) ? weekly.days : [];
+    const advisors = Array.isArray(weekly.advisors) ? weekly.advisors : [];
+    const designers = Array.isArray(weekly.designers) ? weekly.designers : [];
 
-      return `<tr>
-        <td class="num-col">${idx + 1}</td>
-        ${thumbCell}
-        <td class="time-col">${escapeHtml(timeText)}</td>
-        <td>${escapeHtml(sourceText)}</td>
-        <td><div class="job-title">${escapeHtml(jobText)} ${urgentBadge}</div><div class="job-sub">${escapeHtml(sizeText)}${sqmVal > 0 ? ` · ${sqmVal.toFixed(2)} m²` : ''}</div></td>
-        <td><span class="pill-mat">${escapeHtml(materialText)}</span></td>
-        <td class="num-col">${copiesVal}V</td>
-        <td><span class="pill-status">${escapeHtml(statusText)}</span></td>
-      </tr>`;
-    }).join('\n')
-    : `<tr><td colspan="${includeThumbs ? 8 : 7}" class="empty-row">No hay registros en la selección actual.</td></tr>`;
+    mainBodyHtml = `
+      <div class="section-block">
+        <div class="section-title">Resumen por día de la semana (${escapeHtml(weekly.rangeLabel || 'Últimos 7 días')})</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Día / Fecha</th>
+              <th class="num-col">Trabajos</th>
+              <th class="num-col">Impresos</th>
+              <th class="num-col">Pendientes</th>
+              <th class="num-col">Copias</th>
+              <th class="num-col">Área (m²)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${dayRows.length ? dayRows.map((d) => `<tr>
+              <td><strong>${escapeHtml(d.label || d.dateKey)}</strong></td>
+              <td class="num-col">${Number(d.totalJobs || 0)}</td>
+              <td class="num-col">${Number(d.printedCount || 0)}</td>
+              <td class="num-col">${Number(d.pendingCount || 0)}</td>
+              <td class="num-col">${Number(d.totalCopies || 0)}V</td>
+              <td class="num-col">${Number(d.totalSqm || 0).toFixed(2)} m²</td>
+            </tr>`).join('\n') : '<tr><td colspan="6" class="empty-row">Sin registros en la semana.</td></tr>'}
+          </tbody>
+          <tfoot>
+            <tr class="totals-row">
+              <td>TOTAL SEMANA</td>
+              <td class="num-col">${Number(weekly.totalJobs || 0)}</td>
+              <td class="num-col">${Number(weekly.printedCount || 0)}</td>
+              <td class="num-col">${Number(weekly.pendingCount || 0)}</td>
+              <td class="num-col">${Number(weekly.totalCopies || 0)}V</td>
+              <td class="num-col">${Number(weekly.totalSqm || 0).toFixed(2)} m²</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      ${materialsBreakdownHtml}
+      ${(advisors.length || designers.length) ? `<div class="split-two">
+        <div class="section-block">
+          <div class="section-title">Totales por Asesor</div>
+          <table>
+            <thead><tr><th>Asesor</th><th class="num-col">Artes</th><th class="num-col">m²</th></tr></thead>
+            <tbody>${advisors.map((a) => `<tr><td>${escapeHtml(a.name)}</td><td class="num-col">${a.count}</td><td class="num-col">${Number(a.sqm || 0).toFixed(2)} m²</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="section-block">
+          <div class="section-title">Totales por Diseño</div>
+          <table>
+            <thead><tr><th>Diseñador</th><th class="num-col">Artes</th><th class="num-col">m²</th></tr></thead>
+            <tbody>${designers.map((d) => `<tr><td>${escapeHtml(d.name)}</td><td class="num-col">${d.count}</td><td class="num-col">${Number(d.sqm || 0).toFixed(2)} m²</td></tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </div>` : ''}
+    `;
+  } else {
+    const rowsHtml = items.length
+      ? items.map((item, idx) => {
+        const thumbUrl = includeThumbs && idx < maxThumbItems ? resolveLocalThumbDataUrl(item) : '';
+        const timeText = String(item.timeText || item.observedAt || item.detected_at || '—');
+        const sourceText = String(item.sourceText || item.printerName || item.designerName || '—');
+        const jobText = String(item.jobText || item.jobTitle || item.fileName || 'Sin nombre');
+        const sizeText = String(item.sizeText || (item.widthCm && item.heightCm ? `${item.widthCm}×${item.heightCm} cm` : '—'));
+        const copiesVal = Math.max(1, Number(item?.copies) || 1);
+        const sqmVal = estimateItemSqm(item);
+        const materialText = String(item.materialText || item.materialCode || item.material_code || '—');
+        const statusText = String(item.statusText || item.status || 'Registrado');
+        const urgentBadge = item.isUrgent ? '<span class="badge-urgent">URGENTE</span>' : '';
+        const tagsList = Array.isArray(item.tags) ? item.tags.filter(Boolean).slice(0, 6) : [];
+        const tagsHtml = tagsList.length
+          ? `<div class="tags-line">${tagsList.map((t) => `<span class="tag-chip">${escapeHtml(t)}</span>`).join('')}</div>`
+          : '';
+
+        const thumbCell = includeThumbs
+          ? `<td class="thumb-cell">${thumbUrl ? `<img class="thumb-img" src="${escapeHtml(thumbUrl)}" alt="" />` : '<span class="thumb-empty">Sin vista</span>'}</td>`
+          : '';
+
+        return `<tr>
+          <td class="num-col">${idx + 1}</td>
+          ${thumbCell}
+          <td class="time-col">${escapeHtml(timeText)}</td>
+          <td>
+            <div class="job-title">${escapeHtml(jobText)} ${urgentBadge}</div>
+            <div class="job-sub">${escapeHtml(sourceText)}</div>
+            ${tagsHtml}
+          </td>
+          <td><span class="pill-mat">${escapeHtml(materialText)}</span></td>
+          <td class="time-col">${escapeHtml(sizeText)} · ${copiesVal}V</td>
+          <td class="num-col">${sqmVal > 0 ? `${sqmVal.toFixed(2)} m²` : '—'}</td>
+          <td><span class="pill-status">${escapeHtml(statusText)}</span></td>
+        </tr>`;
+      }).join('\n')
+      : `<tr><td colspan="${includeThumbs ? 8 : 7}" class="empty-row">No hay registros en la selección actual.</td></tr>`;
+
+    mainBodyHtml = `
+      <table>
+        <thead>
+          <tr>
+            <th class="num-col">#</th>
+            ${includeThumbs ? '<th class="thumb-cell">Vista</th>' : ''}
+            <th>Hora</th>
+            <th>Trabajo y Tags</th>
+            <th>Material</th>
+            <th>Medidas</th>
+            <th class="num-col">m²</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+        <tfoot>
+          <tr class="totals-row">
+            <td colspan="${includeThumbs ? 4 : 3}">TOTALES (${summary.totalJobs} trabajos)</td>
+            <td>${materialRowsList.length} mat.</td>
+            <td>${summary.totalCopies} copias</td>
+            <td class="num-col">${summary.totalSqm.toFixed(2)} m²</td>
+            <td>—</td>
+          </tr>
+        </tfoot>
+      </table>
+      ${materialsBreakdownHtml}
+    `;
+  }
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -149,7 +302,7 @@ function buildDailyReportHtml(payload = {}) {
     print-color-adjust: exact;
   }
   .page {
-    padding: 24px 28px 30px;
+    padding: 22px 26px 28px;
     width: 100%;
     max-width: 1120px;
     margin: 0 auto;
@@ -161,7 +314,7 @@ function buildDailyReportHtml(payload = {}) {
     padding: 18px 22px;
     position: relative;
     overflow: hidden;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
   .banner::after {
     content: "";
@@ -206,7 +359,7 @@ function buildDailyReportHtml(payload = {}) {
   }
   h1 {
     margin: 0;
-    font-size: 21px;
+    font-size: 20px;
     font-weight: 700;
     line-height: 1.2;
   }
@@ -241,7 +394,7 @@ function buildDailyReportHtml(payload = {}) {
     margin-bottom: 4px;
   }
   .kpi-val {
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 700;
     color: #0f172a;
   }
@@ -262,35 +415,62 @@ function buildDailyReportHtml(payload = {}) {
     color: #1e293b;
     font-size: 11px;
   }
+  .section-block {
+    margin-top: 16px;
+  }
+  .section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #1e293b;
+    margin-bottom: 6px;
+  }
+  .split-two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: 11.5px;
   }
   thead th {
     background: #f1f5f9;
     color: #334155;
     text-align: left;
-    font-size: 11px;
+    font-size: 10.5px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    padding: 8px 9px;
+    padding: 7px 8px;
     border-top: 1px solid #cbd5e1;
     border-bottom: 1px solid #cbd5e1;
   }
   tbody td {
-    padding: 7px 9px;
+    padding: 6px 8px;
     border-bottom: 1px solid #e2e8f0;
     vertical-align: middle;
   }
   tbody tr:nth-child(even) {
     background: #fafcff;
   }
+  tfoot .totals-row td {
+    background: #e0f2fe;
+    color: #0c4a6e;
+    font-weight: 700;
+    padding: 8px;
+    border-top: 2px solid #0284c7;
+    border-bottom: 2px solid #0284c7;
+  }
   .num-col {
-    width: 44px;
-    text-align: center;
-    color: #475569;
+    text-align: right;
+    color: #334155;
     font-weight: 600;
+    white-space: nowrap;
+  }
+  thead th.num-col:first-child,
+  tbody td.num-col:first-child {
+    width: 36px;
+    text-align: center;
   }
   .time-col {
     white-space: nowrap;
@@ -298,26 +478,26 @@ function buildDailyReportHtml(payload = {}) {
     font-size: 11px;
   }
   .thumb-cell {
-    width: 68px;
+    width: 60px;
   }
   .thumb-img {
-    width: 56px;
-    height: 42px;
+    width: 48px;
+    height: 36px;
     object-fit: cover;
-    border-radius: 6px;
+    border-radius: 5px;
     border: 1px solid #cbd5e1;
     display: block;
     background: #0f172a;
   }
   .thumb-empty {
     display: inline-block;
-    width: 56px;
-    padding: 6px 4px;
+    width: 48px;
+    padding: 5px 2px;
     text-align: center;
-    font-size: 10px;
+    font-size: 9.5px;
     color: #94a3b8;
     border: 1px dashed #cbd5e1;
-    border-radius: 6px;
+    border-radius: 5px;
   }
   .job-title {
     font-weight: 600;
@@ -325,9 +505,24 @@ function buildDailyReportHtml(payload = {}) {
     word-break: break-word;
   }
   .job-sub {
-    font-size: 11px;
+    font-size: 10.5px;
     color: #64748b;
-    margin-top: 2px;
+    margin-top: 1px;
+  }
+  .tags-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 3px;
+  }
+  .tag-chip {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    font-size: 9.5px;
   }
   .pill-mat {
     display: inline-block;
@@ -336,7 +531,7 @@ function buildDailyReportHtml(payload = {}) {
     background: #e0f2fe;
     color: #0369a1;
     font-weight: 600;
-    font-size: 11px;
+    font-size: 10.5px;
   }
   .pill-status {
     display: inline-block;
@@ -344,7 +539,7 @@ function buildDailyReportHtml(payload = {}) {
     border-radius: 6px;
     background: #f1f5f9;
     color: #334155;
-    font-size: 11px;
+    font-size: 10.5px;
   }
   .badge-urgent {
     display: inline-block;
@@ -354,7 +549,7 @@ function buildDailyReportHtml(payload = {}) {
     background: #fef3c7;
     color: #b45309;
     border: 1px solid #fcd34d;
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
   }
   .empty-row {
@@ -389,53 +584,36 @@ function buildDailyReportHtml(payload = {}) {
           <div><strong>Sucursal:</strong> ${escapeHtml(branchLabel)}</div>
           <div><strong>Estación:</strong> ${escapeHtml(deviceLabel)}</div>
           <div><strong>Generado:</strong> ${escapeHtml(dateLabel)}</div>
-          <div><strong>Miniaturas:</strong> ${includeThumbs ? 'Incluidas' : 'Omitidas'}</div>
+          <div><strong>Miniaturas:</strong> ${reportMode === 'weekly' ? 'No aplica (Resumen general)' : (includeThumbs ? 'Incluidas' : 'Omitidas')}</div>
         </div>
       </div>
     </div>
 
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">Trabajos en lista</div>
-        <div class="kpi-val">${summary.totalJobs}</div>
+        <div class="kpi-label">${reportMode === 'weekly' ? 'Trabajos en semana' : 'Trabajos en lista'}</div>
+        <div class="kpi-val">${Number(effectiveSummary.totalJobs || 0)}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Copias totales</div>
-        <div class="kpi-val">${summary.totalCopies}V</div>
+        <div class="kpi-val">${Number(effectiveSummary.totalCopies || 0)}V</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Área estimada</div>
-        <div class="kpi-val">${summary.totalSqm.toFixed(2)} m²</div>
+        <div class="kpi-label">Área total (m²)</div>
+        <div class="kpi-val">${Number(effectiveSummary.totalSqm || 0).toFixed(2)} m²</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Urgentes</div>
-        <div class="kpi-val">${summary.urgentCount}</div>
+        <div class="kpi-label">${reportMode === 'weekly' ? 'Materiales distintos' : 'Urgentes'}</div>
+        <div class="kpi-val">${reportMode === 'weekly' ? materialRowsList.length : Number(effectiveSummary.urgentCount || 0)}</div>
       </div>
     </div>
 
     ${materialChipsHtml ? `<div class="mat-bar">${materialChipsHtml}</div>` : ''}
-
-    <table>
-      <thead>
-        <tr>
-          <th class="num-col">#</th>
-          ${includeThumbs ? '<th class="thumb-cell">Vista</th>' : ''}
-          <th>Hora / Fecha</th>
-          <th>Origen / Impresora</th>
-          <th>Trabajo / Medidas</th>
-          <th>Material</th>
-          <th class="num-col">Copias</th>
-          <th>Estado</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rowsHtml}
-      </tbody>
-    </table>
+    ${mainBodyHtml}
 
     <div class="footer">
       <span>Generado automáticamente desde Visual Corp Control</span>
-      <span>Total: ${summary.totalJobs} registro(s) · ${summary.totalCopies}V · ${summary.totalSqm.toFixed(2)} m²</span>
+      <span>Total: ${Number(effectiveSummary.totalJobs || 0)} registro(s) · ${Number(effectiveSummary.totalCopies || 0)}V · ${Number(effectiveSummary.totalSqm || 0).toFixed(2)} m²</span>
     </div>
   </div>
 </body>
@@ -480,6 +658,7 @@ async function exportDailyReport(payload = {}, deps = {}) {
 
   const targetFile = dlgResult.filePath;
   const html = buildDailyReportHtml(payload);
+  const tmpHtmlPath = path.join(os.tmpdir(), `vc-report-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.html`);
 
   const win = new BrowserWindow({
     show: false,
@@ -494,8 +673,12 @@ async function exportDailyReport(payload = {}, deps = {}) {
   });
 
   try {
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    await new Promise((r) => setTimeout(r, 180));
+    await fs.promises.writeFile(tmpHtmlPath, html, 'utf8');
+    await win.loadFile(tmpHtmlPath);
+    await win.webContents.executeJavaScript(
+      'Promise.all(Array.from(document.images).map((img) => img.complete ? Promise.resolve() : new Promise((r) => { img.onload = r; img.onerror = r; setTimeout(r, 1500); })))'
+    ).catch(() => {});
+    await new Promise((r) => setTimeout(r, 160));
 
     let outBuffer;
     if (format === 'pdf') {
@@ -528,6 +711,7 @@ async function exportDailyReport(payload = {}, deps = {}) {
       message: `Reporte ${format.toUpperCase()} guardado en ${path.basename(targetFile)}.`,
     };
   } finally {
+    await fs.promises.unlink(tmpHtmlPath).catch(() => {});
     if (!win.isDestroyed()) {
       win.destroy();
     }

@@ -291,7 +291,13 @@
     dailyPrintDirection: document.getElementById('dailyPrintDirection'),
     dailyPrintMargin: document.getElementById('dailyPrintMargin'),
     dailyPrintMessage: document.getElementById('dailyPrintMessage'),
+    dailyPrintDateSelect: document.getElementById('dailyPrintDateSelect'),
+    dailyPrintOnlyPrinted: document.getElementById('dailyPrintOnlyPrinted'),
+    dailyPrintMaterialSummary: document.getElementById('dailyPrintMaterialSummary'),
+    dailyPrintWeeklyPanel: document.getElementById('dailyPrintWeeklyPanel'),
+    dailyPrintTableWrap: document.getElementById('dailyPrintTableWrap'),
     dailyPrintRows: document.getElementById('dailyPrintRows'),
+    dailyPrintTotalsFoot: document.getElementById('dailyPrintTotalsFoot'),
 
     // View 1: Control
     controlTitle: document.getElementById('controlTitle'),
@@ -1758,6 +1764,7 @@
   let dailyPrintContext = null;
   let dailyPrintRequest = 0;
   let latestDailyPrintReportItems = [];
+  let latestDailyPrintReportMeta = { reportMode: 'daily', weeklySummary: null, selectedLabel: '' };
   let latestFilteredArtItems = [];
 
   function renderRipCriticalAlerts(alerts = []) {
@@ -1901,14 +1908,26 @@
       ? Boolean(els.artQueueExportThumbs ? els.artQueueExportThumbs.checked : true)
       : Boolean(els.dailyReportIncludeThumbs ? els.dailyReportIncludeThumbs.checked : true);
 
+    const reportMode = !isArtSource && latestDailyPrintReportMeta?.reportMode === 'weekly' ? 'weekly' : 'daily';
     const rawItems = isArtSource ? latestFilteredArtItems : latestDailyPrintReportItems;
-    if (!Array.isArray(rawItems) || !rawItems.length) {
+    if (reportMode !== 'weekly' && (!Array.isArray(rawItems) || !rawItems.length)) {
       showToast('No hay trabajos visibles en la lista para exportar.', 'warn');
       return;
     }
+    if (reportMode === 'weekly' && !latestDailyPrintReportMeta?.weeklySummary) {
+      showToast('Aún no hay resumen semanal disponible para exportar.', 'warn');
+      return;
+    }
 
-    const items = rawItems.map((it) => {
+    const items = (rawItems || []).map((it) => {
       if (isArtSource) {
+        const tagArr = [
+          it.advisorName ? `Asesor: ${it.advisorName}` : '',
+          it.designerName ? `Diseño: ${it.designerName}` : '',
+          ...(Array.isArray(it.finishTags) ? it.finishTags : []),
+          ...(Array.isArray(it.tags) ? it.tags : []),
+          it.orderCode ? `#${it.orderCode}` : '',
+        ].filter(Boolean);
         return {
           timeText: observedDate(it.printedAt || it.detectedAt),
           sourceText: it.designerName
@@ -1923,9 +1942,11 @@
           materialCode: it.materialCode || '',
           materialText: (it.materialCode || 'OTRO').toUpperCase().replace(/_/g, ' '),
           statusText: it.status === 'printed' ? 'Impreso' : (it.status === 'ready' ? 'Listo WebP' : 'Pendiente'),
+          tags: tagArr,
           isUrgent: Boolean(it.isUrgent),
           thumbPath: it.thumbPath || '',
           thumbDataUrl: it.thumbDataUrl || '',
+          thumbUrl: it.thumbUrl || '',
         };
       }
       return it;
@@ -1934,17 +1955,25 @@
     const todayStr = new Date().toISOString().slice(0, 10);
     const title = isArtSource
       ? 'Reporte de Cola de Artes Finales'
-      : 'Reporte de Cola de Impresión Diaria';
+      : (reportMode === 'weekly'
+        ? 'Resumen General Semanal de Impresión'
+        : `Informe de Impresión Diaria${latestDailyPrintReportMeta?.selectedLabel ? ` · ${latestDailyPrintReportMeta.selectedLabel}` : ''}`);
     const subtitle = isArtSource
       ? `Alcance: ${activeArtScope} · Total filtrado: ${items.length} trabajo(s)`
-      : `Registros observados y artes del día (${todayStr})`;
+      : (reportMode === 'weekly'
+        ? `Solo datos generales · ${latestDailyPrintReportMeta?.weeklySummary?.rangeLabel || 'Últimos 7 días'}`
+        : `Impresos por orden de impresión, material, medidas, m² y totales`);
     const defaultFileName = isArtSource
       ? `VisualCorp-Cola-Artes-${todayStr}`
-      : `VisualCorp-Impresion-Diaria-${todayStr}`;
+      : (reportMode === 'weekly'
+        ? `VisualCorp-Resumen-Semanal-${todayStr}`
+        : `VisualCorp-Impresion-${latestDailyPrintReportMeta?.selectedDateKey || todayStr}`);
 
     try {
       const res = await window.letopBridge.exportDailyReport({
         format,
+        reportMode,
+        weeklySummary: reportMode === 'weekly' ? latestDailyPrintReportMeta.weeklySummary : null,
         includeThumbs,
         title,
         subtitle,
@@ -1959,79 +1988,336 @@
     }
   }
 
+  function renderDailyMaterialSummaryBar(summary) {
+    if (!els.dailyPrintMaterialSummary) return;
+    const mats = Array.isArray(summary?.materials) ? summary.materials : [];
+    if (!mats.length) {
+      els.dailyPrintMaterialSummary.replaceChildren();
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const m of mats) {
+      const pill = document.createElement('span');
+      pill.className = 'pill pill-cyan';
+      const inkNote = Number(m.inkMl) > 0 ? ` · 💧~${m.inkMl}ml` : '';
+      pill.textContent = `${m.code}: ${m.count} (${m.copies}V) · ${Number(m.sqm || 0).toFixed(2)} m²${inkNote}`;
+      frag.appendChild(pill);
+    }
+    els.dailyPrintMaterialSummary.replaceChildren(frag);
+  }
+
+  function renderDailyWeeklySummaryPanel(weekly) {
+    if (!els.dailyPrintWeeklyPanel || !weekly) return;
+    const days = Array.isArray(weekly.days) ? weekly.days : [];
+    const mats = Array.isArray(weekly.materials) ? weekly.materials : [];
+    const advisors = Array.isArray(weekly.advisors) ? weekly.advisors : [];
+    const designers = Array.isArray(weekly.designers) ? weekly.designers : [];
+
+    const grid = document.createElement('div');
+    grid.className = 'daily-weekly-grid';
+
+    const buildCardTable = (heading, headers, bodyRows, footRow) => {
+      const card = document.createElement('div');
+      card.className = 'glass-card';
+      const h = document.createElement('h3');
+      h.textContent = heading;
+      h.style.margin = '0 0 8px 0';
+      h.style.fontSize = '14px';
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'audit-table';
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      for (const col of headers) {
+        const th = document.createElement('th');
+        th.textContent = col;
+        htr.appendChild(th);
+      }
+      thead.appendChild(htr);
+      const tbody = document.createElement('tbody');
+      for (const r of bodyRows) {
+        const tr = document.createElement('tr');
+        for (const v of r) {
+          const td = document.createElement('td');
+          td.textContent = String(v);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.append(thead, tbody);
+      if (footRow) {
+        const tfoot = document.createElement('tfoot');
+        const ftr = document.createElement('tr');
+        ftr.className = 'daily-print-totals-row';
+        for (const v of footRow) {
+          const td = document.createElement('td');
+          td.textContent = String(v);
+          ftr.appendChild(td);
+        }
+        tfoot.appendChild(ftr);
+        tbl.appendChild(tfoot);
+      }
+      wrap.appendChild(tbl);
+      card.append(h, wrap);
+      return card;
+    };
+
+    grid.appendChild(buildCardTable(
+      `Resumen por día (${weekly.rangeLabel || '7 días'})`,
+      ['Día', 'Trabajos', 'Impresos', 'Copias', 'm²'],
+      days.map((d) => [d.label, d.totalJobs, d.printedCount, `${d.totalCopies}V`, `${Number(d.totalSqm || 0).toFixed(2)} m²`]),
+      ['TOTAL SEMANA', weekly.totalJobs, weekly.printedCount, `${weekly.totalCopies}V`, `${Number(weekly.totalSqm || 0).toFixed(2)} m²`]
+    ));
+
+    grid.appendChild(buildCardTable(
+      'Material impreso en la semana',
+      ['Material', 'Trabajos', 'Copias', 'm²', '%'],
+      mats.map((m) => [m.code, m.count, `${m.copies}V`, `${Number(m.sqm || 0).toFixed(2)} m²`, `${m.pct}%`]),
+      ['TOTAL', weekly.totalJobs, `${weekly.totalCopies}V`, `${Number(weekly.totalSqm || 0).toFixed(2)} m²`, '100%']
+    ));
+
+    if (advisors.length) {
+      grid.appendChild(buildCardTable(
+        'Resumen por Asesor',
+        ['Asesor', 'Artes', 'm²'],
+        advisors.map((a) => [a.name, a.count, `${Number(a.sqm || 0).toFixed(2)} m²`]),
+        null
+      ));
+    }
+    if (designers.length) {
+      grid.appendChild(buildCardTable(
+        'Resumen por Diseño',
+        ['Diseñador', 'Artes', 'm²'],
+        designers.map((d) => [d.name, d.count, `${Number(d.sqm || 0).toFixed(2)} m²`]),
+        null
+      ));
+    }
+
+    els.dailyPrintWeeklyPanel.replaceChildren(grid);
+  }
+
   async function refreshDailyPrintLog() {
     const request = ++dailyPrintRequest;
     els.dailyPrintRefresh.disabled = true;
     els.dailyPrintMessage.textContent = 'Cargando historial…';
     try {
       if (typeof window.letopBridge.getDailyPrintLog !== 'function') throw new Error('unavailable');
-      const result = await window.letopBridge.getDailyPrintLog();
+      const selVal = String(els.dailyPrintDateSelect?.value || '');
+      const mode = selVal === 'week' ? 'week' : 'day';
+      const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(selVal) ? selVal : '';
+      const onlyPrinted = els.dailyPrintOnlyPrinted ? Boolean(els.dailyPrintOnlyPrinted.checked) : true;
+
+      const result = await window.letopBridge.getDailyPrintLog({ mode, dateKey, onlyPrinted });
       if (request !== dailyPrintRequest) return;
-      if (!result || result.error || !Array.isArray(result.entries)) throw new Error('invalid response');
-      const reportItems = [];
-      const fragment = document.createDocumentFragment();
-      for (const entry of result.entries) {
-        const row = document.createElement('tr');
-        for (const value of [observedDate(entry.observedAt), entry.printerName || 'No disponible', observedFile(entry.jobFile), observedProgress(entry.progressPercent), 'Lectura RIP']) {
-          const cell = document.createElement('td');
-          cell.textContent = String(value);
-          row.appendChild(cell);
+      if (!result || result.error || !Array.isArray(result.entries)) throw new Error(result?.error || 'invalid response');
+
+      if (els.dailyPrintDateSelect && Array.isArray(result.weekDays)) {
+        const currentChoice = selVal || result.selectedDateKey || result.todayKey;
+        const fragOpt = document.createDocumentFragment();
+        for (const wd of result.weekDays) {
+          const opt = document.createElement('option');
+          opt.value = wd.dateKey;
+          opt.textContent = wd.label;
+          fragOpt.appendChild(opt);
         }
-        fragment.appendChild(row);
-        reportItems.push({
-          timeText: observedDate(entry.observedAt),
-          sourceText: entry.printerName || 'RIP Local',
-          jobText: observedFile(entry.jobFile),
-          sizeText: '—',
-          copies: 1,
-          materialText: observedProgress(entry.progressPercent),
-          statusText: 'Lectura RIP',
-        });
+        const weekOpt = document.createElement('option');
+        weekOpt.value = 'week';
+        weekOpt.textContent = 'Resumen Semanal (Solo datos generales)';
+        fragOpt.appendChild(weekOpt);
+        els.dailyPrintDateSelect.replaceChildren(fragOpt);
+        const validChoice = currentChoice === 'week' || result.weekDays.some((w) => w.dateKey === currentChoice)
+          ? currentChoice
+          : (result.selectedDateKey || result.todayKey);
+        els.dailyPrintDateSelect.value = validChoice;
       }
-      const qEntries = Array.isArray(result.queueEntries) ? result.queueEntries : [];
-      for (const q of qEntries) {
-        const row = document.createElement('tr');
-        const label = q.job_title || q.file_name || 'Arte en cola';
-        const sizeNote = q.width_cm && q.height_cm ? ` (${q.width_cm}×${q.height_cm} cm${q.copies ? ` · ${q.copies}V` : ''})` : '';
-        const statusText = q.status === 'ready' ? 'Miniatura WebP' : q.status === 'failed' ? 'Error lectura' : q.status === 'processing' ? 'Procesando' : 'En cola';
-        const sourceText = q.designer_name ? `Diseño: ${q.designer_name}` : 'New Artes Finales';
-        for (const value of [observedDate(q.detected_at), sourceText, `${label}${sizeNote}`, q.material_code || '—', statusText]) {
-          const cell = document.createElement('td');
-          cell.textContent = String(value);
-          row.appendChild(cell);
+
+      const activeDayLabel = result.weekDays?.find((w) => w.dateKey === result.selectedDateKey)?.label || result.selectedDateKey || 'Hoy';
+
+      if (mode === 'week' && result.weeklySummary) {
+        els.dailyPrintTableWrap?.classList.add('hidden');
+        els.dailyPrintWeeklyPanel?.classList.remove('hidden');
+        renderDailyMaterialSummaryBar(result.weeklySummary);
+        renderDailyWeeklySummaryPanel(result.weeklySummary);
+        latestDailyPrintReportItems = [];
+        latestDailyPrintReportMeta = {
+          reportMode: 'weekly',
+          weeklySummary: result.weeklySummary,
+          selectedDateKey: 'week',
+          selectedLabel: result.weeklySummary.rangeLabel,
+        };
+        els.dailyPrintMessage.textContent = `Resumen Semanal (${result.weeklySummary.rangeLabel}): ${result.weeklySummary.totalJobs} trabajos · ${result.weeklySummary.totalCopies}V · ${Number(result.weeklySummary.totalSqm || 0).toFixed(2)} m².`;
+      } else {
+        els.dailyPrintWeeklyPanel?.classList.add('hidden');
+        els.dailyPrintTableWrap?.classList.remove('hidden');
+        const reportItems = [];
+        const fragment = document.createDocumentFragment();
+        const qEntries = Array.isArray(result.queueEntries) ? result.queueEntries : [];
+        let totalCopies = 0;
+        let totalSqm = 0;
+
+        qEntries.forEach((q, idx) => {
+          const row = document.createElement('tr');
+          const numCell = document.createElement('td');
+          numCell.textContent = String(idx + 1);
+
+          const thumbCell = document.createElement('td');
+          const thumbSrc = q.thumbDataUrl || q.thumbUrl || '';
+          if (thumbSrc) {
+            const img = document.createElement('img');
+            img.className = 'daily-print-thumb';
+            img.src = thumbSrc;
+            img.alt = '';
+            img.loading = 'lazy';
+            thumbCell.appendChild(img);
+          } else {
+            thumbCell.textContent = '—';
+          }
+
+          const timeCell = document.createElement('td');
+          const timeText = observedDate(q.printed_at || q.detected_at);
+          timeCell.textContent = timeText;
+
+          const label = q.job_title || q.file_name || 'Arte en cola';
+          const jobCell = document.createElement('td');
+          const strong = document.createElement('strong');
+          strong.textContent = label;
+          jobCell.appendChild(strong);
+          const tagList = Array.isArray(q.allTags) ? q.allTags : [];
+          if (tagList.length) {
+            const tagsDiv = document.createElement('div');
+            tagsDiv.className = 'daily-print-tags';
+            for (const tg of tagList.slice(0, 6)) {
+              const sp = document.createElement('span');
+              sp.className = 'pill pill-neutral';
+              sp.textContent = tg;
+              tagsDiv.appendChild(sp);
+            }
+            jobCell.appendChild(tagsDiv);
+          }
+
+          const matCode = (q.material_code || 'OTRO').toUpperCase().replace(/_/g, ' ');
+          const matCell = document.createElement('td');
+          matCell.textContent = matCode;
+
+          const copiesVal = Math.max(1, Number(q.copies) || 1);
+          const sizeStr = q.width_cm && q.height_cm ? `${q.width_cm}×${q.height_cm} cm · ${copiesVal}V` : `${copiesVal}V`;
+          const sizeCell = document.createElement('td');
+          sizeCell.textContent = sizeStr;
+
+          const sqmVal = Number(q.totalSqm) || 0;
+          totalCopies += copiesVal;
+          totalSqm += sqmVal;
+          const sqmCell = document.createElement('td');
+          sqmCell.textContent = sqmVal > 0 ? `${sqmVal.toFixed(2)} m²` : '—';
+
+          const statusText = q.status === 'printed'
+            ? (q.printed_folder ? `Impreso (${q.printed_folder})` : 'Impreso')
+            : (q.sentToRip ? 'Enviado a RIP' : (q.status === 'ready' ? 'Miniatura lista' : 'Pendiente'));
+          const statusCell = document.createElement('td');
+          statusCell.textContent = statusText;
+
+          row.append(numCell, thumbCell, timeCell, jobCell, matCell, sizeCell, sqmCell, statusCell);
+          fragment.appendChild(row);
+
+          reportItems.push({
+            timeText,
+            sourceText: q.designer_name ? `Diseño: ${q.designer_name}` : 'New Artes Finales',
+            jobText: label,
+            sizeText: q.width_cm && q.height_cm ? `${q.width_cm}×${q.height_cm} cm` : '—',
+            widthCm: q.width_cm,
+            heightCm: q.height_cm,
+            copies: copiesVal,
+            totalSqm: sqmVal,
+            materialCode: q.material_code || '',
+            materialText: matCode,
+            tags: tagList,
+            statusText,
+            isUrgent: Boolean(q.isUrgent),
+            thumbPath: q.thumbPath || '',
+            thumbDataUrl: q.thumbDataUrl || '',
+            thumbUrl: q.thumbUrl || '',
+          });
+        });
+
+        for (const entry of result.entries) {
+          const matchedAlready = qEntries.some((q) => {
+            const qBase = String(q?.file_name || '').replace(/\.[^.]+$/, '').toLowerCase();
+            const eBase = String(entry?.jobFile || '').replace(/\.[^.]+$/, '').toLowerCase();
+            return qBase && eBase && (qBase === eBase || qBase.includes(eBase) || eBase.includes(qBase));
+          });
+          if (matchedAlready) continue;
+          const idx = reportItems.length + 1;
+          const row = document.createElement('tr');
+          const timeText = observedDate(entry.observedAt);
+          for (const value of [idx, '—', timeText, observedFile(entry.jobFile), observedProgress(entry.progressPercent), '1V', '—', `Lectura RIP · ${entry.printerName || 'Local'}`]) {
+            const cell = document.createElement('td');
+            cell.textContent = String(value);
+            row.appendChild(cell);
+          }
+          fragment.appendChild(row);
+          totalCopies += 1;
+          reportItems.push({
+            timeText,
+            sourceText: entry.printerName || 'RIP Local',
+            jobText: observedFile(entry.jobFile),
+            sizeText: '—',
+            copies: 1,
+            materialText: observedProgress(entry.progressPercent),
+            tags: [entry.printerName || 'RIP'],
+            statusText: 'Lectura RIP',
+          });
         }
-        fragment.appendChild(row);
-        reportItems.push({
-          timeText: observedDate(q.detected_at),
-          sourceText,
-          jobText: label,
-          sizeText: q.width_cm && q.height_cm ? `${q.width_cm}×${q.height_cm} cm` : '—',
-          widthCm: q.width_cm,
-          heightCm: q.height_cm,
-          copies: q.copies || 1,
-          totalSqm: q.totalSqm,
-          materialCode: q.material_code || '',
-          materialText: q.material_code || '—',
-          statusText,
-          isUrgent: Boolean(q.isUrgent),
-          thumbPath: q.thumbPath || '',
-          thumbDataUrl: q.thumbDataUrl || '',
-        });
+
+        if (els.dailyPrintTotalsFoot) {
+          if (reportItems.length) {
+            const trFoot = document.createElement('tr');
+            trFoot.className = 'daily-print-totals-row';
+            const cells = [
+              'TOTALES',
+              `${reportItems.length} imp.`,
+              activeDayLabel,
+              `${result.dailySummary?.materials?.length || 0} material(es)`,
+              '—',
+              `${totalCopies} copias`,
+              `${totalSqm.toFixed(2)} m²`,
+              result.dailySummary?.totalInkMl > 0 ? `💧~${result.dailySummary.totalInkMl} ml` : '—',
+            ];
+            for (const txt of cells) {
+              const td = document.createElement('td');
+              td.textContent = String(txt);
+              trFoot.appendChild(td);
+            }
+            els.dailyPrintTotalsFoot.replaceChildren(trFoot);
+          } else {
+            els.dailyPrintTotalsFoot.replaceChildren();
+          }
+        }
+
+        latestDailyPrintReportItems = reportItems;
+        latestDailyPrintReportMeta = {
+          reportMode: 'daily',
+          weeklySummary: result.weeklySummary,
+          selectedDateKey: result.selectedDateKey,
+          selectedLabel: activeDayLabel,
+        };
+        els.dailyPrintRows.replaceChildren(fragment);
+        renderDailyMaterialSummaryBar(result.dailySummary);
+        els.dailyPrintMessage.textContent = reportItems.length
+          ? `${activeDayLabel}: ${reportItems.length} registro(s) · ${totalCopies} copias · ${totalSqm.toFixed(2)} m²${onlyPrinted ? ' (solo impresos)' : ''}.`
+          : `Sin registros para ${activeDayLabel}${onlyPrinted ? ' (prueba desmarcar «Solo impresos»)' : ''}.`;
       }
-      latestDailyPrintReportItems = reportItems;
-      els.dailyPrintRows.replaceChildren(fragment);
+
       renderRipDiskLogs(result.ripDiskLogs);
       renderRipCriticalAlerts(result.ripAlerts);
       renderRipWasteAudit(result.wasteReport);
       void refreshRipOrderSyncProposals();
-      const totalCount = result.entries.length + qEntries.length;
-      els.dailyPrintMessage.textContent = totalCount
-        ? `${result.entries.length} observación(es) RIP · ${qEntries.length} arte(s) detectado(s) hoy.`
-        : 'Todavía no hay observaciones ni artes registrados hoy.';
     } catch {
       if (request !== dailyPrintRequest) return;
       latestDailyPrintReportItems = [];
       els.dailyPrintRows.replaceChildren();
+      els.dailyPrintTotalsFoot?.replaceChildren();
+      renderDailyMaterialSummaryBar(null);
       renderRipDiskLogs(null);
       renderRipCriticalAlerts([]);
       renderRipWasteAudit(null);
@@ -3275,6 +3561,12 @@
         if (result?.state) renderState(result.state);
       } catch { /* Keep the last observed telemetry visible. */ }
       await refreshDailyPrintLog();
+    });
+    els.dailyPrintDateSelect?.addEventListener('change', () => {
+      void refreshDailyPrintLog();
+    });
+    els.dailyPrintOnlyPrinted?.addEventListener('change', () => {
+      void refreshDailyPrintLog();
     });
     async function refreshRipOrderSyncProposals() {
       if (!els.ripOrderSyncList || typeof window.letopBridge?.getRipOrderSyncProposals !== 'function') return;

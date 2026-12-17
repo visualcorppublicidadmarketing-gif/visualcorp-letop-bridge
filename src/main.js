@@ -724,12 +724,44 @@ function mergeImportedPrinterProfile(currentCfg, rawProfile) {
   };
 }
 
-function getLocalDateKey() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+function getLocalDateKey(dateInput = new Date()) {
+  const dt = dateInput instanceof Date ? dateInput : new Date(dateInput || Date.now());
+  const valid = Number.isFinite(dt.getTime()) ? dt : new Date();
+  const y = valid.getFullYear();
+  const m = String(valid.getMonth() + 1).padStart(2, '0');
+  const d = String(valid.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function buildWeekDaysCatalog(daysCount = 7) {
+  const dayNames = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const out = [];
+  const base = new Date();
+  for (let offset = 0; offset < daysCount; offset += 1) {
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
+    const key = getLocalDateKey(d);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const suffix = offset === 0 ? ' (Hoy)' : (offset === 1 ? ' (Ayer)' : '');
+    out.push({
+      dateKey: key,
+      shortDay: dayNames[d.getDay()],
+      label: `${dayNames[d.getDay()]} ${dd}/${mm}${suffix}`,
+    });
+  }
+  return out;
+}
+
+function computeQueueItemSqm(row) {
+  const direct = Number(row?.total_sqm ?? row?.totalSqm);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const w = Number(row?.width_cm ?? row?.widthCm);
+  const h = Number(row?.height_cm ?? row?.heightCm);
+  const copies = Math.max(1, Number(row?.copies) || 1);
+  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+    return (w * h * copies) / 10000;
+  }
+  return 0;
 }
 
 const DEFAULT_CONFIG = {
@@ -9968,97 +10000,279 @@ function bootstrap() {
   }
 
   function registerIpcHandlers() {
-    ipcMain.handle('bridge:get-daily-print-log', async () => {
+    ipcMain.handle('bridge:get-daily-print-log', async (_event, options = {}) => {
+      const todayKey = getLocalDateKey();
+      const weekDays = buildWeekDaysCatalog(7);
+      const reqMode = options?.mode === 'week' ? 'week' : 'day';
+      const selectedDateKey = /^\d{4}-\d{2}-\d{2}$/.test(String(options?.dateKey || '').trim())
+        ? String(options.dateKey).trim()
+        : todayKey;
+      const onlyPrinted = Boolean(options?.onlyPrinted);
+
+      let entries = [];
+      if (reqMode === 'day' && selectedDateKey === todayKey) {
+        try {
+          const printerId = String(config.activePrinterTargetId || config.targetId || config.printerId || '');
+          entries = printerId
+            ? getDailyPrintLog().list({ printerId, profileId: String(config.activeProgramProfileId || '') })
+            : [];
+        } catch {
+          entries = [];
+        }
+      }
+
+      let rawWeekRows = [];
+      const oldestDayKey = weekDays[weekDays.length - 1]?.dateKey || todayKey;
+      if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
+        try {
+          const { data } = await supabaseClient
+            .from('fleet_art_queue')
+            .select('id,file_name,file_key,job_title,material_code,material_label,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,tags,finish_tags,order_code,is_urgent,status,queue_date,printed_at,printed_folder,detected_at,thumb_path,tiff_meta')
+            .eq('organization_id', config.organizationId)
+            .eq('branch_id', config.branchId)
+            .neq('status', 'archived')
+            .gte('queue_date', oldestDayKey)
+            .order('detected_at', { ascending: true })
+            .limit(500);
+          if (Array.isArray(data)) rawWeekRows = data;
+        } catch {
+          rawWeekRows = [];
+        }
+      }
+
+      const snapByKey = new Map();
+      const snapByName = new Map();
       try {
-        const printerId = String(config.activePrinterTargetId || config.targetId || config.printerId || '');
-        const entries = printerId
-          ? getDailyPrintLog().list({ printerId, profileId: String(config.activeProgramProfileId || '') })
-          : [];
-        let queueEntries = [];
-        if (supabaseClient && isUuid(config.organizationId) && isUuid(config.branchId)) {
-          try {
-            const { data } = await supabaseClient
-              .from('fleet_art_queue')
-              .select('id,file_name,job_title,material_code,width_cm,height_cm,copies,advisor_name,designer_name,status,detected_at')
-              .eq('organization_id', config.organizationId)
-              .eq('branch_id', config.branchId)
-              .eq('queue_date', getLocalDateKey())
-              .neq('status', 'archived')
-              .order('detected_at', { ascending: false })
-              .limit(60);
-            if (Array.isArray(data)) queueEntries = data;
-          } catch {
-            // Keep local entries when network queue query fails
+        if (artQueueService && typeof artQueueService.getSnapshot === 'function') {
+          const snap = await artQueueService.getSnapshot();
+          const snapItems = Array.isArray(snap?.items) ? snap.items : [];
+          for (const it of snapItems) {
+            if (it?.fileKey) snapByKey.set(it.fileKey, it);
+            const nm = String(it?.fileName || '').trim().toLowerCase();
+            if (nm && !snapByName.has(nm)) snapByName.set(nm, it);
+          }
+          if (!rawWeekRows.length && snapItems.length) {
+            rawWeekRows = snapItems.map((it) => ({
+              id: it.id || it.fileKey,
+              file_name: it.fileName,
+              file_key: it.fileKey,
+              job_title: it.jobTitle,
+              material_code: it.materialCode,
+              material_label: it.materialLabel,
+              width_cm: it.widthCm,
+              height_cm: it.heightCm,
+              copies: it.copies,
+              total_sqm: it.totalSqm,
+              advisor_name: it.advisorName,
+              designer_name: it.designerName,
+              tags: it.tags,
+              finish_tags: it.finishTags,
+              order_code: it.orderCode,
+              is_urgent: it.isUrgent,
+              status: it.status,
+              queue_date: it.queueDate || todayKey,
+              printed_at: it.printedAt,
+              printed_folder: it.printedFolder,
+              detected_at: it.detectedAt,
+              thumb_path: it.thumbPath || it.localThumbPath || '',
+              tiff_meta: it.tiffMeta || {},
+            }));
           }
         }
-        try {
-          if (artQueueService && typeof artQueueService.getSnapshot === 'function') {
-            const snap = await artQueueService.getSnapshot();
-            const localItems = Array.isArray(snap?.items) ? snap.items : [];
-            const byName = new Map();
-            for (const it of localItems) {
-              const k = String(it?.fileName || '').trim().toLowerCase();
-              if (k && (it.thumbPath || it.thumbDataUrl)) byName.set(k, it);
-            }
-            queueEntries = queueEntries.map((q) => {
-              const hit = byName.get(String(q?.file_name || '').trim().toLowerCase());
-              if (!hit) return q;
-              return {
-                ...q,
-                thumbPath: hit.thumbPath || '',
-                thumbDataUrl: hit.thumbDataUrl || '',
-                totalSqm: hit.totalSqm ?? undefined,
-                isUrgent: Boolean(hit.isUrgent),
-              };
-            });
-          }
-        } catch {
-          // Non-fatal thumbnail enrichment
+      } catch {
+        // Non-fatal snapshot enrichment
+      }
+
+      const artCacheRoot = path.join(app.getPath('userData'), 'art-cache');
+      const normalizedWeekRows = rawWeekRows.map((q) => {
+        const hit = (q?.file_key && snapByKey.get(q.file_key))
+          || snapByName.get(String(q?.file_name || '').trim().toLowerCase());
+        const sqm = computeQueueItemSqm(q);
+        const inkMl = Number(q?.tiff_meta?.inkEstimate?.totalMl || hit?.tiffMeta?.inkEstimate?.totalMl || 0);
+        const qDate = q?.queue_date || todayKey;
+        let thumbPath = hit?.localThumbPath || hit?.thumbPath || q?.thumb_path || '';
+        if (q?.file_key) {
+          const cachedWebp = path.join(artCacheRoot, qDate, `${q.file_key}.webp`);
+          if (fs.existsSync(cachedWebp)) thumbPath = cachedWebp;
         }
-        let ripDiskLogs = { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] };
-        try {
-          ripDiskLogs = (await getCachedRipIntelligenceAsync({ force: true })).ripDiskLogs;
-        } catch {
-          // Keep empty disk logs when unreadable
+        const effectiveDateKey = q?.status === 'printed' && q?.printed_at
+          ? getLocalDateKey(new Date(q.printed_at))
+          : (q?.queue_date || (q?.detected_at ? getLocalDateKey(new Date(q.detected_at)) : todayKey));
+
+        const tagSet = new Set();
+        if (q?.advisor_name) tagSet.add(`Asesor: ${q.advisor_name}`);
+        if (q?.designer_name) tagSet.add(`Diseño: ${q.designer_name}`);
+        for (const t of (Array.isArray(q?.finish_tags) ? q.finish_tags : [])) {
+          if (t) tagSet.add(String(t));
         }
-        const ripMatches = matchPrnFilesToArts(queueEntries, ripDiskLogs.prnFiles);
-        queueEntries = queueEntries.map((q) => {
-          const hit = ripMatches.byFileName?.[String(q?.file_name || '').trim().toLowerCase()];
-          return hit ? { ...q, ...hit } : q;
+        for (const t of (Array.isArray(q?.tags) ? q.tags : [])) {
+          if (t) tagSet.add(String(t));
+        }
+        if (q?.order_code) tagSet.add(`#${q.order_code}`);
+        if (q?.printed_folder) tagSet.add(String(q.printed_folder));
+
+        return {
+          ...q,
+          totalSqm: sqm,
+          inkMl: Number.isFinite(inkMl) && inkMl > 0 ? Number(inkMl.toFixed(1)) : 0,
+          effectiveDateKey,
+          allTags: Array.from(tagSet),
+          thumbPath,
+          thumbUrl: hit?.thumbUrl || '',
+          thumbDataUrl: hit?.thumbDataUrl || '',
+          isUrgent: Boolean(q?.is_urgent || hit?.isUrgent),
+        };
+      });
+
+      const dayRows = normalizedWeekRows
+        .filter((r) => r.effectiveDateKey === selectedDateKey)
+        .filter((r) => (!onlyPrinted || r.status === 'printed'))
+        .sort((a, b) => {
+          const ta = Date.parse(String(a.printed_at || a.detected_at || '')) || 0;
+          const tb = Date.parse(String(b.printed_at || b.detected_at || '')) || 0;
+          return ta - tb || String(a.file_name || '').localeCompare(String(b.file_name || ''), 'es');
         });
 
-        let posOrders = [];
-        if (supabaseClient && isUuid(config.organizationId)) {
-          try {
-            const { data: posData } = await supabaseClient.rpc('get_pos_recent_orders_for_bridge', {
-              p_organization_id: config.organizationId,
-              p_branch_id: isUuid(config.branchId) ? config.branchId : null,
-              p_limit: 50,
-            });
-            if (Array.isArray(posData?.orders)) {
-              const todayKey = getLocalDateKey();
-              posOrders = posData.orders.filter((o) => {
-                const rawDt = String(o?.created_at || o?.order_date || '');
-                return !rawDt || rawDt.slice(0, 10) === todayKey;
-              });
-            }
-          } catch {
-            // Optional POS comparison
-          }
+      const summarizeGroup = (rows) => {
+        let totalCopies = 0;
+        let totalSqm = 0;
+        let totalInkMl = 0;
+        let printedCount = 0;
+        let pendingCount = 0;
+        const byMat = new Map();
+        const byAdv = new Map();
+        const byDes = new Map();
+        for (const r of rows) {
+          const c = Math.max(1, Number(r.copies) || 1);
+          const s = Number(r.totalSqm) || 0;
+          const ink = Number(r.inkMl) || 0;
+          totalCopies += c;
+          totalSqm += s;
+          totalInkMl += ink;
+          if (r.status === 'printed') printedCount += 1;
+          else pendingCount += 1;
+
+          const mat = String(r.material_code || 'OTRO').trim().toUpperCase() || 'OTRO';
+          const prevM = byMat.get(mat) || { code: mat, count: 0, copies: 0, sqm: 0, inkMl: 0 };
+          prevM.count += 1;
+          prevM.copies += c;
+          prevM.sqm += s;
+          prevM.inkMl += ink;
+          byMat.set(mat, prevM);
+
+          const adv = String(r.advisor_name || 'Sin asesor').trim();
+          const prevA = byAdv.get(adv) || { name: adv, count: 0, sqm: 0 };
+          prevA.count += 1;
+          prevA.sqm += s;
+          byAdv.set(adv, prevA);
+
+          const des = String(r.designer_name || 'Sin diseñador').trim();
+          const prevD = byDes.get(des) || { name: des, count: 0, sqm: 0 };
+          prevD.count += 1;
+          prevD.sqm += s;
+          byDes.set(des, prevD);
         }
-        const wasteReport = computeMaterialWasteReport(queueEntries, posOrders);
-        const ripAlerts = extractCriticalRipAlerts(ripDiskLogs);
-        return { entries, queueEntries, ripDiskLogs, wasteReport, ripAlerts };
-      } catch (error) {
+        const safeSqm = totalSqm > 0 ? totalSqm : 1;
         return {
-          entries: [],
-          queueEntries: [],
-          ripDiskLogs: { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] },
-          wasteReport: null,
-          ripAlerts: [],
-          error: 'No se pudo leer el historial local.',
+          totalJobs: rows.length,
+          printedCount,
+          pendingCount,
+          totalCopies,
+          totalSqm: Number(totalSqm.toFixed(2)),
+          totalInkMl: Number(totalInkMl.toFixed(1)),
+          materials: Array.from(byMat.values())
+            .map((m) => ({
+              ...m,
+              sqm: Number(m.sqm.toFixed(2)),
+              inkMl: Number(m.inkMl.toFixed(1)),
+              pct: Number(((m.sqm / safeSqm) * 100).toFixed(1)),
+            }))
+            .sort((a, b) => b.sqm - a.sqm || b.count - a.count),
+          advisors: Array.from(byAdv.values()).map((a) => ({ ...a, sqm: Number(a.sqm.toFixed(2)) })).sort((a, b) => b.sqm - a.sqm).slice(0, 8),
+          designers: Array.from(byDes.values()).map((d) => ({ ...d, sqm: Number(d.sqm.toFixed(2)) })).sort((a, b) => b.sqm - a.sqm).slice(0, 8),
         };
+      };
+
+      const weekRowsForSummary = onlyPrinted
+        ? normalizedWeekRows.filter((r) => r.status === 'printed')
+        : normalizedWeekRows;
+      const byDay = [...weekDays].reverse().map((wd) => {
+        const subset = weekRowsForSummary.filter((r) => r.effectiveDateKey === wd.dateKey);
+        const sum = summarizeGroup(subset);
+        return {
+          dateKey: wd.dateKey,
+          label: wd.label,
+          shortDay: wd.shortDay,
+          totalJobs: sum.totalJobs,
+          printedCount: sum.printedCount,
+          pendingCount: sum.pendingCount,
+          totalCopies: sum.totalCopies,
+          totalSqm: sum.totalSqm,
+          totalInkMl: sum.totalInkMl,
+        };
+      });
+      const weeklySummary = {
+        ...summarizeGroup(weekRowsForSummary),
+        days: byDay,
+        rangeLabel: `${byDay[0]?.label || oldestDayKey} → ${byDay[byDay.length - 1]?.label || todayKey}`,
+      };
+      const dailySummary = summarizeGroup(dayRows);
+
+      let ripDiskLogs = { scannedDirs: [], sourcesFound: [], entries: [], prnFiles: [] };
+      try {
+        ripDiskLogs = (await getCachedRipIntelligenceAsync({ force: reqMode === 'day' && selectedDateKey === todayKey })).ripDiskLogs;
+      } catch {
+        // Keep empty disk logs when unreadable
       }
+      const ripMatches = matchPrnFilesToArts(dayRows, ripDiskLogs.prnFiles);
+      const queueEntries = dayRows.map((q) => {
+        const hit = ripMatches.byFileName?.[String(q?.file_name || '').trim().toLowerCase()];
+        return hit ? { ...q, ...hit } : q;
+      });
+
+      let posOrders = [];
+      if (supabaseClient && isUuid(config.organizationId)) {
+        try {
+          const { data: posData } = await supabaseClient.rpc('get_pos_recent_orders_for_bridge', {
+            p_organization_id: config.organizationId,
+            p_branch_id: isUuid(config.branchId) ? config.branchId : null,
+            p_limit: 80,
+          });
+          if (Array.isArray(posData?.orders)) {
+            posOrders = posData.orders.filter((o) => {
+              const rawDt = String(o?.created_at || o?.order_date || '');
+              return !rawDt || (reqMode === 'week' ? rawDt.slice(0, 10) >= oldestDayKey : rawDt.slice(0, 10) === selectedDateKey);
+            });
+          }
+        } catch {
+          // Optional POS comparison
+        }
+      }
+      let wasteReport = null;
+      let ripAlerts = [];
+      try {
+        wasteReport = computeMaterialWasteReport(reqMode === 'week' ? weekRowsForSummary : queueEntries, posOrders);
+        ripAlerts = extractCriticalRipAlerts(ripDiskLogs);
+      } catch {
+        wasteReport = null;
+        ripAlerts = [];
+      }
+
+      return {
+        ok: true,
+        mode: reqMode,
+        todayKey,
+        selectedDateKey,
+        onlyPrinted,
+        weekDays,
+        entries,
+        queueEntries,
+        dailySummary,
+        weeklySummary,
+        ripDiskLogs,
+        wasteReport,
+        ripAlerts,
+      };
     });
 
     ipcMain.handle('bridge:export-daily-report', async (_event, payload = {}) => {
@@ -13639,6 +13853,15 @@ function bootstrap() {
             printers: targetsByDevice.get(dev.id) || [],
           };
         });
+
+        printers.sort((a, b) => (
+          String(a.printerName || '').localeCompare(String(b.printerName || ''), 'es', { sensitivity: 'base' })
+          || String(a.targetId || '').localeCompare(String(b.targetId || ''))
+        ));
+        nodes.sort((a, b) => (
+          String(a.displayName || '').localeCompare(String(b.displayName || ''), 'es', { sensitivity: 'base' })
+          || String(a.deviceId || '').localeCompare(String(b.deviceId || ''))
+        ));
 
         return { ok: true, nodes, printers, warnings, totalNodes: nodes.length };
       } catch (error) {
