@@ -2399,6 +2399,78 @@
     els.dailyPrintMonthlyPanel.replaceChildren(root);
   }
 
+  function getLocalDateKeyFromIso(rawIso) {
+    if (!rawIso) return '';
+    const d = new Date(rawIso);
+    if (Number.isNaN(d.getTime())) return String(rawIso).slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  async function refreshRipOrderSyncProposals() {
+    if (!els.ripOrderSyncList || typeof window.letopBridge?.getRipOrderSyncProposals !== 'function') return;
+    if (els.ripOrderSyncRefreshBtn) els.ripOrderSyncRefreshBtn.disabled = true;
+    try {
+      const res = await window.letopBridge.getRipOrderSyncProposals();
+      const proposals = Array.isArray(res?.proposals) ? res.proposals : [];
+      if (!proposals.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = 'Sin cruces automáticos pendientes entre .prn del RIP y órdenes abiertas.';
+        els.ripOrderSyncList.replaceChildren(empty);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const p of proposals) {
+        const row = document.createElement('div');
+        row.className = 'rip-waste-repeat-row';
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = `${p.orderCode || p.customerName || 'Orden'} · ${p.artFileName || p.prnFileName}`;
+        const meta = document.createElement('div');
+        meta.className = 'meta-muted';
+        meta.textContent = `PRN: ${p.prnFileName} · ${p.materialCode || 'OTRO'} · ${Number(p.estimatedM2 || 0).toFixed(2)} m² · Confianza ${Math.round((p.confidence || 0) * 100)}%`;
+        info.append(title, meta);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = p.stepId ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
+        btn.textContent = p.stepId ? 'Marcar Impreso' : 'Sin sub-orden abierta';
+        btn.disabled = !p.stepId;
+        if (p.stepId) {
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            btn.textContent = 'Actualizando…';
+            try {
+              const applyRes = await window.letopBridge.applyRipOrderSync({
+                stepId: p.stepId,
+                orderCode: p.orderCode,
+                prnFileName: p.prnFileName,
+                estimatedM2: p.estimatedM2,
+              });
+              if (applyRes?.ok) {
+                showToast(applyRes.message || 'Orden marcada como Impreso.', 'success');
+                await refreshRipOrderSyncProposals();
+              } else {
+                btn.disabled = false;
+                btn.textContent = 'Marcar Impreso';
+                showToast(applyRes?.message || 'No se pudo actualizar la orden.', 'error');
+              }
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = 'Marcar Impreso';
+              showToast(err?.message || 'Error aplicando cruce.', 'error');
+            }
+          });
+        }
+        row.append(info, btn);
+        frag.appendChild(row);
+      }
+      els.ripOrderSyncList.replaceChildren(frag);
+    } finally {
+      if (els.ripOrderSyncRefreshBtn) els.ripOrderSyncRefreshBtn.disabled = false;
+    }
+  }
+
   async function refreshDailyPrintLog() {
     const request = ++dailyPrintRequest;
     els.dailyPrintRefresh.disabled = true;
@@ -2650,9 +2722,10 @@
       renderRipDiskLogs(result.ripDiskLogs);
       renderRipCriticalAlerts(result.ripAlerts);
       renderRipWasteAudit(result.wasteReport);
-      void refreshRipOrderSyncProposals();
-    } catch {
+      void refreshRipOrderSyncProposals().catch(() => {});
+    } catch (err) {
       if (request !== dailyPrintRequest) return;
+      console.warn('refreshDailyPrintLog error:', err);
       latestDailyPrintReportItems = [];
       els.dailyPrintRows.replaceChildren();
       els.dailyPrintTotalsFoot?.replaceChildren();
@@ -3918,70 +3991,6 @@
     els.dailyPrintOnlyPrinted?.addEventListener('change', () => {
       void refreshDailyPrintLog();
     });
-    async function refreshRipOrderSyncProposals() {
-      if (!els.ripOrderSyncList || typeof window.letopBridge?.getRipOrderSyncProposals !== 'function') return;
-      if (els.ripOrderSyncRefreshBtn) els.ripOrderSyncRefreshBtn.disabled = true;
-      try {
-        const res = await window.letopBridge.getRipOrderSyncProposals();
-        const proposals = Array.isArray(res?.proposals) ? res.proposals : [];
-        if (!proposals.length) {
-          const empty = document.createElement('div');
-          empty.className = 'empty-box';
-          empty.textContent = 'Sin cruces automáticos pendientes entre .prn del RIP y órdenes abiertas.';
-          els.ripOrderSyncList.replaceChildren(empty);
-          return;
-        }
-        const frag = document.createDocumentFragment();
-        for (const p of proposals) {
-          const row = document.createElement('div');
-          row.className = 'rip-waste-repeat-row';
-          const info = document.createElement('div');
-          const title = document.createElement('strong');
-          title.textContent = `${p.orderCode || p.customerName || 'Orden'} · ${p.artFileName || p.prnFileName}`;
-          const meta = document.createElement('div');
-          meta.className = 'meta-muted';
-          meta.textContent = `PRN: ${p.prnFileName} · ${p.materialCode || 'OTRO'} · ${Number(p.estimatedM2 || 0).toFixed(2)} m² · Confianza ${Math.round((p.confidence || 0) * 100)}%`;
-          info.append(title, meta);
-
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = p.stepId ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-          btn.textContent = p.stepId ? 'Marcar Impreso' : 'Sin sub-orden abierta';
-          btn.disabled = !p.stepId;
-          if (p.stepId) {
-            btn.addEventListener('click', async () => {
-              btn.disabled = true;
-              btn.textContent = 'Actualizando…';
-              try {
-                const applyRes = await window.letopBridge.applyRipOrderSync({
-                  stepId: p.stepId,
-                  orderCode: p.orderCode,
-                  prnFileName: p.prnFileName,
-                  estimatedM2: p.estimatedM2,
-                });
-                if (applyRes?.ok) {
-                  showToast(applyRes.message || 'Orden marcada como Impreso.', 'success');
-                  await refreshRipOrderSyncProposals();
-                } else {
-                  btn.disabled = false;
-                  btn.textContent = 'Marcar Impreso';
-                  showToast(applyRes?.message || 'No se pudo actualizar la orden.', 'error');
-                }
-              } catch (err) {
-                btn.disabled = false;
-                btn.textContent = 'Marcar Impreso';
-                showToast(err?.message || 'Error aplicando cruce.', 'error');
-              }
-            });
-          }
-          row.append(info, btn);
-          frag.appendChild(row);
-        }
-        els.ripOrderSyncList.replaceChildren(frag);
-      } finally {
-        if (els.ripOrderSyncRefreshBtn) els.ripOrderSyncRefreshBtn.disabled = false;
-      }
-    }
     els.ripOrderSyncRefreshBtn?.addEventListener('click', () => {
       void refreshRipOrderSyncProposals();
     });
@@ -9224,7 +9233,12 @@
     }
 
     const filtered = scoped.filter((item) => {
-      if (onlyToday && snap.todayKey && item.queueDate && item.queueDate !== snap.todayKey) return false;
+      if (onlyToday && snap.todayKey) {
+        const effectiveDate = item.status === 'printed' && item.printedAt
+          ? (getLocalDateKeyFromIso(item.printedAt) || item.queueDate)
+          : (item.queueDate || getLocalDateKeyFromIso(item.detectedAt));
+        if (effectiveDate && effectiveDate !== snap.todayKey) return false;
+      }
       if (preflightOnly && !(Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0)) return false;
       if (matFilter && String(item.materialCode || '').toLowerCase() !== matFilter) return false;
       if (advFilter && item.advisorName !== advFilter) return false;

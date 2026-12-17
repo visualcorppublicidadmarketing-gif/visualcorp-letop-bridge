@@ -10079,10 +10079,16 @@ function bootstrap() {
             .select('id,file_name,file_key,job_title,material_code,material_label,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,tags,finish_tags,order_code,is_urgent,status,queue_date,printed_at,printed_folder,detected_at,thumb_path,tiff_meta')
             .eq('organization_id', config.organizationId)
             .eq('branch_id', config.branchId)
-            .neq('status', 'archived')
-            .gte('queue_date', rangeStart);
+            .neq('status', 'archived');
           if (rangeEnd) {
-            query = query.lte('queue_date', rangeEnd);
+            const endParts = rangeEnd.split('-').map(Number);
+            const nextAfterEnd = new Date(Date.UTC(endParts[0], endParts[1] - 1, endParts[2] + 1, 6, 0, 0));
+            const printedUpperIso = nextAfterEnd.toISOString();
+            query = query.or(
+              `and(queue_date.gte.${rangeStart},queue_date.lte.${rangeEnd}),and(printed_at.gte.${rangeStart}T00:00:00Z,printed_at.lte.${printedUpperIso})`
+            );
+          } else {
+            query = query.or(`queue_date.gte.${rangeStart},printed_at.gte.${rangeStart}T00:00:00Z`);
           }
           const { data } = await query
             .order('detected_at', { ascending: true })

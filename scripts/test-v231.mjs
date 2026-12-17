@@ -1420,3 +1420,18 @@ test('v2.39.0 SID sanitization, direct gateway screenshot, monthly executive rep
   assert.match(pollSlice, /acknowledged_at/);
   assert.match(mainSrc, /ipcMain\.handle\('bridge:capture-remote-pc-screen'/);
 });
+
+test('v2.39.1 refreshRipOrderSyncProposals top-level scope, Solo hoy printedAt filter & printed_at range query', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(appSrc, /\r?\n  async function refreshRipOrderSyncProposals\(\) \{/);
+  assert.doesNotMatch(appSrc, /\r?\n    async function refreshRipOrderSyncProposals\(\) \{/);
+  assert.match(appSrc, /item\.status === 'printed' && item\.printedAt/);
+  assert.match(appSrc, /getLocalDateKeyFromIso\(item\.printedAt\)/);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const logSlice = mainSrc.slice(
+    mainSrc.indexOf("ipcMain.handle('bridge:get-daily-print-log'"),
+    mainSrc.indexOf("ipcMain.handle('bridge:get-daily-print-log'") + 2600
+  );
+  assert.match(logSlice, /printed_at\.gte\./);
+});
