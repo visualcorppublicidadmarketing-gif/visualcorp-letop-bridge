@@ -14,20 +14,36 @@
     <div class="ambient-bg" aria-hidden="true"></div>
 
     <div class="workspace-shell">
+      <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
       <!-- Obsidian Brand Sidebar -->
-      <aside class="sidebar glass-panel" aria-label="Navegación principal">
+      <aside id="appSidebar" class="sidebar glass-panel" aria-label="Navegación principal">
         <div class="sidebar-brand">
-          <img
-            src="assets/visualcorp-wordmark.svg"
-            alt="Visual Corp"
-            class="brand-wordmark"
-            width="184"
-            height="37"
-          />
+          <div class="sidebar-brand-head">
+            <img
+              src="assets/visualcorp-wordmark.svg"
+              alt="Visual Corp"
+              class="brand-wordmark"
+              width="184"
+              height="37"
+            />
+            <button
+              id="sidebarCollapseBtn"
+              type="button"
+              class="sidebar-collapse-btn"
+              title="Colapsar o esconder barra lateral (Ctrl+B)"
+              aria-label="Ocultar o colapsar barra lateral"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <line x1="9" y1="4" x2="9" y2="20" />
+                <path d="m15 9-3 3 3 3" />
+              </svg>
+            </button>
+          </div>
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.5.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.45.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -57,7 +73,7 @@
         <nav class="sidebar-nav" role="tablist" aria-label="Vistas">
           <div class="nav-group" data-nav-group="operacion">
             <div class="nav-group-label">Operación e Impresión</div>
-            <button type="button" class="nav-item active" data-view="control" role="tab" aria-selected="true">
+            <button type="button" class="nav-item active" data-view="control" data-tooltip="Control" role="tab" aria-selected="true">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="3" width="7" height="7" rx="2" />
                 <rect x="14" y="3" width="7" height="7" rx="2" />
@@ -68,7 +84,7 @@
               <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
             </button>
 
-            <button type="button" class="nav-item" data-view="art-queue" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="art-queue" data-tooltip="Cola de Artes" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="16" rx="2" />
                 <circle cx="8.5" cy="9.5" r="1.5" />
@@ -78,7 +94,7 @@
               <span id="navArtQueueBadge" class="pill pill-mono hidden">0</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="tiff-studio" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="tiff-studio" data-tooltip="Estudio TIFF &amp; IA" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1m0-12.8l-2.1 2.1m-8.6 8.6l-2.1 2.1" />
                 <circle cx="12" cy="12" r="3.5" />
@@ -86,7 +102,7 @@
               <span>Estudio TIFF &amp; IA</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="image-enhancer" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="image-enhancer" data-tooltip="Mejorador IA" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="m12 3 1.9 4.3L18 9.2l-4.1 1.9L12 15.4l-1.9-4.3L6 9.2l4.1-1.9L12 3Z" />
                 <path d="M5 19l1.2-2.8L9 15l-2.8-1.2L5 11l-1.2 2.8L1 15l2.8 1.2L5 19Z" />
@@ -95,7 +111,7 @@
               <span>Mejorador IA</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="work-orders" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="work-orders" data-tooltip="Órdenes de Trabajo" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
                 <rect x="9" y="3" width="6" height="4" rx="1" />
@@ -105,7 +121,7 @@
               <span id="navWorkOrdersBadge" class="pill pill-mono hidden">0</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="pos-suite" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="pos-suite" data-tooltip="POS Ventas" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="2" y="4" width="20" height="16" rx="2" />
                 <path d="M2 10h20M7 15h4M15 15h2" />
@@ -113,7 +129,7 @@
               <span>POS Ventas</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="fleet-tower" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="fleet-tower" data-tooltip="Torre de Control" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="2" y="3" width="20" height="7" rx="2" />
                 <rect x="2" y="14" width="20" height="7" rx="2" />
@@ -122,7 +138,7 @@
               <span>Torre de Control</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="admin-suite" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="admin-suite" data-tooltip="Suite Admin" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M12 2L2 7l10 5 10-5-10-5z" />
                 <path d="M2 17l10 5 10-5" />
@@ -136,26 +152,26 @@
               <span id="togglePrinterToolsChevron" aria-hidden="true">▸</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="daily-print" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="daily-print" data-tooltip="Cola de impresión diaria" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /></svg>
               <span>Cola de impresión diaria</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="macros" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="macros" data-tooltip="Macros y Secuencias" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
               <span>Macros y Secuencias</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="telemetry" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="telemetry" data-tooltip="Telemetría y Watchdog" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
               </svg>
               <span>Telemetría y Watchdog</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="maintenance" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="maintenance" data-tooltip="Mantenimiento" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
               </svg>
@@ -166,7 +182,7 @@
 
           <div class="nav-group" data-nav-group="equipo-red">
             <div class="nav-group-label">Equipo y Red</div>
-            <button type="button" class="nav-item" data-view="hardware" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="hardware" data-tooltip="Diagnóstico PC" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="4" y="4" width="16" height="16" rx="2" />
                 <rect x="9" y="9" width="6" height="6" />
@@ -182,7 +198,7 @@
               <span>Diagnóstico PC</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="network" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="network" data-tooltip="Red y Paquetes" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
                 <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
@@ -192,7 +208,7 @@
               <span>Red y Paquetes</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="marketing" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="marketing" data-tooltip="Marketing y video" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
               <span>Marketing y video</span>
             </button>
@@ -200,7 +216,7 @@
 
           <div class="nav-group" data-nav-group="sistema">
             <div class="nav-group-label">Sistema</div>
-            <button type="button" class="nav-item" data-view="settings" role="tab" aria-selected="false">
+            <button type="button" class="nav-item" data-view="settings" data-tooltip="Ajustes" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="3" />
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -220,7 +236,7 @@
             <span id="letopBadgeText">Programa no detectado</span>
           </div>
           <div id="sidebarModulesSummary" class="sidebar-modules-row" title="Módulos cargados en esta PC">
-            <span class="pill pill-neutral">Módulos: Núcleo · Artes WebP</span>
+            <span class="pill pill-neutral">Módulos: Núcleo · Artes · Estudio TIFF · IA</span>
           </div>
           <div class="sidebar-meta-row">
             <span id="privilegePill" class="pill pill-neutral">Estándar</span>
@@ -259,6 +275,60 @@
 
       <!-- Main Content Stage -->
       <main class="content-stage">
+        <header id="stageTopbar" class="stage-topbar" aria-label="Controles de pantalla y menú">
+          <div class="stage-topbar-left">
+            <button
+              id="stageSidebarToggleBtn"
+              type="button"
+              class="btn btn-ghost btn-sm stage-icon-btn"
+              title="Mostrar u ocultar menú lateral (Ctrl+B)"
+              aria-label="Mostrar u ocultar menú lateral"
+              aria-controls="appSidebar"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+              <span class="stage-btn-label">Menú</span>
+            </button>
+            <button
+              id="stageSidebarModeCycleBtn"
+              type="button"
+              class="btn btn-ghost btn-sm stage-mode-cycle-btn"
+              title="Alternar barra lateral: Expandida / Solo iconos / Oculta"
+            >
+              Expandida
+            </button>
+            <span id="stageActiveViewTitle" class="stage-active-view-title">Control</span>
+          </div>
+          <div class="stage-topbar-right">
+            <button
+              id="stageQuickCmdBtn"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Paleta de Comandos Rápidos (Ctrl+K)"
+            >
+              Comandos <kbd class="cmdk-kbd">Ctrl+K</kbd>
+            </button>
+            <button
+              id="stageMotionToggleBtn"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Alternar nivel de efectos y animaciones"
+            >
+              Efectos: Studio
+            </button>
+            <button
+              id="stageDensityToggleBtn"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Alternar densidad de interfaz (Normal / Compacta)"
+            >
+              Densidad: Cómoda
+            </button>
+          </div>
+        </header>
         <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
         <div id="remoteSessionBanner" class="alert-banner alert-amber hidden" role="status" aria-live="polite" style="margin-bottom: 10px;">
           <div class="alert-copy">
@@ -3251,6 +3321,7 @@
           <div id="settingsSubTabs" class="settings-subtabs" role="tablist" aria-label="Categorías de Ajustes">
             <button type="button" class="art-scope-btn is-active" data-settings-tab="all">Todo</button>
             <button type="button" class="art-scope-btn" data-settings-tab="general">General y Módulos</button>
+            <button type="button" class="art-scope-btn" data-settings-tab="appearance">Apariencia e IA</button>
             <button type="button" class="art-scope-btn" data-settings-tab="performance">Rendimiento y Permisos</button>
             <button type="button" class="art-scope-btn rip-only-ui" data-settings-tab="rip">Impresora / RIP</button>
             <button type="button" class="art-scope-btn" data-settings-tab="system">Sistema y Updates</button>
@@ -3262,7 +3333,7 @@
             <div class="card-head">
               <div>
                 <h2>Módulos activos de esta PC</h2>
-                <p class="card-desc">Solo se cargan los procesos y herramientas necesarios según el puesto. Los módulos de impresora/RIP se activan únicamente en estaciones con impresora (como Billy).</p>
+                <p class="card-desc">Solo se cargan los procesos y herramientas necesarios según el puesto (Estudio TIFF &amp; Mejorador IA están disponibles en todo el equipo; los módulos RIP se activan solo en estaciones con impresora).</p>
               </div>
               <button id="saveModulesBtn" type="button" class="btn btn-primary btn-sm">Aplicar módulos</button>
             </div>
@@ -3282,6 +3353,77 @@
                 <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
                 <span class="toggle-label"><strong>Servidor LAN Android</strong> (control directo por Wi‑Fi local en puerto 47821)</span>
               </label>
+            </div>
+          </div>
+
+          <!-- Appearance, Sidebar & Effects -->
+          <div class="glass-card" data-settings-section="appearance">
+            <div class="card-head">
+              <div>
+                <h2>Apariencia, Barra Lateral y Efectos</h2>
+                <p class="card-desc">Personaliza cómo se comporta la barra lateral, la densidad visual en laptops o monitores grandes y el nivel de animaciones Studio.</p>
+              </div>
+              <span class="pill pill-cyan">Atajo: Ctrl+B</span>
+            </div>
+            <div class="form-row-wrap">
+              <div class="field-grow">
+                <label for="settingsSidebarModeSelect" class="field-label">Estado de barra lateral (Escritorio)</label>
+                <select id="settingsSidebarModeSelect" class="input select-input input-compact">
+                  <option value="expanded">Expandida (completa · 238 px)</option>
+                  <option value="compact">Compacta (solo iconos · 70 px)</option>
+                  <option value="hidden">Oculta (pantalla completa)</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsMotionModeSelect" class="field-label">Efectos, animaciones y transiciones</label>
+                <select id="settingsMotionModeSelect" class="input select-input input-compact">
+                  <option value="full">Studio Motion (completo · recomendado)</option>
+                  <option value="reduced">Reducido (mínimo consumo / accesibilidad)</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsDensityModeSelect" class="field-label">Densidad de pantalla</label>
+                <select id="settingsDensityModeSelect" class="input select-input input-compact">
+                  <option value="comfortable">Cómoda (espaciado estándar)</option>
+                  <option value="compact">Compacta (aprovecha laptops y pantallas 1366px)</option>
+                </select>
+              </div>
+            </div>
+            <div class="header-actions">
+              <span class="pill pill-neutral">Ctrl+B · Mostrar/ocultar barra</span>
+              <span class="pill pill-neutral">Ctrl+K · Paleta de comandos</span>
+              <span class="pill pill-neutral">Esc · Cerrar menú / modales</span>
+            </div>
+          </div>
+
+          <!-- Estudio TIFF & Mejorador IA Preferences -->
+          <div class="glass-card" data-settings-section="appearance">
+            <div class="card-head">
+              <div>
+                <h2>Estudio TIFF &amp; Mejorador IA</h2>
+                <p class="card-desc">Administra el motor local Real-ESRGAN GPU Vulkan, la carpeta predeterminada de exportación TIFF y el token opcional de respaldo en la nube.</p>
+              </div>
+              <span id="settingsAiEnginePill" class="pill pill-neutral">Verificando motor IA…</span>
+            </div>
+            <div class="form-row-wrap">
+              <div class="field-grow">
+                <label for="settingsTiffOutputDirInput" class="field-label">Carpeta predeterminada de salida (TIFF / Mejorador IA)</label>
+                <div class="input-with-action">
+                  <input id="settingsTiffOutputDirInput" type="text" class="input mono-input" placeholder="Opcional (ej: D:\Artes_TIFF_Listos)" autocomplete="off" />
+                  <button id="settingsPickTiffOutputBtn" type="button" class="btn btn-ghost btn-sm">Elegir carpeta…</button>
+                </div>
+              </div>
+              <div class="field-grow">
+                <label for="settingsReplicateTokenInput" class="field-label">Token opcional Nube Replicate (si la PC no tiene GPU Vulkan)</label>
+                <input id="settingsReplicateTokenInput" type="password" class="input mono-input" placeholder="r8_... (opcional, queda en esta PC)" autocomplete="off" />
+              </div>
+            </div>
+            <div class="header-actions">
+              <button id="settingsRefreshAiBtn" type="button" class="btn btn-ghost btn-sm">Verificar motor</button>
+              <button id="settingsInstallEsrganBtn" type="button" class="btn btn-cyan btn-sm">Instalar Real-ESRGAN GPU</button>
+              <button id="settingsSaveAiBtn" type="button" class="btn btn-primary btn-sm">Guardar ajustes IA</button>
+              <button id="settingsOpenTiffStudioBtn" type="button" class="btn btn-ghost btn-sm">Abrir Estudio TIFF</button>
+              <button id="settingsOpenEnhancerBtn" type="button" class="btn btn-ghost btn-sm">Abrir Mejorador IA</button>
             </div>
           </div>
 
@@ -3497,7 +3639,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.30.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.45.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -3660,8 +3802,8 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.28.0</span></h2>
-                  <p class="card-desc">Centro de control Windows · Impresoras, red y operación Visual Corp</p>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.45.0</span></h2>
+                  <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>
             </div>
@@ -4114,5 +4256,6 @@
     <script src="tiff-studio.js"></script>
     <script src="image-enhancer.js"></script>
     <script src="app.js"></script>
+    <script src="ui-shell.js"></script>
   </body>
 </html>

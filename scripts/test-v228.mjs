@@ -181,7 +181,7 @@ test('v2.28.0 IPC, preload and HTML modals are wired cleanly without window.prom
   assert.equal(renamePreloadCount, 2, 'renameArtFile debe exponerse en letopBridge y vcBridge');
   assert.equal(deletePreloadCount, 2, 'deleteArtFile debe exponerse en letopBridge y vcBridge');
 
-  assert.match(htmlSrc, /id="aboutVersionLabel"[^>]*>v2\.28\.0</);
+  assert.match(htmlSrc, /id="aboutVersionLabel"[^>]*>v2\.(2[8-9]|[3-9]\d)\.\d+</);
   assert.match(htmlSrc, /id="artRenameModalOverlay"/);
   assert.match(htmlSrc, /id="artDeleteModalOverlay"/);
   assert.match(htmlSrc, /id="confirmArtDeleteBtn"/);

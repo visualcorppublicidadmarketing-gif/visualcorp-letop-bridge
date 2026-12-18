@@ -11294,6 +11294,7 @@
   };
 
   function hasAnyModalOpen() {
+    if (document.body.classList.contains('drawer-open')) return true;
     return Array.from(document.querySelectorAll('.modal-overlay')).some(
       (el) => !el.classList.contains('hidden')
     );
@@ -11329,6 +11330,7 @@
       void syncDockedSuiteEmbed();
     });
   }
+  window.vcSyncDockedSuiteEmbed = scheduleDockedSuiteEmbedSync;
 
   async function refreshPosRecentOrders() {
     if (!els.posRecentOrdersStrip || !window.letopBridge?.getAdminPosOrders) return;
