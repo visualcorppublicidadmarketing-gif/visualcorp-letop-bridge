@@ -51,7 +51,7 @@
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.48.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.49.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -79,19 +79,11 @@
         </div>
 
         <nav class="sidebar-nav" role="tablist" aria-label="Vistas">
-          <div class="nav-group" data-nav-group="operacion">
-            <div class="nav-group-label">Operación e Impresión</div>
-            <button type="button" class="nav-item active" data-view="control" data-tooltip="Control" role="tab" aria-selected="true">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="7" height="7" rx="2" />
-                <rect x="14" y="3" width="7" height="7" rx="2" />
-                <rect x="3" y="14" width="7" height="7" rx="2" />
-                <rect x="14" y="14" width="7" height="7" rx="2" />
-              </svg>
-              <span>Control</span>
-              <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
+          <div class="nav-group" data-nav-group="produccion">
+            <button type="button" class="nav-group-label nav-group-toggle" aria-expanded="true">
+              <span>Producción y Taller</span>
+              <span class="nav-group-chev" aria-hidden="true">▾</span>
             </button>
-
             <button type="button" class="nav-item" data-view="art-queue" data-tooltip="Cola de Artes" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -102,6 +94,27 @@
               <span id="navArtQueueBadge" class="pill pill-mono hidden">0</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="work-orders" data-tooltip="Órdenes de Trabajo" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                <rect x="9" y="3" width="6" height="4" rx="1" />
+                <path d="M9 12h6M9 16h4" />
+              </svg>
+              <span>Órdenes de Trabajo</span>
+              <span id="navWorkOrdersBadge" class="pill pill-mono hidden">0</span>
+            </button>
+
+            <button type="button" class="nav-item" data-view="daily-print" data-tooltip="Historial de Impresión" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /></svg>
+              <span>Historial de Impresión</span>
+            </button>
+          </div>
+
+          <div class="nav-group" data-nav-group="creativo">
+            <button type="button" class="nav-group-label nav-group-toggle" aria-expanded="true">
+              <span>Estudio Creativo IA</span>
+              <span class="nav-group-chev" aria-hidden="true">▾</span>
+            </button>
             <button type="button" class="nav-item" data-view="tiff-studio" data-tooltip="Estudio TIFF &amp; IA" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1m0-12.8l-2.1 2.1m-8.6 8.6l-2.1 2.1" />
@@ -119,31 +132,23 @@
               <span>Mejorador IA</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="work-orders" data-tooltip="Órdenes de Trabajo" role="tab" aria-selected="false">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
-                <rect x="9" y="3" width="6" height="4" rx="1" />
-                <path d="M9 12h6M9 16h4" />
-              </svg>
-              <span>Órdenes de Trabajo</span>
-              <span id="navWorkOrdersBadge" class="pill pill-mono hidden">0</span>
+            <button type="button" class="nav-item" data-view="marketing" data-tooltip="Marketing y video" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+              <span>Marketing y video</span>
             </button>
+          </div>
 
+          <div class="nav-group" data-nav-group="gestion">
+            <button type="button" class="nav-group-label nav-group-toggle" aria-expanded="true">
+              <span>Ventas y Gestión</span>
+              <span class="nav-group-chev" aria-hidden="true">▾</span>
+            </button>
             <button type="button" class="nav-item" data-view="pos-suite" data-tooltip="POS Ventas" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <rect x="2" y="4" width="20" height="16" rx="2" />
                 <path d="M2 10h20M7 15h4M15 15h2" />
               </svg>
               <span>POS Ventas</span>
-            </button>
-
-            <button type="button" class="nav-item" data-view="fleet-tower" data-tooltip="Torre de Control" role="tab" aria-selected="false">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="2" y="3" width="20" height="7" rx="2" />
-                <rect x="2" y="14" width="20" height="7" rx="2" />
-                <path d="M6 6.5h.01M6 17.5h.01M10 6.5h8M10 17.5h8" />
-              </svg>
-              <span>Torre de Control</span>
             </button>
 
             <button type="button" class="nav-item" data-view="admin-suite" data-tooltip="Suite Admin" role="tab" aria-selected="false">
@@ -155,14 +160,35 @@
               <span>Suite Admin</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="fleet-tower" data-tooltip="Torre de Control" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="7" rx="2" />
+                <rect x="2" y="14" width="20" height="7" rx="2" />
+                <path d="M6 6.5h.01M6 17.5h.01M10 6.5h8M10 17.5h8" />
+              </svg>
+              <span>Torre de Control</span>
+            </button>
+          </div>
+
+          <div class="nav-group" data-nav-group="impresion">
+            <button type="button" class="nav-group-label nav-group-toggle" aria-expanded="true">
+              <span>Impresora y RIP</span>
+              <span class="nav-group-chev" aria-hidden="true">▾</span>
+            </button>
             <button id="togglePrinterToolsBtn" type="button" class="nav-printer-collapse-btn hidden" aria-expanded="false">
               <span>Impresión / RIP (opcional)</span>
               <span id="togglePrinterToolsChevron" aria-hidden="true">▸</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="daily-print" data-tooltip="Cola de impresión diaria" role="tab" aria-selected="false">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /></svg>
-              <span>Cola de impresión diaria</span>
+            <button type="button" class="nav-item active" data-view="control" data-tooltip="Control RIP" role="tab" aria-selected="true">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="2" />
+                <rect x="14" y="3" width="7" height="7" rx="2" />
+                <rect x="3" y="14" width="7" height="7" rx="2" />
+                <rect x="14" y="14" width="7" height="7" rx="2" />
+              </svg>
+              <span>Control RIP</span>
+              <span id="navAlertDot" class="nav-dot hidden" aria-hidden="true"></span>
             </button>
 
             <button type="button" class="nav-item" data-view="macros" data-tooltip="Macros y Secuencias" role="tab" aria-selected="false">
@@ -188,8 +214,21 @@
             </button>
           </div>
 
-          <div class="nav-group" data-nav-group="equipo-red">
-            <div class="nav-group-label">Equipo y Red</div>
+          <div class="nav-group" data-nav-group="sistema">
+            <button type="button" class="nav-group-label nav-group-toggle" aria-expanded="true">
+              <span>Equipo, Red y Sistema</span>
+              <span class="nav-group-chev" aria-hidden="true">▾</span>
+            </button>
+            <button type="button" class="nav-item" data-view="network" data-tooltip="Red y Paquetes" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
+                <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
+                <line x1="6" y1="6" x2="6.01" y2="6" />
+                <line x1="6" y1="18" x2="6.01" y2="18" />
+              </svg>
+              <span>Red y Paquetes</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="hardware" data-tooltip="Diagnóstico PC" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -206,24 +245,6 @@
               <span>Diagnóstico PC</span>
             </button>
 
-            <button type="button" class="nav-item" data-view="network" data-tooltip="Red y Paquetes" role="tab" aria-selected="false">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
-                <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
-                <line x1="6" y1="6" x2="6.01" y2="6" />
-                <line x1="6" y1="18" x2="6.01" y2="18" />
-              </svg>
-              <span>Red y Paquetes</span>
-            </button>
-
-            <button type="button" class="nav-item" data-view="marketing" data-tooltip="Marketing y video" role="tab" aria-selected="false">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
-              <span>Marketing y video</span>
-            </button>
-          </div>
-
-          <div class="nav-group" data-nav-group="sistema">
-            <div class="nav-group-label">Sistema</div>
             <button type="button" class="nav-item" data-view="settings" data-tooltip="Ajustes" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="3" />
@@ -235,13 +256,15 @@
         </nav>
 
         <div class="sidebar-footer">
-          <div id="supabaseBadge" class="status-chip status-neutral" role="status" aria-live="polite">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="supabaseBadgeText">Sin emparejar</span>
-          </div>
-          <div id="letopBadge" class="status-chip status-neutral rip-only-ui" role="status" aria-live="polite">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="letopBadgeText">Programa no detectado</span>
+          <div class="sidebar-status-grid">
+            <div id="supabaseBadge" class="status-chip status-neutral" role="status" aria-live="polite">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="supabaseBadgeText">Sin emparejar</span>
+            </div>
+            <div id="letopBadge" class="status-chip status-neutral rip-only-ui" role="status" aria-live="polite">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="letopBadgeText">Sin RIP</span>
+            </div>
           </div>
           <div id="sidebarModulesSummary" class="sidebar-modules-row" title="Módulos cargados en esta PC">
             <span class="pill pill-neutral">Módulos: Núcleo · Artes · Estudio TIFF · IA</span>
@@ -3733,7 +3756,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.48.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.49.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -3896,7 +3919,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.48.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.49.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>

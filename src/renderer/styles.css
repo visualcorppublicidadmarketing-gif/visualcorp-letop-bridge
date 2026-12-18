@@ -6982,7 +6982,7 @@ code {
 :root {
   --vc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --vc-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
-  --vc-sidebar-w: 238px;
+  --vc-sidebar-w: 252px;
 }
 
 .workspace-shell {
@@ -7006,12 +7006,22 @@ code {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
+}
+
+.sidebar-brand-head .brand-wordmark {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  max-width: 164px;
+  height: auto;
 }
 
 .sidebar-collapse-btn {
-  flex: 0 0 auto;
+  flex: 0 0 30px;
   width: 30px;
   height: 30px;
+  margin-left: auto;
   border-radius: 9px;
   border: 1px solid var(--glass-border);
   background: rgba(255, 255, 255, 0.04);
@@ -9092,6 +9102,104 @@ body[data-theme='light'] .art-nesting-sheet {
 
 body[data-theme='light'] .art-nesting-rect-label {
   fill: #0f172a;
+}
+
+/* ================= v2.49.0 BARRA LATERAL ORGANIZADA Y PLEGABLE ================= */
+.sidebar {
+  gap: 8px;
+  padding: 12px 10px 14px;
+}
+
+.sidebar-printer-box {
+  padding: 7px 9px;
+  gap: 4px;
+}
+
+.sidebar-nav {
+  gap: 4px;
+}
+
+.nav-group {
+  padding: 2px 0 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.nav-group:last-child {
+  border-bottom: none;
+}
+
+.nav-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 5px 10px 4px;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.nav-group-toggle:hover {
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.nav-group-chev {
+  font-size: 11px;
+  transition: transform 180ms var(--vc-ease-out);
+}
+
+.nav-group.is-collapsed .nav-group-chev {
+  transform: rotate(-90deg);
+}
+
+body:not([data-sidebar-mode='compact']) .nav-group.is-collapsed > .nav-item {
+  display: none;
+}
+
+.sidebar-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sidebar-status-grid .status-chip {
+  min-width: 0;
+  padding: 5px 7px;
+  font-size: 11px;
+  justify-content: flex-start;
+}
+
+.sidebar-status-grid .status-chip span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-sidebar-mode='compact'] .sidebar-status-grid {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+body[data-theme='light'] .nav-group {
+  border-bottom-color: rgba(15, 23, 42, 0.07);
+}
+
+body[data-theme='light'] .nav-group-toggle {
+  color: #64748b;
+}
+
+body[data-theme='light'] .nav-group-toggle:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.05);
 }
 
 
