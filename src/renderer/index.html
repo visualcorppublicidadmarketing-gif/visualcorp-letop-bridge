@@ -12,6 +12,14 @@
   </head>
   <body>
     <div class="ambient-bg" aria-hidden="true"></div>
+    <div class="vc-aurora-stage" aria-hidden="true">
+      <span class="vc-orb vc-orb-cyan"></span>
+      <span class="vc-orb vc-orb-magenta"></span>
+      <span class="vc-orb vc-orb-gold"></span>
+      <div class="vc-studio-grid"></div>
+    </div>
+    <div id="vcCursorHalo" class="vc-cursor-halo" aria-hidden="true"></div>
+    <div id="vcCursorDot" class="vc-cursor-dot" aria-hidden="true"></div>
 
     <div class="workspace-shell">
       <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
@@ -43,7 +51,7 @@
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.45.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.46.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -310,6 +318,22 @@
               title="Paleta de Comandos Rápidos (Ctrl+K)"
             >
               Comandos <kbd class="cmdk-kbd">Ctrl+K</kbd>
+            </button>
+            <button
+              id="stageThemeToggleBtn"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Cambiar entre modo oscuro y modo claro"
+            >
+              Tema: Oscuro
+            </button>
+            <button
+              id="stageLightingCycleBtn"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              title="Cambiar ambiente de luces (Obsidian CMYK / Aurora Neón / Sigilo)"
+            >
+              Luces: CMYK
             </button>
             <button
               id="stageMotionToggleBtn"
@@ -3320,12 +3344,36 @@
 
           <div id="settingsSubTabs" class="settings-subtabs" role="tablist" aria-label="Categorías de Ajustes">
             <button type="button" class="art-scope-btn is-active" data-settings-tab="all">Todo</button>
-            <button type="button" class="art-scope-btn" data-settings-tab="general">General y Módulos</button>
             <button type="button" class="art-scope-btn" data-settings-tab="appearance">Apariencia e IA</button>
+            <button type="button" class="art-scope-btn" data-settings-tab="general">General y Módulos</button>
             <button type="button" class="art-scope-btn" data-settings-tab="performance">Rendimiento y Permisos</button>
             <button type="button" class="art-scope-btn rip-only-ui" data-settings-tab="rip">Impresora / RIP</button>
             <button type="button" class="art-scope-btn" data-settings-tab="system">Sistema y Updates</button>
             <button type="button" class="art-scope-btn" data-settings-tab="advanced">Avanzado / Diagnóstico</button>
+          </div>
+
+          <!-- Modern Quick Settings Summary Strip -->
+          <div id="settingsQuickStrip" class="settings-quick-strip" data-settings-section="appearance">
+            <button id="quickThemeBtn" type="button" class="settings-quick-tile">
+              <span class="settings-quick-label">Tema visual</span>
+              <strong id="quickThemeValue" class="settings-quick-val">Oscuro Studio</strong>
+            </button>
+            <button id="quickSidebarBtn" type="button" class="settings-quick-tile">
+              <span class="settings-quick-label">Barra lateral (Ctrl+B)</span>
+              <strong id="quickSidebarValue" class="settings-quick-val">Expandida</strong>
+            </button>
+            <button id="quickLightingBtn" type="button" class="settings-quick-tile">
+              <span class="settings-quick-label">Luces Studio</span>
+              <strong id="quickLightingValue" class="settings-quick-val">CMYK</strong>
+            </button>
+            <button id="quickDensityBtn" type="button" class="settings-quick-tile">
+              <span class="settings-quick-label">Densidad</span>
+              <strong id="quickDensityValue" class="settings-quick-val">Cómoda</strong>
+            </button>
+            <button id="quickCursorBtn" type="button" class="settings-quick-tile">
+              <span class="settings-quick-label">Cursor Studio</span>
+              <strong id="quickCursorValue" class="settings-quick-val">Studio Halo</strong>
+            </button>
           </div>
 
           <!-- Active Modules Selector -->
@@ -3367,6 +3415,13 @@
             </div>
             <div class="form-row-wrap">
               <div class="field-grow">
+                <label for="settingsThemeModeSelect" class="field-label">Tema de color de la aplicación</label>
+                <select id="settingsThemeModeSelect" class="input select-input input-compact">
+                  <option value="dark">Oscuro (Obsidian Studio · recomendado)</option>
+                  <option value="light">Claro (Studio Daylight · alta legibilidad)</option>
+                </select>
+              </div>
+              <div class="field-grow">
                 <label for="settingsSidebarModeSelect" class="field-label">Estado de barra lateral (Escritorio)</label>
                 <select id="settingsSidebarModeSelect" class="input select-input input-compact">
                   <option value="expanded">Expandida (completa · 238 px)</option>
@@ -3386,6 +3441,21 @@
                 <select id="settingsDensityModeSelect" class="input select-input input-compact">
                   <option value="comfortable">Cómoda (espaciado estándar)</option>
                   <option value="compact">Compacta (aprovecha laptops y pantallas 1366px)</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsLightingThemeSelect" class="field-label">Ambiente de luces Studio Lumina</label>
+                <select id="settingsLightingThemeSelect" class="input select-input input-compact">
+                  <option value="obsidian-cmyk">Obsidian CMYK (Equilibrado · recomendado)</option>
+                  <option value="aurora-neon">Aurora Neón (Luces y reflejos intensos)</option>
+                  <option value="stealth-minimal">Sigilo Oscuro (Luces mínimas)</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsCursorModeSelect" class="field-label">Puntero interactivo Studio</label>
+                <select id="settingsCursorModeSelect" class="input select-input input-compact">
+                  <option value="studio">Studio Halo (puntero luminoso magnético)</option>
+                  <option value="system">Clásico de Windows (sin halo)</option>
                 </select>
               </div>
             </div>
@@ -3639,7 +3709,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.45.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.46.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -3802,7 +3872,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.45.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.46.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>

@@ -413,9 +413,11 @@
     const wrap = $('ieProgressWrap');
     if (!wrap) return;
     wrap.classList.remove('hidden');
+    const pctVal = Math.round(percent || 0);
     $('ieProgressStage').textContent = message || 'Procesando...';
-    $('ieProgressPct').textContent = `${Math.round(percent || 0)}%`;
+    $('ieProgressPct').textContent = `${pctVal}%`;
     $('ieProgressFill').style.width = `${Math.min(100, Math.max(0, Number(percent || 0)))}%`;
+    $('ieCancelBtn')?.classList.toggle('hidden', pctVal >= 100);
   }
 
   function hideProgress() {

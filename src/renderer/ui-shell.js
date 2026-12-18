@@ -4,12 +4,32 @@
   const STORAGE_SIDEBAR_MODE = 'vc_sidebar_mode';
   const STORAGE_MOTION_MODE = 'vc_motion_mode';
   const STORAGE_DENSITY_MODE = 'vc_density_mode';
+  const STORAGE_LIGHTING_THEME = 'vc_lighting_theme';
+  const STORAGE_THEME_MODE = 'vc_theme_mode';
+  const STORAGE_CURSOR_MODE = 'vc_cursor_mode';
   const NARROW_BREAKPOINT = 980;
 
   const SIDEBAR_MODE_LABELS = {
     expanded: 'Expandida',
     compact: 'Solo iconos',
     hidden: 'Oculta',
+  };
+
+  const LIGHTING_THEME_LABELS = {
+    'obsidian-cmyk': 'Luces: CMYK',
+    'aurora-neon': 'Luces: Aurora Neón',
+    'stealth-minimal': 'Luces: Sigilo',
+  };
+
+  const LIGHTING_SHORT_LABELS = {
+    'obsidian-cmyk': 'CMYK',
+    'aurora-neon': 'Aurora Neón',
+    'stealth-minimal': 'Sigilo',
+  };
+
+  const THEME_LABELS = {
+    dark: 'Tema: Oscuro',
+    light: 'Tema: Claro',
   };
 
   function safeReadStorage(key, fallback, allowed) {
@@ -29,8 +49,19 @@
   let sidebarMode = safeReadStorage(STORAGE_SIDEBAR_MODE, 'expanded', ['expanded', 'compact', 'hidden']);
   let motionMode = safeReadStorage(STORAGE_MOTION_MODE, 'full', ['full', 'reduced']);
   let densityMode = safeReadStorage(STORAGE_DENSITY_MODE, 'comfortable', ['comfortable', 'compact']);
+  let lightingTheme = safeReadStorage(STORAGE_LIGHTING_THEME, 'obsidian-cmyk', ['obsidian-cmyk', 'aurora-neon', 'stealth-minimal']);
+  let themeMode = safeReadStorage(STORAGE_THEME_MODE, 'dark', ['dark', 'light']);
+  let cursorMode = safeReadStorage(STORAGE_CURSOR_MODE, 'studio', ['studio', 'system']);
   let drawerOpen = false;
   let embedSyncTimer = null;
+  let spotlightRaf = null;
+  let lastPointerEvent = null;
+  let cursorRaf = null;
+  let cursorVisible = false;
+  let ptrX = -200;
+  let ptrY = -200;
+  let haloX = -200;
+  let haloY = -200;
 
   const sidebar = document.getElementById('appSidebar');
   const backdrop = document.getElementById('sidebarBackdrop');
@@ -40,12 +71,31 @@
   const activeViewTitleEl = document.getElementById('stageActiveViewTitle');
   const stageQuickCmdBtn = document.getElementById('stageQuickCmdBtn');
   const openCmdkBtn = document.getElementById('openCommandPaletteBtn');
+  const stageThemeToggleBtn = document.getElementById('stageThemeToggleBtn');
+  const stageLightingCycleBtn = document.getElementById('stageLightingCycleBtn');
   const stageMotionToggleBtn = document.getElementById('stageMotionToggleBtn');
   const stageDensityToggleBtn = document.getElementById('stageDensityToggleBtn');
 
+  const settingsThemeSelect = document.getElementById('settingsThemeModeSelect');
   const settingsSidebarSelect = document.getElementById('settingsSidebarModeSelect');
   const settingsMotionSelect = document.getElementById('settingsMotionModeSelect');
   const settingsDensitySelect = document.getElementById('settingsDensityModeSelect');
+  const settingsLightingSelect = document.getElementById('settingsLightingThemeSelect');
+  const settingsCursorSelect = document.getElementById('settingsCursorModeSelect');
+
+  const cursorHaloEl = document.getElementById('vcCursorHalo');
+  const cursorDotEl = document.getElementById('vcCursorDot');
+
+  const quickThemeBtn = document.getElementById('quickThemeBtn');
+  const quickThemeValue = document.getElementById('quickThemeValue');
+  const quickSidebarBtn = document.getElementById('quickSidebarBtn');
+  const quickSidebarValue = document.getElementById('quickSidebarValue');
+  const quickLightingBtn = document.getElementById('quickLightingBtn');
+  const quickLightingValue = document.getElementById('quickLightingValue');
+  const quickDensityBtn = document.getElementById('quickDensityBtn');
+  const quickDensityValue = document.getElementById('quickDensityValue');
+  const quickCursorBtn = document.getElementById('quickCursorBtn');
+  const quickCursorValue = document.getElementById('quickCursorValue');
 
   const settingsAiEnginePill = document.getElementById('settingsAiEnginePill');
   const settingsRefreshAiBtn = document.getElementById('settingsRefreshAiBtn');
@@ -80,6 +130,10 @@
     document.body.dataset.sidebarMode = sidebarMode;
     document.body.dataset.motion = motionMode;
     document.body.dataset.density = densityMode;
+    document.body.dataset.lighting = lightingTheme;
+    document.body.dataset.theme = themeMode;
+    document.body.dataset.cursor = cursorMode;
+    document.documentElement.dataset.theme = themeMode;
     document.body.classList.toggle('drawer-open', narrow && drawerOpen);
 
     if (backdrop) {
@@ -102,11 +156,20 @@
     if (stageCycleBtn) {
       stageCycleBtn.textContent = SIDEBAR_MODE_LABELS[sidebarMode] || 'Expandida';
     }
+    if (stageThemeToggleBtn) {
+      stageThemeToggleBtn.textContent = THEME_LABELS[themeMode] || 'Tema: Oscuro';
+    }
+    if (stageLightingCycleBtn) {
+      stageLightingCycleBtn.textContent = LIGHTING_THEME_LABELS[lightingTheme] || 'Luces: CMYK';
+    }
     if (stageMotionToggleBtn) {
       stageMotionToggleBtn.textContent = motionMode === 'reduced' ? 'Efectos: Reducido' : 'Efectos: Studio';
     }
     if (stageDensityToggleBtn) {
       stageDensityToggleBtn.textContent = densityMode === 'compact' ? 'Densidad: Compacta' : 'Densidad: Cómoda';
+    }
+    if (settingsThemeSelect && settingsThemeSelect.value !== themeMode) {
+      settingsThemeSelect.value = themeMode;
     }
     if (settingsSidebarSelect && settingsSidebarSelect.value !== sidebarMode) {
       settingsSidebarSelect.value = sidebarMode;
@@ -117,8 +180,70 @@
     if (settingsDensitySelect && settingsDensitySelect.value !== densityMode) {
       settingsDensitySelect.value = densityMode;
     }
+    if (settingsLightingSelect && settingsLightingSelect.value !== lightingTheme) {
+      settingsLightingSelect.value = lightingTheme;
+    }
+    if (settingsCursorSelect && settingsCursorSelect.value !== cursorMode) {
+      settingsCursorSelect.value = cursorMode;
+    }
+    if (quickThemeValue) {
+      quickThemeValue.textContent = themeMode === 'light' ? 'Claro Daylight' : 'Oscuro Studio';
+    }
+    if (quickSidebarValue) {
+      quickSidebarValue.textContent = SIDEBAR_MODE_LABELS[sidebarMode] || 'Expandida';
+    }
+    if (quickLightingValue) {
+      quickLightingValue.textContent = LIGHTING_SHORT_LABELS[lightingTheme] || 'CMYK';
+    }
+    if (quickDensityValue) {
+      quickDensityValue.textContent = densityMode === 'compact' ? 'Compacta' : 'Cómoda';
+    }
+    if (quickCursorValue) {
+      quickCursorValue.textContent = cursorMode === 'system' ? 'Windows' : 'Studio Halo';
+    }
+
+    if (cursorMode === 'system' || motionMode === 'reduced') {
+      cursorVisible = false;
+      cursorHaloEl?.classList.remove('is-visible', 'is-hover', 'is-down');
+      cursorDotEl?.classList.remove('is-visible', 'is-down');
+    }
 
     triggerEmbedAndResizeSync();
+  }
+
+  function setCursorMode(nextCursor) {
+    if (!['studio', 'system'].includes(nextCursor)) return;
+    cursorMode = nextCursor;
+    safeWriteStorage(STORAGE_CURSOR_MODE, cursorMode);
+    applyUiState();
+  }
+
+  function toggleCursorMode() {
+    setCursorMode(cursorMode === 'studio' ? 'system' : 'studio');
+  }
+
+  function setThemeMode(nextTheme) {
+    if (!['dark', 'light'].includes(nextTheme)) return;
+    themeMode = nextTheme;
+    safeWriteStorage(STORAGE_THEME_MODE, themeMode);
+    applyUiState();
+  }
+
+  function toggleThemeMode() {
+    setThemeMode(themeMode === 'dark' ? 'light' : 'dark');
+  }
+
+  function setLightingTheme(nextTheme) {
+    if (!['obsidian-cmyk', 'aurora-neon', 'stealth-minimal'].includes(nextTheme)) return;
+    lightingTheme = nextTheme;
+    safeWriteStorage(STORAGE_LIGHTING_THEME, lightingTheme);
+    applyUiState();
+  }
+
+  function cycleLightingTheme() {
+    const order = ['obsidian-cmyk', 'aurora-neon', 'stealth-minimal'];
+    const idx = order.indexOf(lightingTheme);
+    setLightingTheme(order[(idx + 1) % order.length]);
   }
 
   function setSidebarMode(nextMode) {
@@ -239,12 +364,27 @@
     openCmdkBtn?.click();
   });
 
+  stageThemeToggleBtn?.addEventListener('click', toggleThemeMode);
+  quickThemeBtn?.addEventListener('click', toggleThemeMode);
+  quickSidebarBtn?.addEventListener('click', cycleSidebarMode);
+  quickLightingBtn?.addEventListener('click', cycleLightingTheme);
+  quickDensityBtn?.addEventListener('click', () => {
+    setDensityMode(densityMode === 'comfortable' ? 'compact' : 'comfortable');
+  });
+  quickCursorBtn?.addEventListener('click', toggleCursorMode);
+
+  stageLightingCycleBtn?.addEventListener('click', cycleLightingTheme);
+
   stageMotionToggleBtn?.addEventListener('click', () => {
     setMotionMode(motionMode === 'full' ? 'reduced' : 'full');
   });
 
   stageDensityToggleBtn?.addEventListener('click', () => {
     setDensityMode(densityMode === 'comfortable' ? 'compact' : 'comfortable');
+  });
+
+  settingsThemeSelect?.addEventListener('change', () => {
+    setThemeMode(settingsThemeSelect.value);
   });
 
   settingsSidebarSelect?.addEventListener('change', () => {
@@ -258,6 +398,38 @@
   settingsDensitySelect?.addEventListener('change', () => {
     setDensityMode(settingsDensitySelect.value);
   });
+
+  settingsLightingSelect?.addEventListener('change', () => {
+    setLightingTheme(settingsLightingSelect.value);
+  });
+
+  settingsCursorSelect?.addEventListener('change', () => {
+    setCursorMode(settingsCursorSelect.value);
+  });
+
+  // Interactive spotlight cursor glow on luminous cards (rAF-throttled)
+  document.addEventListener(
+    'pointermove',
+    (ev) => {
+      if (motionMode === 'reduced' || lightingTheme === 'stealth-minimal') return;
+      lastPointerEvent = ev;
+      if (spotlightRaf) return;
+      spotlightRaf = requestAnimationFrame(() => {
+        spotlightRaf = null;
+        const ptr = lastPointerEvent;
+        if (!ptr) return;
+        const card = ptr.target?.closest?.(
+          '.glass-card, .art-card, .fleet-printer-card, .art-summary-card, .monthly-kpi-card, .kpi-card, .stage-topbar'
+        );
+        if (!card) return;
+        const rect = card.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        card.style.setProperty('--mx', `${Math.round(ptr.clientX - rect.left)}px`);
+        card.style.setProperty('--my', `${Math.round(ptr.clientY - rect.top)}px`);
+      });
+    },
+    { passive: true }
+  );
 
   settingsRefreshAiBtn?.addEventListener('click', () => {
     void refreshAiEngineSettings();
@@ -347,9 +519,103 @@
       toggleSidebarVisibility();
       return;
     }
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && String(ev.key || '').toLowerCase() === 't') {
+      const tag = String(ev.target?.tagName || '').toLowerCase();
+      if (ev.target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      ev.preventDefault();
+      toggleThemeMode();
+      return;
+    }
     if (ev.key === 'Escape' && isNarrowViewport() && drawerOpen) {
       setDrawerOpen(false);
     }
+  });
+
+  // Studio Magnetic Halo Cursor (zero-idle rAF spring)
+  function isStudioCursorActive() {
+    if (cursorMode !== 'studio' || motionMode === 'reduced') return false;
+    if (window.matchMedia?.('(pointer: coarse)')?.matches) return false;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return false;
+    return Boolean(cursorHaloEl && cursorDotEl);
+  }
+
+  function stepStudioCursor() {
+    cursorRaf = null;
+    if (!cursorVisible || !isStudioCursorActive()) return;
+    haloX += (ptrX - haloX) * 0.24;
+    haloY += (ptrY - haloY) * 0.24;
+    cursorHaloEl.style.transform = `translate3d(${haloX.toFixed(1)}px, ${haloY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    cursorDotEl.style.transform = `translate3d(${ptrX}px, ${ptrY}px, 0) translate(-50%, -50%)`;
+    if (Math.abs(ptrX - haloX) > 0.35 || Math.abs(ptrY - haloY) > 0.35) {
+      cursorRaf = requestAnimationFrame(stepStudioCursor);
+    }
+  }
+
+  document.addEventListener(
+    'pointermove',
+    (ev) => {
+      if (!isStudioCursorActive() || ev.pointerType === 'touch') return;
+      ptrX = ev.clientX;
+      ptrY = ev.clientY;
+      if (!cursorVisible) {
+        cursorVisible = true;
+        haloX = ptrX;
+        haloY = ptrY;
+        cursorHaloEl.classList.add('is-visible');
+        cursorDotEl.classList.add('is-visible');
+      }
+      const isTextField = Boolean(ev.target?.closest?.('input:not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]'));
+      const isInteractive = !isTextField && Boolean(
+        ev.target?.closest?.('button, a, select, summary, .nav-item, .settings-quick-tile, .art-card, .control-tile, label.toggle-row')
+      );
+      cursorHaloEl.classList.toggle('is-hover', isInteractive);
+      cursorHaloEl.classList.toggle('is-muted', isTextField);
+      cursorDotEl.classList.toggle('is-muted', isTextField);
+      if (!cursorRaf) {
+        cursorRaf = requestAnimationFrame(stepStudioCursor);
+      }
+    },
+    { passive: true }
+  );
+
+  document.addEventListener('pointerdown', (ev) => {
+    if (isStudioCursorActive() && ev.pointerType !== 'touch') {
+      cursorHaloEl?.classList.add('is-down');
+      cursorDotEl?.classList.add('is-down');
+    }
+    if (motionMode === 'reduced') return;
+    const rippleTarget = ev.target?.closest?.('.btn-primary, .btn-cyan, .btn-brand, .settings-quick-tile, .nav-item');
+    if (!rippleTarget || rippleTarget.disabled) return;
+    const rect = rippleTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const size = Math.max(rect.width, rect.height) * 1.4;
+    const ripple = document.createElement('span');
+    ripple.className = 'vc-ripple';
+    ripple.style.width = `${size}px`;
+    ripple.style.height = `${size}px`;
+    ripple.style.left = `${ev.clientX - rect.left - size / 2}px`;
+    ripple.style.top = `${ev.clientY - rect.top - size / 2}px`;
+    rippleTarget.appendChild(ripple);
+    const cleanup = () => ripple.remove();
+    ripple.addEventListener('animationend', cleanup, { once: true });
+    setTimeout(cleanup, 650);
+  });
+
+  document.addEventListener('pointerup', () => {
+    cursorHaloEl?.classList.remove('is-down');
+    cursorDotEl?.classList.remove('is-down');
+  });
+
+  document.addEventListener('pointerleave', () => {
+    cursorVisible = false;
+    cursorHaloEl?.classList.remove('is-visible', 'is-hover', 'is-down');
+    cursorDotEl?.classList.remove('is-visible', 'is-down');
+  });
+
+  window.addEventListener('blur', () => {
+    cursorVisible = false;
+    cursorHaloEl?.classList.remove('is-visible', 'is-hover', 'is-down');
+    cursorDotEl?.classList.remove('is-visible', 'is-down');
   });
 
   const stageEl = document.querySelector('.content-stage');
@@ -370,10 +636,16 @@
   }
 
   window.vcUiShell = {
-    getState: () => ({ sidebarMode, motionMode, densityMode, drawerOpen }),
+    getState: () => ({ sidebarMode, motionMode, densityMode, lightingTheme, themeMode, cursorMode, drawerOpen }),
     setSidebarMode,
     setMotionMode,
     setDensityMode,
+    setLightingTheme,
+    cycleLightingTheme,
+    setThemeMode,
+    toggleThemeMode,
+    setCursorMode,
+    toggleCursorMode,
     toggleSidebarVisibility,
     cycleSidebarMode,
     refreshAiEngineSettings,
