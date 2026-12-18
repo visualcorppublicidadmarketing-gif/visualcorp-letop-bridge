@@ -54,10 +54,12 @@
   let cursorMode = safeReadStorage(STORAGE_CURSOR_MODE, 'studio', ['studio', 'system']);
   let drawerOpen = false;
   let embedSyncTimer = null;
-  let spotlightRaf = null;
-  let lastPointerEvent = null;
   let cursorRaf = null;
   let cursorVisible = false;
+  let lastCursorTarget = null;
+  let cursorHoverState = false;
+  let cursorTextState = false;
+  let cursorDownState = false;
   let ptrX = -200;
   let ptrY = -200;
   let haloX = -200;
@@ -407,30 +409,6 @@
     setCursorMode(settingsCursorSelect.value);
   });
 
-  // Interactive spotlight cursor glow on luminous cards (rAF-throttled)
-  document.addEventListener(
-    'pointermove',
-    (ev) => {
-      if (motionMode === 'reduced' || lightingTheme === 'stealth-minimal') return;
-      lastPointerEvent = ev;
-      if (spotlightRaf) return;
-      spotlightRaf = requestAnimationFrame(() => {
-        spotlightRaf = null;
-        const ptr = lastPointerEvent;
-        if (!ptr) return;
-        const card = ptr.target?.closest?.(
-          '.glass-card, .art-card, .fleet-printer-card, .art-summary-card, .monthly-kpi-card, .kpi-card, .stage-topbar'
-        );
-        if (!card) return;
-        const rect = card.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        card.style.setProperty('--mx', `${Math.round(ptr.clientX - rect.left)}px`);
-        card.style.setProperty('--my', `${Math.round(ptr.clientY - rect.top)}px`);
-      });
-    },
-    { passive: true }
-  );
-
   settingsRefreshAiBtn?.addEventListener('click', () => {
     void refreshAiEngineSettings();
   });
@@ -531,21 +509,27 @@
     }
   });
 
-  // Studio Magnetic Halo Cursor (zero-idle rAF spring)
+  // Studio Magnetic Halo Cursor (zero-idle GPU-composited spring, zero layout reflow)
   function isStudioCursorActive() {
-    if (cursorMode !== 'studio' || motionMode === 'reduced') return false;
+    if (cursorMode !== 'studio' || motionMode === 'reduced' || document.hidden) return false;
     if (window.matchMedia?.('(pointer: coarse)')?.matches) return false;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return false;
     return Boolean(cursorHaloEl && cursorDotEl);
   }
 
+  function applyCursorTransforms() {
+    const haloScale = cursorDownState ? 0.76 : (cursorHoverState ? 1.34 : 1);
+    const dotScale = cursorDownState ? 0.72 : 1;
+    cursorHaloEl.style.transform = `translate3d(${haloX.toFixed(1)}px, ${haloY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${haloScale})`;
+    cursorDotEl.style.transform = `translate3d(${ptrX}px, ${ptrY}px, 0) translate(-50%, -50%) scale(${dotScale})`;
+  }
+
   function stepStudioCursor() {
     cursorRaf = null;
     if (!cursorVisible || !isStudioCursorActive()) return;
-    haloX += (ptrX - haloX) * 0.24;
-    haloY += (ptrY - haloY) * 0.24;
-    cursorHaloEl.style.transform = `translate3d(${haloX.toFixed(1)}px, ${haloY.toFixed(1)}px, 0) translate(-50%, -50%)`;
-    cursorDotEl.style.transform = `translate3d(${ptrX}px, ${ptrY}px, 0) translate(-50%, -50%)`;
+    haloX += (ptrX - haloX) * 0.42;
+    haloY += (ptrY - haloY) * 0.42;
+    applyCursorTransforms();
     if (Math.abs(ptrX - haloX) > 0.35 || Math.abs(ptrY - haloY) > 0.35) {
       cursorRaf = requestAnimationFrame(stepStudioCursor);
     }
@@ -564,13 +548,16 @@
         cursorHaloEl.classList.add('is-visible');
         cursorDotEl.classList.add('is-visible');
       }
-      const isTextField = Boolean(ev.target?.closest?.('input:not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]'));
-      const isInteractive = !isTextField && Boolean(
-        ev.target?.closest?.('button, a, select, summary, .nav-item, .settings-quick-tile, .art-card, .control-tile, label.toggle-row')
-      );
-      cursorHaloEl.classList.toggle('is-hover', isInteractive);
-      cursorHaloEl.classList.toggle('is-muted', isTextField);
-      cursorDotEl.classList.toggle('is-muted', isTextField);
+      if (ev.target !== lastCursorTarget) {
+        lastCursorTarget = ev.target;
+        cursorTextState = Boolean(ev.target?.closest?.('input:not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"]'));
+        cursorHoverState = !cursorTextState && Boolean(
+          ev.target?.closest?.('button, a, select, summary, .nav-item, .settings-quick-tile, .art-card, .control-tile, label.toggle-row')
+        );
+        cursorHaloEl.classList.toggle('is-hover', cursorHoverState);
+        cursorHaloEl.classList.toggle('is-muted', cursorTextState);
+        cursorDotEl.classList.toggle('is-muted', cursorTextState);
+      }
       if (!cursorRaf) {
         cursorRaf = requestAnimationFrame(stepStudioCursor);
       }
@@ -580,8 +567,10 @@
 
   document.addEventListener('pointerdown', (ev) => {
     if (isStudioCursorActive() && ev.pointerType !== 'touch') {
+      cursorDownState = true;
       cursorHaloEl?.classList.add('is-down');
       cursorDotEl?.classList.add('is-down');
+      if (cursorVisible) applyCursorTransforms();
     }
     if (motionMode === 'reduced') return;
     const rippleTarget = ev.target?.closest?.('.btn-primary, .btn-cyan, .btn-brand, .settings-quick-tile, .nav-item');
@@ -602,20 +591,36 @@
   });
 
   document.addEventListener('pointerup', () => {
+    if (!cursorDownState) return;
+    cursorDownState = false;
     cursorHaloEl?.classList.remove('is-down');
     cursorDotEl?.classList.remove('is-down');
+    if (cursorVisible && isStudioCursorActive()) applyCursorTransforms();
   });
 
   document.addEventListener('pointerleave', () => {
     cursorVisible = false;
+    lastCursorTarget = null;
+    cursorDownState = false;
     cursorHaloEl?.classList.remove('is-visible', 'is-hover', 'is-down');
     cursorDotEl?.classList.remove('is-visible', 'is-down');
   });
 
   window.addEventListener('blur', () => {
     cursorVisible = false;
+    lastCursorTarget = null;
+    cursorDownState = false;
     cursorHaloEl?.classList.remove('is-visible', 'is-hover', 'is-down');
     cursorDotEl?.classList.remove('is-visible', 'is-down');
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    document.body.classList.toggle('is-window-hidden', document.hidden);
+    if (document.hidden) {
+      cursorVisible = false;
+      cursorHaloEl?.classList.remove('is-visible', 'is-hover', 'is-down');
+      cursorDotEl?.classList.remove('is-visible', 'is-down');
+    }
   });
 
   const stageEl = document.querySelector('.content-stage');

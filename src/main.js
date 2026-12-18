@@ -11347,6 +11347,34 @@ function bootstrap() {
         emitState();
         return { ok: true, screenshot: lastScreenshot, state: getSnapshot() };
       }
+
+      // Respaldo universal (desktopCapturer): permite capturar vista previa incluso en PCs sin RIP abierto
+      if (desktopCapturer?.getSources) {
+        try {
+          const sources = await desktopCapturer.getSources({
+            types: ['screen'],
+            thumbnailSize: { width: 960, height: 540 },
+          });
+          const primary = Array.isArray(sources) && sources[0] ? sources[0] : null;
+          if (primary?.thumbnail && !primary.thumbnail.isEmpty()) {
+            const jpegBuf = primary.thumbnail.toJPEG(78);
+            const sz = primary.thumbnail.getSize();
+            lastScreenshot = {
+              screenshotDataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`,
+              width: sz?.width || 960,
+              height: sz?.height || 540,
+              bytes: jpegBuf.length,
+              source: 'desktop_fallback',
+              capturedAt: new Date().toISOString(),
+            };
+            emitState();
+            return { ok: true, screenshot: lastScreenshot, state: getSnapshot() };
+          }
+        } catch {
+          // Si desktopCapturer falla, devolvemos el mensaje original
+        }
+      }
+
       return { ok: false, message: res?.message || 'No se pudo capturar la ventana.', state: getSnapshot() };
     });
 

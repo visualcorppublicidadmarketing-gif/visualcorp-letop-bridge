@@ -2181,12 +2181,27 @@
     spotlightInitialized = true;
     let rafId = 0;
     let pendingTarget = null;
+    let cachedCard = null;
+    let cachedRect = null;
     let pendingX = 0;
     let pendingY = 0;
 
+    const invalidateSpotlightCache = () => {
+      cachedCard = null;
+      cachedRect = null;
+    };
+    window.addEventListener('scroll', invalidateSpotlightCache, { passive: true, capture: true });
+    window.addEventListener('resize', invalidateSpotlightCache, { passive: true });
+
     document.addEventListener('pointermove', (ev) => {
-      if (prefersReducedMotion()) return;
-      const card = ev.target?.closest?.('.glass-card, .art-card, .fleet-printer-card, .art-summary-card, .monthly-kpi-card');
+      if (
+        prefersReducedMotion() ||
+        document.body?.dataset?.motion === 'reduced' ||
+        document.body?.dataset?.lighting === 'stealth-minimal'
+      ) {
+        return;
+      }
+      const card = ev.target?.closest?.('.glass-card, .art-card, .fleet-printer-card, .art-summary-card, .monthly-kpi-card, .kpi-card, .stage-topbar');
       if (!card) return;
       pendingTarget = card;
       pendingX = ev.clientX;
@@ -2195,9 +2210,13 @@
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
         if (!pendingTarget || !pendingTarget.isConnected) return;
-        const rect = pendingTarget.getBoundingClientRect();
-        pendingTarget.style.setProperty('--mx', `${Math.round(pendingX - rect.left)}px`);
-        pendingTarget.style.setProperty('--my', `${Math.round(pendingY - rect.top)}px`);
+        if (pendingTarget !== cachedCard || !cachedRect) {
+          cachedCard = pendingTarget;
+          cachedRect = pendingTarget.getBoundingClientRect();
+        }
+        if (!cachedRect || !cachedRect.width || !cachedRect.height) return;
+        pendingTarget.style.setProperty('--mx', `${Math.round(pendingX - cachedRect.left)}px`);
+        pendingTarget.style.setProperty('--my', `${Math.round(pendingY - cachedRect.top)}px`);
       });
     }, { passive: true });
   }
@@ -7849,7 +7868,20 @@
       els.artPreviewModalMeta.textContent = formatArtItemSummaryMeta(item) || '--';
     }
     if (els.artPreviewModalImg) {
-      els.artPreviewModalImg.src = src;
+      const img = els.artPreviewModalImg;
+      img.classList.remove('hidden');
+      img.onerror = () => {
+        if (item?.thumbDataUrl && img.src !== item.thumbDataUrl) {
+          img.removeAttribute('crossorigin');
+          img.src = item.thumbDataUrl;
+        }
+      };
+      if (!src.startsWith('data:')) {
+        img.crossOrigin = 'anonymous';
+      } else {
+        img.removeAttribute('crossorigin');
+      }
+      img.src = src;
     }
     els.artPreviewModalOverlay.classList.remove('hidden');
   }
@@ -8212,10 +8244,19 @@
       img.src = primarySrc;
       img.alt = item.jobTitle || item.fileName;
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.addEventListener('load', () => {
         if (inkTargetBox && !resolveArtInkEstimate(item)) {
-          const est = estimateInkFromLoadedImg(img, item);
-          if (est) renderInkEstimateContent(inkTargetBox, est);
+          const runInkEst = () => {
+            if (!inkTargetBox.isConnected) return;
+            const est = estimateInkFromLoadedImg(img, item);
+            if (est) renderInkEstimateContent(inkTargetBox, est);
+          };
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(runInkEst, { timeout: 600 });
+          } else {
+            setTimeout(runInkEst, 24);
+          }
         }
       });
       img.addEventListener('error', () => {
@@ -9743,6 +9784,12 @@
     }
   }
 
+  const ART_QUEUE_BATCH_SIZE = 48;
+  let artQueueVisibleLimit = ART_QUEUE_BATCH_SIZE;
+  let artQueueFilterSig = '';
+  let artQueueScrollObserver = null;
+  let artQueueSearchDebounceTimer = null;
+
   function renderArtQueueView(snap, { force = false } = {}) {
     if (!snap || !els.artQueueGrid) return;
     latestArtQueueSnap = snap;
@@ -9759,6 +9806,23 @@
     const preflightOnlyVal = els.artQueuePreflightOnlyToggle?.checked ? '1' : '0';
     const sortVal = String(els.artQueueSortSelect?.value || 'priority');
     const groupVal = String(els.artQueueGroupSelect?.value || 'none');
+    const nextFilterSig = [
+      activeArtScope,
+      activeArtViewMode,
+      qVal,
+      matVal,
+      advVal,
+      desVal,
+      urgVal,
+      todayVal,
+      preflightOnlyVal,
+      sortVal,
+      groupVal,
+    ].join('::');
+    if (nextFilterSig !== artQueueFilterSig) {
+      artQueueFilterSig = nextFilterSig;
+      artQueueVisibleLimit = ART_QUEUE_BATCH_SIZE;
+    }
     const viewSig = [
       activeArtScope,
       activeArtViewMode,
@@ -10072,6 +10136,11 @@
       return;
     }
 
+    if (artQueueScrollObserver) {
+      artQueueScrollObserver.disconnect();
+      artQueueScrollObserver = null;
+    }
+
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-box';
@@ -10084,7 +10153,9 @@
       return;
     }
 
-    const grouped = groupArtItems(filtered, groupBy);
+    const visibleLimit = Math.max(ART_QUEUE_BATCH_SIZE, artQueueVisibleLimit);
+    const visibleItems = filtered.length > visibleLimit ? filtered.slice(0, visibleLimit) : filtered;
+    const grouped = groupArtItems(visibleItems, groupBy);
     const frag = document.createDocumentFragment();
     for (const group of grouped) {
       const section = document.createElement('section');
@@ -10103,6 +10174,53 @@
         renderArtCards(section, group.items);
       }
       frag.appendChild(section);
+    }
+
+    if (filtered.length > visibleItems.length) {
+      const remaining = filtered.length - visibleItems.length;
+      const bar = document.createElement('div');
+      bar.className = 'art-load-more-bar';
+      const meta = document.createElement('span');
+      meta.className = 'art-load-more-meta';
+      meta.textContent = `Mostrando ${visibleItems.length} de ${filtered.length} artes (carga progresiva para fluidez)`;
+      const actions = document.createElement('div');
+      actions.className = 'art-load-more-actions';
+
+      const nextBatchBtn = document.createElement('button');
+      nextBatchBtn.type = 'button';
+      nextBatchBtn.className = 'btn btn-cyan btn-sm art-load-more-btn';
+      nextBatchBtn.textContent = `Cargar +${Math.min(ART_QUEUE_BATCH_SIZE, remaining)} artes`;
+      nextBatchBtn.addEventListener('click', () => {
+        artQueueVisibleLimit += ART_QUEUE_BATCH_SIZE;
+        renderArtQueueView(latestArtQueueSnap, { force: true });
+      });
+
+      const showAllBtn = document.createElement('button');
+      showAllBtn.type = 'button';
+      showAllBtn.className = 'btn btn-ghost btn-sm';
+      showAllBtn.textContent = `Mostrar todos (${filtered.length})`;
+      showAllBtn.addEventListener('click', () => {
+        artQueueVisibleLimit = filtered.length;
+        renderArtQueueView(latestArtQueueSnap, { force: true });
+      });
+
+      actions.append(nextBatchBtn, showAllBtn);
+      bar.append(meta, actions);
+      frag.appendChild(bar);
+
+      if (typeof IntersectionObserver === 'function') {
+        artQueueScrollObserver = new IntersectionObserver(
+          (entries) => {
+            if (!entries.some((e) => e.isIntersecting)) return;
+            artQueueScrollObserver?.disconnect();
+            artQueueScrollObserver = null;
+            artQueueVisibleLimit += ART_QUEUE_BATCH_SIZE;
+            if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+          },
+          { rootMargin: '320px' }
+        );
+        artQueueScrollObserver.observe(bar);
+      }
     }
 
     els.artQueueGrid.replaceChildren(frag);
@@ -12486,8 +12604,14 @@
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
       });
     }
+    els.artQueueSearchInput?.addEventListener('input', () => {
+      if (artQueueSearchDebounceTimer) clearTimeout(artQueueSearchDebounceTimer);
+      artQueueSearchDebounceTimer = setTimeout(() => {
+        artQueueSearchDebounceTimer = null;
+        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
+      }, 120);
+    });
     for (const ctrl of [
-      els.artQueueSearchInput,
       els.artQueueSortSelect,
       els.artQueueGroupSelect,
       els.artQueueUrgencyFilter,
@@ -12497,9 +12621,6 @@
       els.artQueueOnlyTodayCheckbox,
       els.artQueuePreflightOnlyToggle,
     ]) {
-      ctrl?.addEventListener('input', () => {
-        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
-      });
       ctrl?.addEventListener('change', () => {
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
       });

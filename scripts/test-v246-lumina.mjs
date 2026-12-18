@@ -26,11 +26,11 @@ test('v2.46.0 Studio Lumina HTML ambient stage, orbs, grid, and lighting control
     'id="vcCursorDot"',
     'id="quickCursorBtn"',
     'id="settingsCursorModeSelect"',
-    'v2.46.0',
   ];
   for (const frag of requiredFragments) {
     assert.ok(html.includes(frag), `Falta elemento Studio Lumina requerido en index.html: ${frag}`);
   }
+  assert.match(html, /v2\.4[6-9]\.\d+/, 'Debe mostrar version v2.46.0+');
 });
 
 test('v2.46.0 ui-shell.js lighting theme persistence and spotlight pointer tracking', () => {
@@ -49,9 +49,10 @@ test('v2.46.0 ui-shell.js lighting theme persistence and spotlight pointer track
   assert.ok(shellSrc.includes('vc-ripple'), 'Debe implementar efecto click ripple');
   assert.ok(shellSrc.includes('setLightingTheme'), 'Debe exponer setLightingTheme');
   assert.ok(shellSrc.includes('cycleLightingTheme'), 'Debe exponer cycleLightingTheme');
-  assert.ok(shellSrc.includes("'pointermove'"), 'Debe trackear pointermove para spotlight');
-  assert.ok(shellSrc.includes('requestAnimationFrame'), 'Debe limitar spotlight con requestAnimationFrame');
-  assert.ok(shellSrc.includes('--mx') && shellSrc.includes('--my'), 'Debe actualizar variables CSS --mx/--my');
+  assert.ok(shellSrc.includes("'pointermove'"), 'Debe trackear pointermove para cursor');
+  assert.ok(shellSrc.includes('requestAnimationFrame'), 'Debe limitar animaciones con requestAnimationFrame');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.ok(appSrc.includes('--mx') && appSrc.includes('--my'), 'app.js debe actualizar variables CSS --mx/--my');
 });
 
 test('v2.46.0 styles.css Studio Lumina orbs, lighting presets, glass bevels, and reduced-motion guards', () => {
