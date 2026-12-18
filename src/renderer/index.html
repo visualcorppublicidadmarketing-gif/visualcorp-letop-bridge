@@ -51,7 +51,7 @@
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.47.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.48.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -527,8 +527,8 @@
             </div>
           </header>
 
-          <div class="glass-card">
-            <div class="card-head">
+          <details id="artWorkerPoolDetails" class="glass-card art-worker-details">
+            <summary class="card-head art-worker-summary">
               <div>
                 <h2>Rendimiento compartido (Worker Pool)</h2>
                 <p id="artQueueWorkerSummary" class="card-desc">Esperando configuración de carpeta...</p>
@@ -536,6 +536,11 @@
               <div class="header-actions export-toolbar-group">
                 <span id="artQueueCountPill" class="pill pill-cyan">0 pendientes</span>
                 <span id="artQueueUrgentPill" class="pill pill-amber hidden">0 urgentes</span>
+                <span class="summary-hint">Configurar ▾</span>
+              </div>
+            </summary>
+            <div class="art-worker-details-body">
+              <div class="header-actions export-toolbar-group">
                 <select id="artQueueWorkerProfileSelect" class="input select-input input-compact" aria-label="Perfil de rendimiento compartido" title="Controla cuánto CPU/RAM comparte esta PC al generar miniaturas">
                   <option value="eco">Perfil: Ahorro (CPU ≤55%)</option>
                   <option value="balanced">Perfil: Balanceado (CPU ≤75%)</option>
@@ -546,9 +551,9 @@
                   <span>Compartir rendimiento de esta PC</span>
                 </label>
               </div>
+              <div id="artQueueWorkersBar" class="art-workers-bar"></div>
             </div>
-            <div id="artQueueWorkersBar" class="art-workers-bar"></div>
-          </div>
+          </details>
 
           <div id="artQueueAlertsBar" class="glass-card art-alerts-bar hidden"></div>
 
@@ -620,6 +625,15 @@
               </div>
             </div>
 
+            <div id="artQuickChipsBar" class="art-quick-chips-bar" role="group" aria-label="Filtros rápidos de Cola de Artes">
+              <button type="button" class="art-quick-chip" data-quick-chip="urgent">🔥 Urgentes</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="preflight">⚠ Alertas Preflight</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="today">📅 Solo hoy</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="large">📐 Gran formato ≥ 3 m²</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="finish">🛠 Con acabados</button>
+              <button type="button" class="art-quick-chip art-quick-chip-reset" data-quick-chip="reset">Limpiar filtros</button>
+            </div>
+
             <div id="artQueueToolbar" class="art-queue-toolbar">
               <input id="artQueueSearchInput" type="search" class="input input-compact" placeholder="Buscar trabajo, acabado, asesor, carpeta..." aria-label="Buscar arte" />
               <select id="artQueueSortSelect" class="input select-input input-compact" aria-label="Ordenar cola">
@@ -664,6 +678,16 @@
                 <span>Solo alertas Preflight</span>
               </label>
               <span id="artQueuePreflightSummary" class="pill pill-neutral">Preflight: 0 OK · 0 alertas</span>
+            </div>
+
+            <div id="artBatchDock" class="art-batch-dock hidden" role="region" aria-label="Acciones por lote seleccionado">
+              <strong id="artBatchSummaryText" class="art-batch-summary">0 seleccionados</strong>
+              <div class="art-batch-actions">
+                <button id="artBatchSelectVisibleBtn" type="button" class="btn btn-ghost btn-sm">Seleccionar visibles</button>
+                <button id="artBatchCopyWhatsappBtn" type="button" class="btn btn-cyan btn-sm">Copiar WhatsApp</button>
+                <button id="artBatchNestingBtn" type="button" class="btn btn-primary btn-sm">Plano de Rollo 2D</button>
+                <button id="artBatchClearBtn" type="button" class="btn btn-ghost btn-sm">Limpiar</button>
+              </div>
             </div>
 
             <div id="artQueueGrid" class="art-queue-container">
@@ -3709,7 +3733,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.47.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.48.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -3872,7 +3896,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.47.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.48.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>
@@ -4081,14 +4105,25 @@
             <p id="artPreviewModalMeta" class="card-desc">--</p>
           </div>
           <div class="art-preview-actions">
+            <button id="artPreviewZoomBtn" type="button" class="btn btn-ghost btn-sm">Zoom 1×</button>
+            <button id="artPreviewGuidesBtn" type="button" class="btn btn-ghost btn-sm">Ojales / Margen</button>
+            <button id="artPreviewSendTiffBtn" type="button" class="btn btn-cyan btn-sm">⚡ Estudio TIFF</button>
+            <button id="artPreviewSendEnhancerBtn" type="button" class="btn btn-ghost btn-sm">✨ Mejorar IA</button>
+            <button id="artPreviewCopyWhatsappBtn" type="button" class="btn btn-ghost btn-sm">📋 WhatsApp</button>
             <button id="artPreviewOpenBtn" type="button" class="btn btn-ghost btn-sm">Abrir ubicación</button>
             <button id="artPreviewRenameBtn" type="button" class="btn btn-ghost btn-sm">Renombrar</button>
             <button id="artPreviewDeleteBtn" type="button" class="btn btn-danger-outline btn-sm">Eliminar</button>
             <button id="closeArtPreviewModalBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
           </div>
         </div>
-        <div class="art-preview-stage">
+        <div id="artPreviewStage" class="art-preview-stage" data-zoom="1">
           <img id="artPreviewModalImg" class="art-preview-img" alt="Vista previa del arte" />
+          <div id="artPreviewGuidesOverlay" class="art-preview-guides hidden" aria-hidden="true">
+            <span class="art-guide-badge">Margen seguro / Ojales 5 cm</span>
+            <i class="art-grommet g-tl"></i><i class="art-grommet g-tc"></i><i class="art-grommet g-tr"></i>
+            <i class="art-grommet g-ml"></i><i class="art-grommet g-mr"></i>
+            <i class="art-grommet g-bl"></i><i class="art-grommet g-bc"></i><i class="art-grommet g-br"></i>
+          </div>
         </div>
       </div>
     </div>
@@ -4323,6 +4358,7 @@
     <script src="renderer-utils.js"></script>
     <script src="../production-intelligence.js"></script>
     <script src="art-calendar-kanban.js"></script>
+    <script src="art-queue-pro.js"></script>
     <script src="tiff-studio.js"></script>
     <script src="image-enhancer.js"></script>
     <script src="app.js"></script>

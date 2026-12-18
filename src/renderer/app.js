@@ -6518,7 +6518,30 @@
           actions.appendChild(mountBtn);
 
           if (share.mounted) {
-            const openBtn = document.createElement('button');
+            if (Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0) {
+        const fixTiffBtn = document.createElement('button');
+        fixTiffBtn.type = 'button';
+        fixTiffBtn.className = 'btn btn-cyan btn-sm';
+        fixTiffBtn.textContent = '⚡ Estudio TIFF';
+        fixTiffBtn.title = 'Corregir CMYK / DPI / Tamaño en Estudio TIFF';
+        fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
+        btnGroup.appendChild(fixTiffBtn);
+      }
+
+      const copyWaBtn = document.createElement('button');
+      copyWaBtn.type = 'button';
+      copyWaBtn.className = 'btn btn-ghost btn-sm';
+      copyWaBtn.textContent = '📋 WhatsApp';
+      copyWaBtn.title = 'Copiar ficha lista para WhatsApp';
+      copyWaBtn.addEventListener('click', () => {
+        const txt = window.vcArtQueuePro?.formatArtWhatsappCard
+          ? window.vcArtQueuePro.formatArtWhatsappCard(item)
+          : `${item.jobTitle || item.fileName}`;
+        void copyArtSummaryText(txt, 'Ficha copiada para WhatsApp.');
+      });
+      btnGroup.appendChild(copyWaBtn);
+
+      const openBtn = document.createElement('button');
             openBtn.type = 'button';
             openBtn.className = 'btn btn-small';
             openBtn.textContent = 'Abrir';
@@ -6684,7 +6707,30 @@
           actions.appendChild(mountBtn);
 
           if (mount.mounted) {
-            const openBtn = document.createElement('button');
+            if (Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0) {
+        const fixTiffBtn = document.createElement('button');
+        fixTiffBtn.type = 'button';
+        fixTiffBtn.className = 'btn btn-cyan btn-sm';
+        fixTiffBtn.textContent = '⚡ Estudio TIFF';
+        fixTiffBtn.title = 'Corregir CMYK / DPI / Tamaño en Estudio TIFF';
+        fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
+        btnGroup.appendChild(fixTiffBtn);
+      }
+
+      const copyWaBtn = document.createElement('button');
+      copyWaBtn.type = 'button';
+      copyWaBtn.className = 'btn btn-ghost btn-sm';
+      copyWaBtn.textContent = '📋 WhatsApp';
+      copyWaBtn.title = 'Copiar ficha lista para WhatsApp';
+      copyWaBtn.addEventListener('click', () => {
+        const txt = window.vcArtQueuePro?.formatArtWhatsappCard
+          ? window.vcArtQueuePro.formatArtWhatsappCard(item)
+          : `${item.jobTitle || item.fileName}`;
+        void copyArtSummaryText(txt, 'Ficha copiada para WhatsApp.');
+      });
+      btnGroup.appendChild(copyWaBtn);
+
+      const openBtn = document.createElement('button');
             openBtn.type = 'button';
             openBtn.className = 'btn btn-small';
             openBtn.textContent = 'Abrir';
@@ -7511,6 +7557,23 @@
           bar.appendChild(fill);
 
           card.append(top, stats, bar);
+
+          if (window.vcArtQueuePro?.packArtsOnRoll2D && window.vcArtQueuePro?.buildRollNestingSvgElement) {
+            const matItems = items.filter((it) => {
+              if (!it || it.status === 'printed' || it.status === 'archived') return false;
+              const code = String(it.materialCode || 'SIN_MATERIAL').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+              return code === p.itemKey;
+            });
+            const plan2d = window.vcArtQueuePro.packArtsOnRoll2D(matItems, p.rollWidthCm);
+            const svgEl = window.vcArtQueuePro.buildRollNestingSvgElement(plan2d, getArtMaterialColor);
+            if (svgEl) {
+              const svgWrap = document.createElement('div');
+              svgWrap.className = 'art-nesting-svg-wrap';
+              svgWrap.appendChild(svgEl);
+              card.appendChild(svgWrap);
+            }
+          }
+
           if (p.oversizedItems?.length) {
             const warn = document.createElement('small');
             warn.className = 'art-ops-oversized';
@@ -7626,7 +7689,30 @@
           row.className = 'art-dup-row';
           const info = document.createElement('div');
           info.innerHTML = `<strong>${escapeHtml(al.pendingItem.jobTitle || al.pendingItem.fileName)}</strong> <span class="meta-muted">(${escapeHtml(al.pendingItem.materialCode || '')} ${al.pendingItem.widthCm || ''}×${al.pendingItem.heightCm || ''} cm) · ${escapeHtml(al.reason)}</span>`;
-          const openBtn = document.createElement('button');
+          if (Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0) {
+        const fixTiffBtn = document.createElement('button');
+        fixTiffBtn.type = 'button';
+        fixTiffBtn.className = 'btn btn-cyan btn-sm';
+        fixTiffBtn.textContent = '⚡ Estudio TIFF';
+        fixTiffBtn.title = 'Corregir CMYK / DPI / Tamaño en Estudio TIFF';
+        fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
+        btnGroup.appendChild(fixTiffBtn);
+      }
+
+      const copyWaBtn = document.createElement('button');
+      copyWaBtn.type = 'button';
+      copyWaBtn.className = 'btn btn-ghost btn-sm';
+      copyWaBtn.textContent = '📋 WhatsApp';
+      copyWaBtn.title = 'Copiar ficha lista para WhatsApp';
+      copyWaBtn.addEventListener('click', () => {
+        const txt = window.vcArtQueuePro?.formatArtWhatsappCard
+          ? window.vcArtQueuePro.formatArtWhatsappCard(item)
+          : `${item.jobTitle || item.fileName}`;
+        void copyArtSummaryText(txt, 'Ficha copiada para WhatsApp.');
+      });
+      btnGroup.appendChild(copyWaBtn);
+
+      const openBtn = document.createElement('button');
           openBtn.type = 'button';
           openBtn.className = 'btn btn-ghost btn-xs';
           openBtn.textContent = 'Ver ubicación';
@@ -7859,10 +7945,100 @@
     ].filter(Boolean).join(' · ');
   }
 
+  const selectedArtKeys = new Set();
+  let artQuickChipLargeOnly = false;
+  let artQuickChipFinishOnly = false;
+  let artPreviewZoomLevel = 1;
+  let artPreviewGuidesActive = false;
+
+  function getArtSelectionKey(item) {
+    return String(item?.id || item?.fileKey || item?.fileName || '').trim();
+  }
+
+  function getSelectedArtItems() {
+    const source = Array.isArray(latestArtQueueSnap?.items) ? latestArtQueueSnap.items : [];
+    return source.filter((it) => {
+      const k = getArtSelectionKey(it);
+      return k && selectedArtKeys.has(k);
+    });
+  }
+
+  function updateArtBatchDock() {
+    const dock = document.getElementById('artBatchDock');
+    const summaryEl = document.getElementById('artBatchSummaryText');
+    if (!dock) return;
+    const selected = getSelectedArtItems();
+    if (!selected.length) {
+      dock.classList.add('hidden');
+      return;
+    }
+    const copies = selected.reduce((sum, i) => sum + Math.max(1, Number(i.copies || 1)), 0);
+    const sqm = selected.reduce((sum, i) => sum + Number(i.totalSqm || 0), 0);
+    if (summaryEl) {
+      summaryEl.textContent = `${selected.length} seleccionado(s) · ${copies}V · ${sqm.toFixed(2)} m²`;
+    }
+    dock.classList.remove('hidden');
+  }
+
+  async function copyArtSummaryText(text, successMsg) {
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast(successMsg || 'Copiado al portapapeles.', 'success');
+        return;
+      }
+      showToast('No se pudo acceder al portapapeles.', 'error');
+    } catch {
+      showToast('No se pudo copiar al portapapeles.', 'error');
+    }
+  }
+
+  async function handoffArtItemToTool(item, targetView) {
+    if (!item) return;
+    const dirPath = latestArtQueueSnap?.dirPath || appState?.config?.artQueueDirPath || '';
+    const fullPath = window.vcArtQueuePro?.resolveArtDiskPath
+      ? window.vcArtQueuePro.resolveArtDiskPath(dirPath, item)
+      : '';
+    if (!fullPath) {
+      showToast('Configura primero la carpeta New Artes Finales para abrir este archivo.', 'warn');
+      return;
+    }
+    if (targetView === 'tiff-studio' && typeof window.vcTiffStudio?.loadFileFromPath === 'function') {
+      closeArtPreviewModal();
+      setActiveView('tiff-studio');
+      await window.vcTiffStudio.loadFileFromPath(fullPath);
+      showToast(`Cargado en Estudio TIFF: ${item.fileName}`, 'success');
+      return;
+    }
+    if (targetView === 'image-enhancer' && typeof window.vcImageEnhancer?.loadFileFromPath === 'function') {
+      closeArtPreviewModal();
+      setActiveView('image-enhancer');
+      await window.vcImageEnhancer.loadFileFromPath(fullPath);
+      showToast(`Cargado en Mejorador IA: ${item.fileName}`, 'success');
+      return;
+    }
+    showToast('La herramienta solicitada aún está cargando.', 'info');
+  }
+
+  function applyArtPreviewModalStageState() {
+    const stage = document.getElementById('artPreviewStage');
+    const guidesEl = document.getElementById('artPreviewGuidesOverlay');
+    const zoomBtn = document.getElementById('artPreviewZoomBtn');
+    const guidesBtn = document.getElementById('artPreviewGuidesBtn');
+    if (stage) stage.dataset.zoom = String(artPreviewZoomLevel);
+    if (zoomBtn) zoomBtn.textContent = `Zoom ${artPreviewZoomLevel}×`;
+    if (guidesEl) guidesEl.classList.toggle('hidden', !artPreviewGuidesActive);
+    if (guidesBtn) guidesBtn.classList.toggle('is-active', artPreviewGuidesActive);
+  }
+
   function openArtPreviewModal(item) {
     const src = item?.thumbUrl || item?.thumbDataUrl || '';
     if (!src || !els.artPreviewModalOverlay) return;
     activeArtPreviewItem = item;
+    artPreviewZoomLevel = 1;
+    artPreviewGuidesActive = false;
+    applyArtPreviewModalStageState();
     if (els.artPreviewModalTitle) els.artPreviewModalTitle.textContent = item.jobTitle || item.fileName || 'Vista previa';
     if (els.artPreviewModalMeta) {
       els.artPreviewModalMeta.textContent = formatArtItemSummaryMeta(item) || '--';
@@ -7890,6 +8066,9 @@
     if (!els.artPreviewModalOverlay) return;
     els.artPreviewModalOverlay.classList.add('hidden');
     activeArtPreviewItem = null;
+    artPreviewZoomLevel = 1;
+    artPreviewGuidesActive = false;
+    applyArtPreviewModalStageState();
     if (els.artPreviewModalImg) els.artPreviewModalImg.removeAttribute('src');
   }
 
@@ -8508,10 +8687,30 @@
     list.forEach((item, cardIdx) => {
       const card = document.createElement('article');
       card.className = 'art-card';
+      const selKey = getArtSelectionKey(item);
+      if (selKey && selectedArtKeys.has(selKey)) card.classList.add('is-selected');
       if (cardIdx < 10) card.style.setProperty('--stagger-i', String(cardIdx));
       if (item.isUrgent && item.status !== 'printed') card.classList.add('is-urgent');
       if (item.livePrint && item.status !== 'printed') card.classList.add('is-printing');
       if (item.status === 'printed') card.classList.add('is-printed');
+
+      if (selKey) {
+        const selLabel = document.createElement('label');
+        selLabel.className = 'art-card-select-wrap';
+        selLabel.title = 'Seleccionar para lote / WhatsApp / Rollo 2D';
+        const selChk = document.createElement('input');
+        selChk.type = 'checkbox';
+        selChk.className = 'art-card-select-check';
+        selChk.checked = selectedArtKeys.has(selKey);
+        selChk.addEventListener('change', () => {
+          if (selChk.checked) selectedArtKeys.add(selKey);
+          else selectedArtKeys.delete(selKey);
+          card.classList.toggle('is-selected', selChk.checked);
+          updateArtBatchDock();
+        });
+        selLabel.appendChild(selChk);
+        card.appendChild(selLabel);
+      }
 
       const inkBox = buildArtInkBox(item);
       card.appendChild(buildArtThumbButton(item, false, inkBox));
@@ -8624,6 +8823,29 @@
         notifyBtn.addEventListener('click', () => void notifyArtReady(item));
         btnGroup.appendChild(notifyBtn);
       }
+
+      if (Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0) {
+        const fixTiffBtn = document.createElement('button');
+        fixTiffBtn.type = 'button';
+        fixTiffBtn.className = 'btn btn-cyan btn-sm';
+        fixTiffBtn.textContent = '⚡ Estudio TIFF';
+        fixTiffBtn.title = 'Corregir CMYK / DPI / Tamaño en Estudio TIFF';
+        fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
+        btnGroup.appendChild(fixTiffBtn);
+      }
+
+      const copyWaBtn = document.createElement('button');
+      copyWaBtn.type = 'button';
+      copyWaBtn.className = 'btn btn-ghost btn-sm';
+      copyWaBtn.textContent = '📋 WhatsApp';
+      copyWaBtn.title = 'Copiar ficha lista para WhatsApp';
+      copyWaBtn.addEventListener('click', () => {
+        const txt = window.vcArtQueuePro?.formatArtWhatsappCard
+          ? window.vcArtQueuePro.formatArtWhatsappCard(item)
+          : `${item.jobTitle || item.fileName}`;
+        void copyArtSummaryText(txt, 'Ficha copiada para WhatsApp.');
+      });
+      btnGroup.appendChild(copyWaBtn);
 
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
@@ -8775,6 +8997,29 @@
       const tdAct = document.createElement('td');
       const actWrap = document.createElement('div');
       actWrap.className = 'art-table-actions';
+
+      if (Array.isArray(item.preflightWarnings) && item.preflightWarnings.length > 0) {
+        const fixTiffBtn = document.createElement('button');
+        fixTiffBtn.type = 'button';
+        fixTiffBtn.className = 'btn btn-cyan btn-sm';
+        fixTiffBtn.textContent = '⚡ Estudio TIFF';
+        fixTiffBtn.title = 'Corregir CMYK / DPI / Tamaño en Estudio TIFF';
+        fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
+        btnGroup.appendChild(fixTiffBtn);
+      }
+
+      const copyWaBtn = document.createElement('button');
+      copyWaBtn.type = 'button';
+      copyWaBtn.className = 'btn btn-ghost btn-sm';
+      copyWaBtn.textContent = '📋 WhatsApp';
+      copyWaBtn.title = 'Copiar ficha lista para WhatsApp';
+      copyWaBtn.addEventListener('click', () => {
+        const txt = window.vcArtQueuePro?.formatArtWhatsappCard
+          ? window.vcArtQueuePro.formatArtWhatsappCard(item)
+          : `${item.jobTitle || item.fileName}`;
+        void copyArtSummaryText(txt, 'Ficha copiada para WhatsApp.');
+      });
+      btnGroup.appendChild(copyWaBtn);
 
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
@@ -9816,6 +10061,8 @@
       urgVal,
       todayVal,
       preflightOnlyVal,
+      artQuickChipLargeOnly ? '1' : '0',
+      artQuickChipFinishOnly ? '1' : '0',
       sortVal,
       groupVal,
     ].join('::');
@@ -9833,6 +10080,8 @@
       urgVal,
       todayVal,
       preflightOnlyVal,
+      artQuickChipLargeOnly ? '1' : '0',
+      artQuickChipFinishOnly ? '1' : '0',
       sortVal,
       groupVal,
       activeArtViewMode === 'calendar' ? `${artCalendarState.mode}:${artCalendarState.anchorDate}:${artCalendarState.timeAxis}` : '',
@@ -9976,6 +10225,8 @@
       if (urgFilter === 'urgent' && !item.isUrgent) return false;
       if (urgFilter === 'wait_2h' && Number(item.waitingMinutes || 0) < 120) return false;
       if (urgFilter === 'wait_24h' && Number(item.waitingMinutes || 0) < 1440) return false;
+      if (artQuickChipLargeOnly && Number(item.totalSqm || 0) < 3) return false;
+      if (artQuickChipFinishOnly && !(item.finishLabel || (Array.isArray(item.finishTags) && item.finishTags.length > 0))) return false;
       if (q) {
         const hay = [
           item.fileName,
@@ -10019,6 +10270,15 @@
     latestFilteredArtItems = filtered;
     renderArtQueueSummary(filtered);
     renderArtProductionOps(allItems);
+    updateArtBatchDock();
+    const quickBar = document.getElementById('artQuickChipsBar');
+    if (quickBar) {
+      quickBar.querySelector('[data-quick-chip="urgent"]')?.classList.toggle('is-active', urgFilter === 'urgent');
+      quickBar.querySelector('[data-quick-chip="preflight"]')?.classList.toggle('is-active', preflightOnly);
+      quickBar.querySelector('[data-quick-chip="today"]')?.classList.toggle('is-active', onlyToday);
+      quickBar.querySelector('[data-quick-chip="large"]')?.classList.toggle('is-active', artQuickChipLargeOnly);
+      quickBar.querySelector('[data-quick-chip="finish"]')?.classList.toggle('is-active', artQuickChipFinishOnly);
+    }
 
     if (activeArtViewMode === 'calendar' && typeof window.vcArtViews?.renderArtCalendarView === 'function') {
       window.vcArtViews.renderArtCalendarView(els.artQueueGrid, filtered, {
@@ -12604,6 +12864,70 @@
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);
       });
     }
+    document.getElementById('artQuickChipsBar')?.addEventListener('click', (ev) => {
+      const chip = ev.target?.closest?.('[data-quick-chip]');
+      if (!chip) return;
+      const mode = chip.dataset.quickChip;
+      if (mode === 'urgent' && els.artQueueUrgencyFilter) {
+        els.artQueueUrgencyFilter.value = els.artQueueUrgencyFilter.value === 'urgent' ? 'all' : 'urgent';
+      } else if (mode === 'preflight' && els.artQueuePreflightOnlyToggle) {
+        els.artQueuePreflightOnlyToggle.checked = !els.artQueuePreflightOnlyToggle.checked;
+      } else if (mode === 'today' && els.artQueueOnlyTodayCheckbox) {
+        els.artQueueOnlyTodayCheckbox.checked = !els.artQueueOnlyTodayCheckbox.checked;
+      } else if (mode === 'large') {
+        artQuickChipLargeOnly = !artQuickChipLargeOnly;
+      } else if (mode === 'finish') {
+        artQuickChipFinishOnly = !artQuickChipFinishOnly;
+      } else if (mode === 'reset') {
+        if (els.artQueueSearchInput) els.artQueueSearchInput.value = '';
+        if (els.artQueueUrgencyFilter) els.artQueueUrgencyFilter.value = 'all';
+        if (els.artQueueMaterialFilter) els.artQueueMaterialFilter.value = '';
+        if (els.artQueueAdvisorFilter) els.artQueueAdvisorFilter.value = '';
+        if (els.artQueueDesignerFilter) els.artQueueDesignerFilter.value = '';
+        if (els.artQueueOnlyTodayCheckbox) els.artQueueOnlyTodayCheckbox.checked = false;
+        if (els.artQueuePreflightOnlyToggle) els.artQueuePreflightOnlyToggle.checked = false;
+        artQuickChipLargeOnly = false;
+        artQuickChipFinishOnly = false;
+      }
+      if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+    });
+    document.getElementById('artBatchSelectVisibleBtn')?.addEventListener('click', () => {
+      const visible = Array.isArray(latestFilteredArtItems) ? latestFilteredArtItems.slice(0, artQueueVisibleLimit) : [];
+      for (const it of visible) {
+        const k = getArtSelectionKey(it);
+        if (k) selectedArtKeys.add(k);
+      }
+      if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+    });
+    document.getElementById('artBatchClearBtn')?.addEventListener('click', () => {
+      selectedArtKeys.clear();
+      if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+    });
+    document.getElementById('artBatchCopyWhatsappBtn')?.addEventListener('click', () => {
+      const selected = getSelectedArtItems();
+      if (!selected.length) return;
+      const msg = window.vcArtQueuePro?.formatBatchWhatsappSummary
+        ? window.vcArtQueuePro.formatBatchWhatsappSummary(selected)
+        : '';
+      void copyArtSummaryText(msg, `Resumen de ${selected.length} arte(s) copiado para WhatsApp.`);
+    });
+    document.getElementById('artBatchNestingBtn')?.addEventListener('click', () => {
+      const selected = getSelectedArtItems();
+      if (!selected.length) return;
+      artOpsOpen = true;
+      artOpsActiveTab = 'nesting';
+      if (els.artOpsBody) els.artOpsBody.classList.remove('hidden');
+      if (els.artOpsToggleBtn) {
+        els.artOpsToggleBtn.textContent = 'Ocultar';
+        els.artOpsToggleBtn.setAttribute('aria-expanded', 'true');
+      }
+      els.artOpsNestingBody?.classList.remove('hidden');
+      els.artOpsStockBody?.classList.add('hidden');
+      els.artOpsDuplicatesBody?.classList.add('hidden');
+      renderArtProductionOps(selected);
+      els.artProductionOpsCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      showToast(`Plano 2D calculado para ${selected.length} arte(s) seleccionados.`, 'info');
+    });
     els.artQueueSearchInput?.addEventListener('input', () => {
       if (artQueueSearchDebounceTimer) clearTimeout(artQueueSearchDebounceTimer);
       artQueueSearchDebounceTimer = setTimeout(() => {
@@ -12828,6 +13152,27 @@
     });
     els.artPreviewDeleteBtn?.addEventListener('click', () => {
       if (activeArtPreviewItem) openArtDeleteModal(activeArtPreviewItem);
+    });
+    document.getElementById('artPreviewZoomBtn')?.addEventListener('click', () => {
+      artPreviewZoomLevel = artPreviewZoomLevel === 1 ? 2 : (artPreviewZoomLevel === 2 ? 3 : 1);
+      applyArtPreviewModalStageState();
+    });
+    document.getElementById('artPreviewGuidesBtn')?.addEventListener('click', () => {
+      artPreviewGuidesActive = !artPreviewGuidesActive;
+      applyArtPreviewModalStageState();
+    });
+    document.getElementById('artPreviewSendTiffBtn')?.addEventListener('click', () => {
+      if (activeArtPreviewItem) void handoffArtItemToTool(activeArtPreviewItem, 'tiff-studio');
+    });
+    document.getElementById('artPreviewSendEnhancerBtn')?.addEventListener('click', () => {
+      if (activeArtPreviewItem) void handoffArtItemToTool(activeArtPreviewItem, 'image-enhancer');
+    });
+    document.getElementById('artPreviewCopyWhatsappBtn')?.addEventListener('click', () => {
+      if (!activeArtPreviewItem) return;
+      const msg = window.vcArtQueuePro?.formatArtWhatsappCard
+        ? window.vcArtQueuePro.formatArtWhatsappCard(activeArtPreviewItem)
+        : (activeArtPreviewItem.jobTitle || activeArtPreviewItem.fileName);
+      void copyArtSummaryText(msg, 'Ficha copiada para WhatsApp.');
     });
 
     els.closeArtRenameModalBtn?.addEventListener('click', closeArtRenameModal);

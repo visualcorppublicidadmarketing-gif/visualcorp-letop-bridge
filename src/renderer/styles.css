@@ -8822,4 +8822,276 @@ body[data-theme='light'] .stat-value {
   color: #0f172a;
 }
 
+/* ================= v2.48.0 COLA DE ARTES PRO STUDIO ================= */
+.art-worker-details {
+  padding: 12px 16px;
+}
+
+.art-worker-summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.art-worker-summary::-webkit-details-marker {
+  display: none;
+}
+
+.art-worker-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 10px;
+  border-top: 1px solid var(--glass-border);
+}
+
+.art-quick-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.art-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: rgba(15, 23, 42, 0.52);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 140ms var(--vc-ease-out), border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.art-quick-chip:hover {
+  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--ink);
+}
+
+.art-quick-chip.is-active {
+  background: linear-gradient(135deg, rgba(0, 158, 226, 0.24), rgba(229, 0, 126, 0.16));
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 158, 226, 0.18);
+}
+
+.art-quick-chip-reset {
+  margin-left: auto;
+  opacity: 0.82;
+}
+
+.art-batch-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: linear-gradient(135deg, rgba(0, 158, 226, 0.16), rgba(14, 18, 30, 0.92));
+  box-shadow: 0 8px 24px rgba(0, 158, 226, 0.14);
+}
+
+.art-batch-summary {
+  font-size: 13px;
+  color: #bae6fd;
+}
+
+.art-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.art-card {
+  position: relative;
+}
+
+.art-card-select-wrap {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(7, 10, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+}
+
+.art-card-select-check {
+  width: 14px;
+  height: 14px;
+  accent-color: #0ea5e9;
+  cursor: pointer;
+  margin: 0;
+}
+
+.art-card.is-selected {
+  border-color: rgba(56, 189, 248, 0.82) !important;
+  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.28), 0 12px 26px rgba(0, 158, 226, 0.18);
+}
+
+/* 2D Roll Nesting SVG Blueprint */
+.art-nesting-svg-wrap {
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(6, 9, 17, 0.72);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+}
+
+.art-nesting-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.art-nesting-ruler-text {
+  font-size: 9px;
+  font-weight: 700;
+  fill: #94a3b8;
+  font-family: var(--font-mono);
+}
+
+.art-nesting-sheet {
+  fill: rgba(15, 23, 42, 0.65);
+  stroke: rgba(148, 163, 184, 0.35);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.art-nesting-rect-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  fill: #f8fafc;
+  pointer-events: none;
+}
+
+/* Prepress Loupe & Grommet/Margin Overlay in Preview Modal */
+.art-preview-stage {
+  position: relative;
+  overflow: auto;
+}
+
+.art-preview-img {
+  transition: transform 200ms var(--vc-ease-out);
+  transform-origin: center center;
+}
+
+.art-preview-stage[data-zoom='2'] .art-preview-img {
+  transform: scale(1.85);
+}
+
+.art-preview-stage[data-zoom='3'] .art-preview-img {
+  transform: scale(2.8);
+}
+
+.art-preview-guides {
+  position: absolute;
+  inset: 14px;
+  border: 2px dashed rgba(250, 204, 21, 0.85);
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.art-guide-badge {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.92);
+  color: #0f172a;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.art-grommet {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2.5px solid #facc15;
+  background: rgba(15, 23, 42, 0.65);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+}
+
+.art-grommet.g-tl { top: 0; left: 0; }
+.art-grommet.g-tc { top: 0; left: 50%; }
+.art-grommet.g-tr { top: 0; left: 100%; }
+.art-grommet.g-ml { top: 50%; left: 0; }
+.art-grommet.g-mr { top: 50%; left: 100%; }
+.art-grommet.g-bl { top: 100%; left: 0; }
+.art-grommet.g-bc { top: 100%; left: 50%; }
+.art-grommet.g-br { top: 100%; left: 100%; }
+
+/* Light Mode Overrides for Cola de Artes Pro Studio */
+body[data-theme='light'] .art-quick-chip {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #334155;
+}
+
+body[data-theme='light'] .art-quick-chip:hover {
+  border-color: rgba(2, 132, 199, 0.48);
+  color: #0f172a;
+}
+
+body[data-theme='light'] .art-quick-chip.is-active {
+  background: linear-gradient(135deg, #0284c7, #009ee2);
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+body[data-theme='light'] .art-batch-dock {
+  background: linear-gradient(135deg, #e0f2fe, #f0f9ff);
+  border-color: rgba(2, 132, 199, 0.36);
+}
+
+body[data-theme='light'] .art-batch-summary {
+  color: #0c4a6e;
+}
+
+body[data-theme='light'] .art-card-select-wrap {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.24);
+}
+
+body[data-theme='light'] .art-nesting-svg-wrap {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+body[data-theme='light'] .art-nesting-ruler-text {
+  fill: #334155;
+}
+
+body[data-theme='light'] .art-nesting-sheet {
+  fill: #ffffff;
+  stroke: rgba(15, 23, 42, 0.22);
+}
+
+body[data-theme='light'] .art-nesting-rect-label {
+  fill: #0f172a;
+}
+
 

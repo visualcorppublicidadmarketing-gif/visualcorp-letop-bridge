@@ -662,6 +662,12 @@
     void refreshEngines();
   }
 
+  async function loadFileFromPath(filePath) {
+    init();
+    if (!filePath) return;
+    await addFilesFromPaths([filePath]);
+  }
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
@@ -671,5 +677,6 @@
   window.vcImageEnhancer = {
     onViewActivated,
     refreshEngines,
+    loadFileFromPath,
   };
 })();
