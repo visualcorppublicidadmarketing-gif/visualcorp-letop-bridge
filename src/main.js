@@ -171,6 +171,13 @@ const {
   updateStudioRegistryLink,
 } = require('./tiff-studio');
 const {
+  ENHANCER_PRESETS,
+  inspectEnhancerSource,
+  previewImageAdjustments,
+  enhanceImage,
+  cancelActiveEnhancerJob,
+} = require('./image-enhancer');
+const {
   PC_USAGE_ROLES,
   sanitizeUsageRole,
   normalizeHardwareLabel,
@@ -16083,6 +16090,70 @@ function bootstrap() {
       } catch (err) {
         return { ok: false, message: err?.message || 'No se pudo abrir la ubicación.' };
       }
+    });
+
+    // ================= MEJORADOR DE IMÁGENES IA =================
+    const sendEnhancerProgress = (info = {}) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('bridge:enhancer-progress', info);
+      }
+    };
+
+    ipcMain.handle('bridge:enhancer-pick-files', async () => {
+      const dlg = await dialog.showOpenDialog(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+        title: 'Seleccionar imágenes para Mejorador IA',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          {
+            name: 'Imágenes (JPG, PNG, WebP, SVG, TIFF)',
+            extensions: ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg', 'tif', 'tiff'],
+          },
+        ],
+      });
+      if (dlg.canceled || !Array.isArray(dlg.filePaths)) return { canceled: true, filePaths: [] };
+      return { canceled: false, filePaths: dlg.filePaths.slice(0, 50) };
+    });
+
+    ipcMain.handle('bridge:enhancer-inspect', async (_event, payload = {}) => {
+      try {
+        const res = await inspectEnhancerSource({ filePath: String(payload?.filePath || '') });
+        return { ...res, presets: ENHANCER_PRESETS };
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error leyendo la imagen.' };
+      }
+    });
+
+    ipcMain.handle('bridge:enhancer-preview', async (_event, payload = {}) => {
+      try {
+        return await previewImageAdjustments(payload || {});
+      } catch (err) {
+        return { ok: false, message: err?.message || 'Error generando vista previa.' };
+      }
+    });
+
+    ipcMain.handle('bridge:enhancer-run', async (_event, payload = {}) => {
+      try {
+        const res = await enhanceImage(
+          {
+            ...payload,
+            userDataDir: app.getPath('userData'),
+            replicateApiToken: config.replicateApiToken || '',
+          },
+          sendEnhancerProgress,
+        );
+        appendLog(
+          'info',
+          `[Mejorador IA] ${res.beforeWidth}x${res.beforeHeight} -> ${res.afterWidth}x${res.afterHeight} (${res.engineUsed}${res.tileUsed ? ` tile=${res.tileUsed}` : ''}, ${Math.round((res.elapsedMs || 0) / 1000)}s): ${res.outputFileName}`,
+        );
+        return res;
+      } catch (err) {
+        appendLog('warn', `[Mejorador IA] Falló proceso: ${err?.message || err}`);
+        return { ok: false, message: err?.message || 'No se pudo mejorar la imagen.' };
+      }
+    });
+
+    ipcMain.handle('bridge:enhancer-cancel', async () => {
+      return cancelActiveEnhancerJob();
     });
   }
 

@@ -86,6 +86,15 @@
               <span>Estudio TIFF &amp; IA</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="image-enhancer" role="tab" aria-selected="false">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="m12 3 1.9 4.3L18 9.2l-4.1 1.9L12 15.4l-1.9-4.3L6 9.2l4.1-1.9L12 3Z" />
+                <path d="M5 19l1.2-2.8L9 15l-2.8-1.2L5 11l-1.2 2.8L1 15l2.8 1.2L5 19Z" />
+                <path d="M19 21l.9-2.1L22 18l-2.1-.9L19 15l-.9 2.1L16 18l2.1.9L19 21Z" />
+              </svg>
+              <span>Mejorador IA</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="work-orders" role="tab" aria-selected="false">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
@@ -1039,6 +1048,240 @@
               </div>
               <div id="tsRegistryList" class="ts-registry-list">
                 <div class="empty-box">Aún no has exportado artes desde Estudio TIFF.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: MEJORADOR DE IMÁGENES IA -->
+        <section id="view-image-enhancer" class="view-pane" role="tabpanel" aria-label="Mejorador de Imágenes IA">
+          <header class="view-header">
+            <div>
+              <h1>Mejorador de Imágenes IA</h1>
+              <p class="view-subtitle">Super-resolución GPU Real-ESRGAN con auto-tiling seguro, restauración de luz/color (CLAHE), nitidez, recorte de fondo transparente y lotes de hasta 50 imágenes.</p>
+            </div>
+            <div class="header-actions export-toolbar-group">
+              <button id="iePickFilesBtn" type="button" class="btn btn-primary btn-sm">+ Cargar imágenes (Lote)</button>
+              <button id="ieClearQueueBtn" type="button" class="btn btn-ghost btn-sm">Limpiar cola</button>
+              <button id="ieInstallRealEsrganBtn" type="button" class="btn btn-ghost btn-sm">Motor IA GPU</button>
+            </div>
+          </header>
+
+          <div id="ieDropzone" class="ts-dropzone glass-card" tabindex="0">
+            <div class="ts-dropzone-inner">
+              <strong style="font-size: 14px;">Arrastra fotos de WhatsApp, logos pequeños o capturas aquí (JPG, PNG, WebP, SVG, TIFF)</strong>
+              <span class="card-desc">Los originales nunca se sobreescriben. Cada mejora guarda una copia nueva con el sufijo elegido y te deja comparar Antes / Después al instante.</span>
+            </div>
+            <div id="ieQueueBar" class="ie-queue-bar hidden"></div>
+          </div>
+
+          <div class="ie-workspace-grid">
+            <!-- COLUMNA IZQUIERDA: COMPARADOR INTERACTIVO ANTES / DESPUÉS -->
+            <div class="glass-card ie-viewer-col">
+              <div class="card-head">
+                <div>
+                  <h2 id="ieSourceTitle">Sin imagen seleccionada</h2>
+                  <p id="ieSourceMeta" class="card-desc">Carga una imagen o lote para previsualizar ajustes y comparar Antes / Después.</p>
+                </div>
+                <div class="header-actions export-toolbar-group">
+                  <button id="ieZoomToggleBtn" type="button" class="btn btn-ghost btn-sm" title="Alternar zoom en visor">Zoom: Ajustar</button>
+                </div>
+              </div>
+
+              <div id="ieCompareStage" class="ie-compare-stage">
+                <div id="ieCompareEmpty" class="empty-box">Carga una imagen para activar el comparador deslizable Antes / Después.</div>
+                <img id="ieImgBefore" class="ie-compare-img ie-img-before hidden" alt="Imagen original (Antes)" />
+                <div id="ieAfterClip" class="ie-after-clip hidden">
+                  <img id="ieImgAfter" class="ie-compare-img ie-img-after" alt="Imagen mejorada (Después)" />
+                </div>
+                <div id="ieCompareDivider" class="ie-compare-divider hidden" aria-hidden="true">
+                  <span class="ie-compare-handle">◀ ▶</span>
+                </div>
+                <input id="ieCompareSlider" type="range" min="0" max="100" value="50" class="ie-compare-range hidden" aria-label="Deslizar comparador Antes y Después" />
+                <div id="ieCompareBadges" class="ie-compare-badges hidden">
+                  <span class="pill pill-mono">ANTES</span>
+                  <span class="pill pill-mono">DESPUÉS</span>
+                </div>
+              </div>
+
+              <div id="ieStatsGrid" class="ts-calc-grid">
+                <div class="ts-calc-item"><span>Resolución</span><strong id="ieStatRes">—</strong></div>
+                <div class="ts-calc-item"><span>Peso origen → salida</span><strong id="ieStatSize">—</strong></div>
+                <div class="ts-calc-item"><span>Motor / Tiempo</span><strong id="ieStatEngine">—</strong></div>
+              </div>
+
+              <div id="ieProgressWrap" class="ts-progress-wrap hidden">
+                <div class="ts-progress-head">
+                  <span id="ieProgressStage">Preparando...</span>
+                  <strong id="ieProgressPct">0%</strong>
+                </div>
+                <div class="ts-progress-track">
+                  <div id="ieProgressFill" class="ts-progress-fill" style="width: 0%;"></div>
+                </div>
+                <div style="display: flex; justify-content: flex-end;">
+                  <button id="ieCancelBtn" type="button" class="btn btn-danger btn-sm">Cancelar proceso</button>
+                </div>
+              </div>
+
+              <div id="ieResultBar" class="ts-result-box hidden"></div>
+            </div>
+
+            <!-- COLUMNA DERECHA: SUBHERRAMIENTAS Y PERSONALIZACIÓN -->
+            <div class="glass-card ie-controls-col">
+              <div class="ts-section">
+                <h3>Presets de 1 clic (Visual Corp)</h3>
+                <div id="iePresetsBar" class="ie-presets-bar">
+                  <button type="button" class="art-scope-btn ie-preset-btn is-active" data-ie-preset="whatsapp_print">WhatsApp → Imprenta</button>
+                  <button type="button" class="art-scope-btn ie-preset-btn" data-ie-preset="photo_ultra">Foto Ultra HD</button>
+                  <button type="button" class="art-scope-btn ie-preset-btn" data-ie-preset="logo_vector">Logo / Ilustración</button>
+                  <button type="button" class="art-scope-btn ie-preset-btn" data-ie-preset="rescue_dark">Rescate Foto Oscura</button>
+                  <button type="button" class="art-scope-btn ie-preset-btn" data-ie-preset="product_catalog">Catálogo Vibrante</button>
+                  <button type="button" class="art-scope-btn ie-preset-btn" data-ie-preset="fast_cpu">Rápido CPU (Sin GPU)</button>
+                </div>
+              </div>
+
+              <div class="ts-section">
+                <h3>1. Motor IA y Super-Resolución</h3>
+                <div class="ts-inline-controls">
+                  <div>
+                    <label for="ieEngineSelect" class="field-label">Motor</label>
+                    <select id="ieEngineSelect" class="input select-input">
+                      <option value="realesrgan" selected>Real-ESRGAN IA GPU (Vulkan)</option>
+                      <option value="sharp-pro">Sharp Pro CPU (Offline inmediato)</option>
+                      <option value="upscayl">Upscayl CLI (Instalado en PC)</option>
+                      <option value="replicate">Nube Replicate API</option>
+                      <option value="none">Solo color / fondo (1x)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="ieModelSelect" class="field-label">Modelo IA</label>
+                    <select id="ieModelSelect" class="input select-input">
+                      <option value="realesr-animevideov3" selected>Rápido Universal / WhatsApp (animev3)</option>
+                      <option value="realesrgan-x4plus">Foto Realista HD (x4plus)</option>
+                      <option value="realesrgan-x4plus-anime">Logos / Dibujo / Bordes (x4plus-anime)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="ieScaleSelect" class="field-label">Factor de ampliación</label>
+                    <select id="ieScaleSelect" class="input select-input">
+                      <option value="1">1x (Sin ampliar)</option>
+                      <option value="2">2x</option>
+                      <option value="3">3x</option>
+                      <option value="4" selected>4x (Recomendado)</option>
+                      <option value="8">8x Ultra (Doble pasada)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="ieTileSelect" class="field-label">Tile GPU (Estabilidad)</label>
+                    <select id="ieTileSelect" class="input select-input">
+                      <option value="auto" selected>Auto 64→32 (Seguro GPUs 1–2 GB)</option>
+                      <option value="32">32 (Máxima compatibilidad GT/Intel)</option>
+                      <option value="64">64 (Equilibrado)</option>
+                      <option value="128">128 (GPUs 4+ GB VRAM)</option>
+                      <option value="256">256 (RTX 6+ GB VRAM)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ts-transform-row">
+                  <label class="toggle-inline" title="Evalúa 8 orientaciones para máxima precisión visual (8x más lento)">
+                    <input id="ieTtaChk" type="checkbox" />
+                    <span>Modo TTA ultra calidad (más lento)</span>
+                  </label>
+                  <span id="ieEnginesLine" class="card-desc" style="font-size: 11.5px;">Verificando motores IA...</span>
+                </div>
+              </div>
+
+              <div class="ts-section">
+                <div class="ts-section-head">
+                  <h3>2. Color, Luz, Nitidez y Restauración (Vista previa en vivo)</h3>
+                  <button id="ieResetAdjustBtn" type="button" class="btn btn-ghost btn-sm">Restablecer</button>
+                </div>
+                <div class="ie-sliders-grid">
+                  <label class="ie-slider-item">
+                    <div class="ie-slider-head"><span>Brillo</span><strong id="ieBrightnessVal">1.02</strong></div>
+                    <input id="ieBrightnessRange" type="range" min="0.6" max="1.6" step="0.02" value="1.02" />
+                  </label>
+                  <label class="ie-slider-item">
+                    <div class="ie-slider-head"><span>Saturación</span><strong id="ieSaturationVal">1.08</strong></div>
+                    <input id="ieSaturationRange" type="range" min="0" max="2" step="0.02" value="1.08" />
+                  </label>
+                  <label class="ie-slider-item">
+                    <div class="ie-slider-head"><span>Nitidez (Sharpen)</span><strong id="ieSharpenVal">1.0</strong></div>
+                    <input id="ieSharpenRange" type="range" min="0" max="3" step="0.1" value="1.0" />
+                  </label>
+                  <label class="ie-slider-item">
+                    <div class="ie-slider-head"><span>Quitar ruido (Denoise)</span><strong id="ieDenoiseVal">1</strong></div>
+                    <input id="ieDenoiseRange" type="range" min="0" max="5" step="1" value="1" />
+                  </label>
+                </div>
+                <div class="ts-transform-row">
+                  <label class="toggle-inline"><input id="ieAutoLevelsChk" type="checkbox" checked /><span>Auto-niveles contraste</span></label>
+                  <label class="toggle-inline"><input id="ieClaheChk" type="checkbox" /><span>Rescate sombras (CLAHE)</span></label>
+                  <button id="ieRotateBtn" type="button" class="btn btn-ghost btn-sm">↻ 90° (<span id="ieRotateVal">0°</span>)</button>
+                  <button id="ieFlipHBtn" type="button" class="btn btn-ghost btn-sm" aria-pressed="false">⇄ Espejo</button>
+                </div>
+              </div>
+
+              <div class="ts-section">
+                <div class="ts-section-head">
+                  <h3>3. Recorte de Fondo Uniforme (Offline PNG transparente)</h3>
+                  <label class="toggle-inline">
+                    <input id="ieRemoveBgChk" type="checkbox" />
+                    <span>Quitar fondo sólido</span>
+                  </label>
+                </div>
+                <div id="ieBgControlsRow" class="ts-inline-controls hidden">
+                  <div>
+                    <label for="ieBgModeSelect" class="field-label">Color a quitar</label>
+                    <select id="ieBgModeSelect" class="input select-input">
+                      <option value="auto" selected>Detectar automático (4 esquinas)</option>
+                      <option value="custom">Elegir color manual</option>
+                    </select>
+                  </div>
+                  <div id="ieBgColorPickWrap" class="hidden">
+                    <label for="ieBgColorInput" class="field-label">Color manual</label>
+                    <input id="ieBgColorInput" type="color" value="#ffffff" class="ts-color-input" />
+                  </div>
+                  <div>
+                    <label for="ieBgToleranceRange" class="field-label">Tolerancia (<span id="ieBgTolVal">28</span>)</label>
+                    <input id="ieBgToleranceRange" type="range" min="5" max="85" step="1" value="28" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="ts-section">
+                <h3>4. Salida y Procesamiento por Lote</h3>
+                <div class="ts-inline-controls">
+                  <div>
+                    <label for="ieFormatSelect" class="field-label">Formato salida</label>
+                    <select id="ieFormatSelect" class="input select-input">
+                      <option value="png" selected>PNG (Sin pérdida / Transparente)</option>
+                      <option value="jpg">JPG (Ligero alta calidad)</option>
+                      <option value="webp">WebP (Ultra compacto)</option>
+                      <option value="tiff">TIFF CMYK LZW (Listo para RIP)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="ieQualityInput" class="field-label">Calidad JPG/WebP</label>
+                    <input id="ieQualityInput" type="number" min="50" max="100" value="94" class="input" />
+                  </div>
+                  <div>
+                    <label for="ieDpiInput" class="field-label">DPI meta</label>
+                    <input id="ieDpiInput" type="number" min="72" max="600" value="150" class="input" />
+                  </div>
+                  <div>
+                    <label for="ieSuffixInput" class="field-label">Sufijo nombre</label>
+                    <input id="ieSuffixInput" type="text" value="_IA_4x" class="input" />
+                  </div>
+                </div>
+                <div class="ts-output-dir-row">
+                  <input id="ieOutputDirInput" type="text" class="input input-compact" placeholder="Carpeta de salida (vacío = misma carpeta que el original)" />
+                  <button id="iePickOutputDirBtn" type="button" class="btn btn-ghost btn-sm">Elegir carpeta</button>
+                </div>
+                <div class="ts-export-cta-row">
+                  <button id="ieRunSingleBtn" type="button" class="btn btn-primary" disabled>Mejorar imagen actual</button>
+                  <button id="ieRunBatchBtn" type="button" class="btn btn-cyan hidden">Mejorar lote completo (0)</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3869,6 +4112,7 @@
     <script src="../production-intelligence.js"></script>
     <script src="art-calendar-kanban.js"></script>
     <script src="tiff-studio.js"></script>
+    <script src="image-enhancer.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

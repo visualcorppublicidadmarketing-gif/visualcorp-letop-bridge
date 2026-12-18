@@ -7,6 +7,7 @@
         'control',
         'art-queue',
         'tiff-studio',
+        'image-enhancer',
         'work-orders',
         'pos-suite',
         'fleet-tower',
@@ -24,12 +25,12 @@
     impresor: {
       label: 'Impresor',
       defaultView: 'control',
-      views: ['control', 'art-queue', 'tiff-studio', 'work-orders', 'daily-print', 'macros', 'telemetry', 'maintenance', 'settings'],
+      views: ['control', 'art-queue', 'tiff-studio', 'image-enhancer', 'work-orders', 'daily-print', 'macros', 'telemetry', 'maintenance', 'settings'],
     },
     taller: {
       label: 'Taller',
       defaultView: 'work-orders',
-      views: ['work-orders', 'daily-print', 'art-queue', 'tiff-studio', 'pos-suite', 'control', 'maintenance', 'network', 'hardware', 'settings'],
+      views: ['work-orders', 'daily-print', 'art-queue', 'tiff-studio', 'image-enhancer', 'pos-suite', 'control', 'maintenance', 'network', 'hardware', 'settings'],
     },
     inventario: {
       label: 'Inventario',
@@ -39,12 +40,12 @@
     disenador: {
       label: 'Diseñador Gráfico',
       defaultView: 'art-queue',
-      views: ['art-queue', 'tiff-studio', 'work-orders', 'network', 'marketing', 'daily-print', 'macros', 'settings'],
+      views: ['art-queue', 'tiff-studio', 'image-enhancer', 'work-orders', 'network', 'marketing', 'daily-print', 'macros', 'settings'],
     },
     marketing: {
       label: 'Marketing y Video',
       defaultView: 'marketing',
-      views: ['marketing', 'tiff-studio', 'work-orders', 'network', 'daily-print', 'settings'],
+      views: ['marketing', 'tiff-studio', 'image-enhancer', 'work-orders', 'network', 'daily-print', 'settings'],
     },
   };
 
@@ -52,7 +53,7 @@
     {
       id: 'operacion',
       label: 'Operación e Impresión',
-      views: ['control', 'art-queue', 'tiff-studio', 'work-orders', 'pos-suite', 'fleet-tower', 'admin-suite', 'daily-print', 'macros', 'telemetry', 'maintenance'],
+      views: ['control', 'art-queue', 'tiff-studio', 'image-enhancer', 'work-orders', 'pos-suite', 'fleet-tower', 'admin-suite', 'daily-print', 'macros', 'telemetry', 'maintenance'],
     },
     {
       id: 'equipo-red',

@@ -1052,9 +1052,16 @@
     init();
   }
 
+  async function loadFileFromPath(filePath) {
+    init();
+    if (!filePath) return;
+    await addFilePaths([filePath]);
+  }
+
   window.vcTiffStudio = {
     onViewActivated,
     refreshEngines,
     refreshOrdersList,
+    loadFileFromPath,
   };
 })();

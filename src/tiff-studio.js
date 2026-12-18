@@ -15,11 +15,15 @@ const {
   readTiffHeaderMetaAsync,
 } = require('./art-nomenclature');
 const { estimateCmykInkFromImageFile } = require('./ink-estimator');
+const {
+  REALESRGAN_ZIP_URL,
+  detectUpscalerEngines,
+  runRealEsrganSafe,
+  runReplicateUpscale,
+  writeTiffFileWithColorSpace,
+} = require('./image-enhancer');
 
 const execFileAsync = util.promisify(execFile);
-
-const REALESRGAN_ZIP_URL =
-  'https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip';
 
 const SUPPORTED_EXTS = new Set([
   '.jpg',
@@ -188,83 +192,6 @@ function getEngineDirs(userDataDir) {
   };
 }
 
-async function findUpscaylBinary() {
-  const candidates = [];
-  if (process.env.LOCALAPPDATA) {
-    candidates.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'upscayl', 'resources', 'bin', 'upscayl-bin.exe'));
-  }
-  if (process.env.ProgramFiles) {
-    candidates.push(path.join(process.env.ProgramFiles, 'Upscayl', 'resources', 'bin', 'upscayl-bin.exe'));
-  }
-  for (const exePath of candidates) {
-    if (await fileExistsAsync(exePath)) {
-      const modelsDir = path.join(path.dirname(exePath), '..', 'models');
-      return {
-        available: true,
-        exePath,
-        modelsDir: (await fileExistsAsync(modelsDir)) ? path.resolve(modelsDir) : null,
-      };
-    }
-  }
-  return { available: false, exePath: null, modelsDir: null };
-}
-
-async function detectUpscalerEngines(userDataDir, { replicateApiToken = '' } = {}) {
-  const { realEsrganDir } = getEngineDirs(userDataDir);
-  const reExe = path.join(realEsrganDir, 'realesrgan-ncnn-vulkan.exe');
-  const reModel = path.join(realEsrganDir, 'models', 'realesrgan-x4plus.bin');
-  const hasRealEsrgan = (await fileExistsAsync(reExe)) && (await fileExistsAsync(reModel));
-  const upscayl = await findUpscaylBinary();
-
-  return {
-    engines: [
-      {
-        id: 'sharp-pro',
-        label: 'Sharp Pro CPU (Incluido)',
-        available: true,
-        local: true,
-        gpu: false,
-        description: 'Siempre listo offline: limpieza de ruido + Lanczos3 + realce de nitidez.',
-      },
-      {
-        id: 'realesrgan',
-        label: 'Real-ESRGAN IA GPU (Vulkan)',
-        available: hasRealEsrgan,
-        local: true,
-        gpu: true,
-        exePath: hasRealEsrgan ? reExe : null,
-        installUrl: REALESRGAN_ZIP_URL,
-        description: hasRealEsrgan
-          ? 'Motor IA portátil instalado y listo en esta PC.'
-          : 'Motor portátil gratuito (~70 MB). Clic en Instalar para habilitar IA local GPU.',
-      },
-      {
-        id: 'upscayl',
-        label: 'Upscayl CLI (Instalado en PC)',
-        available: upscayl.available,
-        local: true,
-        gpu: true,
-        exePath: upscayl.exePath,
-        modelsDir: upscayl.modelsDir,
-        description: upscayl.available
-          ? 'Usa la instalación de Upscayl detectada en Windows.'
-          : 'Se habilita automáticamente si Upscayl está instalado en Windows.',
-      },
-      {
-        id: 'replicate',
-        label: 'Nube Replicate Real-ESRGAN (API)',
-        available: Boolean(String(replicateApiToken || '').trim()),
-        local: false,
-        gpu: true,
-        description: 'Opcional online cuando la PC no tiene GPU Vulkan potente.',
-      },
-    ],
-    realesrganInstalled: hasRealEsrgan,
-    upscaylInstalled: upscayl.available,
-    replicateConfigured: Boolean(String(replicateApiToken || '').trim()),
-  };
-}
-
 async function flattenNestedEngineDir(targetDir) {
   const exeDirect = path.join(targetDir, 'realesrgan-ncnn-vulkan.exe');
   if (await fileExistsAsync(exeDirect)) return;
@@ -360,62 +287,15 @@ async function installRealEsrganEngine(userDataDir, onProgress = () => {}) {
   }
 }
 
-async function runReplicateUpscale(srcPngPath, { scale = 4, apiToken }) {
-  const token = String(apiToken || '').trim();
-  if (!token) throw new Error('Falta token API de Replicate.');
-  const buf = await fs.promises.readFile(srcPngPath);
-  if (buf.length > 18 * 1024 * 1024) {
-    throw new Error('Para subida online en Replicate la imagen base debe pesar menos de 18 MB.');
-  }
-  const dataUri = `data:image/png;base64,${buf.toString('base64')}`;
-  const createRes = await fetch('https://api.replicate.com/v1/models/nightmareai/real-esrgan/predictions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      input: {
-        image: dataUri,
-        scale: Math.min(4, Math.max(2, Number(scale) || 4)),
-        face_enhance: false,
-      },
-    }),
-  });
-  const pred = await createRes.json();
-  if (!createRes.ok || !pred?.id) {
-    throw new Error(pred?.detail || `Replicate API HTTP ${createRes.status}`);
-  }
-  let current = pred;
-  const started = Date.now();
-  while (current.status === 'starting' || current.status === 'processing') {
-    if (Date.now() - started > 90000) {
-      throw new Error('Tiempo de espera agotado esperando respuesta de Replicate.');
-    }
-    await new Promise((r) => setTimeout(r, 1800));
-    const pollRes = await fetch(`https://api.replicate.com/v1/predictions/${current.id}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    current = await pollRes.json();
-  }
-  if (current.status !== 'succeeded' || !current.output) {
-    throw new Error(current.error || `Replicate finalizó en estado ${current.status}`);
-  }
-  const outUrl = Array.isArray(current.output) ? current.output[0] : String(current.output);
-  const imgRes = await fetch(outUrl);
-  if (!imgRes.ok) throw new Error('No se pudo descargar la imagen mejorada de Replicate.');
-  return Buffer.from(await imgRes.arrayBuffer());
-}
-
 async function upscaleToPng({
   inputPath = '',
   inputBuffer = null,
   tempDir,
   userDataDir,
   engine = 'sharp-pro',
-  model = 'realesrgan-x4plus',
+  model = 'realesr-animevideov3',
   scale = 2,
-  tileSize = 256,
+  tileSize = 'auto',
   sharpenLevel = 'normal',
   replicateApiToken = '',
   onProgress = () => {},
@@ -438,22 +318,16 @@ async function upscaleToPng({
     const picked = enginesInfo.engines.find((e) => e.id === requested && e.available);
     if (picked?.exePath) {
       try {
-        onProgress({
-          stage: 'upscale',
-          percent: 38,
-          message: `Ejecutando mejora IA ${safeScale}x (${picked.label})...`,
-        });
-        const args = ['-i', srcPng, '-o', outPng, '-s', String(safeScale), '-t', String(tileSize || 256), '-f', 'png'];
-        if (requested === 'realesrgan') {
-          args.push('-n', model === 'realesrgan-x4plus-anime' ? 'realesrgan-x4plus-anime' : 'realesrgan-x4plus');
-        } else {
-          if (picked.modelsDir) args.push('-m', picked.modelsDir);
-          args.push('-n', 'upscayl-standard-4x');
-        }
-        await execFileAsync(picked.exePath, args, {
-          cwd: path.dirname(picked.exePath),
-          timeout: 240000,
-          windowsHide: true,
+        await runRealEsrganSafe({
+          exePath: picked.exePath,
+          modelsDir: picked.modelsDir || null,
+          inputPng: srcPng,
+          outputPng: outPng,
+          model,
+          scale: safeScale,
+          tileSize,
+          engineKind: requested,
+          onProgress,
         });
         if (await fileExistsAsync(outPng)) {
           return { pngPath: outPng, engineUsed: picked.id, warning: '' };
@@ -610,47 +484,6 @@ async function updateStudioRegistryLink(userDataDir, { artId, orderCode, product
   return list[idx];
 }
 
-async function writeTiffFileWithColorSpace({
-  sourceInput,
-  outputPath,
-  dpi,
-  colorSpace = 'cmyk',
-  compression = 'lzw',
-}) {
-  const sharp = getSharp();
-  const cs = String(colorSpace || 'cmyk').toLowerCase() === 'rgb' ? 'rgb' : 'cmyk';
-  const comp = ['lzw', 'deflate', 'none'].includes(String(compression || 'lzw').toLowerCase())
-    ? String(compression).toLowerCase()
-    : 'lzw';
-  const d = clampDpi(dpi);
-
-  let pipeline = sharp(sourceInput, { limitInputPixels: false });
-  if (cs === 'cmyk') {
-    pipeline = pipeline.withIccProfile('cmyk').toColorspace('cmyk');
-  } else {
-    pipeline = pipeline.toColorspace('srgb');
-  }
-
-  await pipeline
-    .tiff({
-      compression: comp,
-      predictor: comp === 'lzw' || comp === 'deflate' ? 'horizontal' : 'none',
-      resolutionUnit: 'inch',
-      xres: d / 25.4,
-      yres: d / 25.4,
-    })
-    .toFile(outputPath);
-
-  const meta = await readTiffHeaderMetaAsync(outputPath).catch(() => null);
-  const stat = await fs.promises.stat(outputPath);
-  return {
-    filePath: outputPath,
-    fileName: path.basename(outputPath),
-    sizeBytes: stat.size,
-    tiffMeta: meta,
-  };
-}
-
 async function exportStudioTiff(options = {}, onProgress = () => {}) {
   const sharp = getSharp();
   const {
@@ -669,9 +502,9 @@ async function exportStudioTiff(options = {}, onProgress = () => {}) {
     bleedCm = 0,
     bleedMode = 'white',
     upscaleMode = 'none',
-    upscaleModel = 'realesrgan-x4plus',
+    upscaleModel = 'realesr-animevideov3',
     upscaleScale = 2,
-    tileSize = 256,
+    tileSize = 'auto',
     panelize = null,
     metadata = {},
     outputDir = '',

@@ -222,6 +222,14 @@ contextBridge.exposeInMainWorld('letopBridge', {
   linkTiffStudioArtToOrder: (payload) => ipcRenderer.invoke('bridge:tiff-studio-link-order', payload),
   openTiffStudioPath: (payload) => ipcRenderer.invoke('bridge:tiff-studio-open-path', payload),
   onTiffStudioProgress: (callback) => subscribe('bridge:tiff-studio-progress', callback),
+
+  // Mejorador de Imágenes IA
+  pickEnhancerFiles: () => ipcRenderer.invoke('bridge:enhancer-pick-files'),
+  inspectEnhancerFile: (payload) => ipcRenderer.invoke('bridge:enhancer-inspect', payload),
+  previewEnhancerAdjust: (payload) => ipcRenderer.invoke('bridge:enhancer-preview', payload),
+  runImageEnhancer: (payload) => ipcRenderer.invoke('bridge:enhancer-run', payload),
+  cancelImageEnhancer: () => ipcRenderer.invoke('bridge:enhancer-cancel'),
+  onEnhancerProgress: (callback) => subscribe('bridge:enhancer-progress', callback),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -354,4 +362,12 @@ contextBridge.exposeInMainWorld('vcBridge', {
   linkTiffStudioArtToOrder: (payload) => ipcRenderer.invoke('bridge:tiff-studio-link-order', payload),
   openTiffStudioPath: (payload) => ipcRenderer.invoke('bridge:tiff-studio-open-path', payload),
   onTiffStudioProgress: (callback) => subscribe('bridge:tiff-studio-progress', callback),
+
+  // Mejorador de Imágenes IA
+  pickEnhancerFiles: () => ipcRenderer.invoke('bridge:enhancer-pick-files'),
+  inspectEnhancerFile: (payload) => ipcRenderer.invoke('bridge:enhancer-inspect', payload),
+  previewEnhancerAdjust: (payload) => ipcRenderer.invoke('bridge:enhancer-preview', payload),
+  runImageEnhancer: (payload) => ipcRenderer.invoke('bridge:enhancer-run', payload),
+  cancelImageEnhancer: () => ipcRenderer.invoke('bridge:enhancer-cancel'),
+  onEnhancerProgress: (callback) => subscribe('bridge:enhancer-progress', callback),
 });

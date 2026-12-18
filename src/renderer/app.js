@@ -1016,6 +1016,10 @@
     if (viewId === 'tiff-studio' && window.vcTiffStudio && typeof window.vcTiffStudio.onViewActivated === 'function') {
       window.vcTiffStudio.onViewActivated();
     }
+    if (viewId === 'image-enhancer' && window.vcImageEnhancer && typeof window.vcImageEnhancer.onViewActivated === 'function') {
+      window.vcImageEnhancer.onViewActivated();
+    }
+    window.vcSwitchView = setActiveView;
     if (viewId === 'daily-print') { dailyPrintContext = null; }
     if (appState) {
       renderActiveView(appState, { forceForms: false });
@@ -13457,6 +13461,7 @@
       { id: 'view-network', title: 'Ir a Red, Discos y Paquetes', hint: 'Vista', run: () => setActiveView('network') },
       { id: 'view-art-queue', title: 'Ir a Cola de Artes y Explorador New Artes Finales', hint: 'Vista', run: () => setActiveView('art-queue') },
       { id: 'view-tiff-studio', title: 'Ir a Estudio TIFF & Preprensa IA (JPG/PNG/PDF → TIFF CMYK)', hint: 'Vista', run: () => setActiveView('tiff-studio') },
+      { id: 'view-image-enhancer', title: 'Ir a Mejorador de Imágenes IA (Real-ESRGAN, Lotes, Fondo y Color)', hint: 'Vista', run: () => setActiveView('image-enhancer') },
       {
         id: 'view-art-calendar',
         title: 'Cola de Artes: Vista Calendario (Diaria / Semanal)',
