@@ -16,7 +16,7 @@ test('v2.49.0 sidebar organizes views into 5 collapsible categories and compact 
   }
   assert.ok(html.includes('class="nav-group-label nav-group-toggle"'), 'Los grupos deben ser plegables');
   assert.ok(html.includes('class="sidebar-status-grid"'), 'El footer debe agrupar los badges de estado');
-  assert.ok(html.includes('v2.49.0'), 'Debe reflejar v2.49.0');
+  assert.match(html, /v2\.(49|5\d)\.\d+/, 'Debe reflejar v2.49.0 o superior');
 });
 
 test('v2.49.0 ui-shell.js persists collapsed nav groups and expands active view group', () => {

@@ -2,6 +2,12 @@
   'use strict';
 
   const STORAGE_SIDEBAR_MODE = 'vc_sidebar_mode';
+  const STORAGE_SIDEBAR_SIDE = 'vc_sidebar_side';
+  const STORAGE_SIDEBAR_WIDTH = 'vc_sidebar_width';
+  const STORAGE_SIDEBAR_NAV_STYLE = 'vc_sidebar_nav_style';
+  const STORAGE_SIDEBAR_SHOW_FOOTER = 'vc_sidebar_show_footer';
+  const STORAGE_SIDEBAR_SHOW_BADGES = 'vc_sidebar_show_badges';
+  const STORAGE_SIDEBAR_SHOW_SELECTORS = 'vc_sidebar_show_selectors';
   const STORAGE_MOTION_MODE = 'vc_motion_mode';
   const STORAGE_DENSITY_MODE = 'vc_density_mode';
   const STORAGE_LIGHTING_THEME = 'vc_lighting_theme';
@@ -10,9 +16,14 @@
   const STORAGE_COLLAPSED_GROUPS = 'vc_nav_collapsed_groups';
   const NARROW_BREAKPOINT = 980;
 
+  const SIDEBAR_MODES = ['expanded', 'compact', 'hover-rail', 'floating', 'dock', 'hidden'];
+
   const SIDEBAR_MODE_LABELS = {
     expanded: 'Expandida',
     compact: 'Solo iconos',
+    'hover-rail': 'Auto-expandible',
+    floating: 'Flotante',
+    dock: 'Dock inferior',
     hidden: 'Oculta',
   };
 
@@ -47,7 +58,14 @@
     } catch {}
   }
 
-  let sidebarMode = safeReadStorage(STORAGE_SIDEBAR_MODE, 'expanded', ['expanded', 'compact', 'hidden']);
+  let sidebarMode = safeReadStorage(STORAGE_SIDEBAR_MODE, 'expanded', SIDEBAR_MODES);
+  let lastVisibleSidebarMode = sidebarMode !== 'hidden' ? sidebarMode : 'expanded';
+  let sidebarSide = safeReadStorage(STORAGE_SIDEBAR_SIDE, 'left', ['left', 'right']);
+  let sidebarWidth = safeReadStorage(STORAGE_SIDEBAR_WIDTH, 'normal', ['narrow', 'normal', 'wide']);
+  let sidebarNavStyle = safeReadStorage(STORAGE_SIDEBAR_NAV_STYLE, 'grouped', ['grouped', 'flat', 'pills']);
+  let showSidebarFooter = safeReadStorage(STORAGE_SIDEBAR_SHOW_FOOTER, '1', ['1', '0']) !== '0';
+  let showSidebarBadges = safeReadStorage(STORAGE_SIDEBAR_SHOW_BADGES, '1', ['1', '0']) !== '0';
+  let showSidebarSelectors = safeReadStorage(STORAGE_SIDEBAR_SHOW_SELECTORS, '1', ['1', '0']) !== '0';
   let motionMode = safeReadStorage(STORAGE_MOTION_MODE, 'full', ['full', 'reduced']);
   let densityMode = safeReadStorage(STORAGE_DENSITY_MODE, 'comfortable', ['comfortable', 'compact']);
   let lightingTheme = safeReadStorage(STORAGE_LIGHTING_THEME, 'obsidian-cmyk', ['obsidian-cmyk', 'aurora-neon', 'stealth-minimal']);
@@ -81,6 +99,16 @@
 
   const settingsThemeSelect = document.getElementById('settingsThemeModeSelect');
   const settingsSidebarSelect = document.getElementById('settingsSidebarModeSelect');
+  const settingsSidebarSideSelect = document.getElementById('settingsSidebarSideSelect');
+  const settingsSidebarWidthSelect = document.getElementById('settingsSidebarWidthSelect');
+  const settingsSidebarNavStyleSelect = document.getElementById('settingsSidebarNavStyleSelect');
+  const settingsSidebarShowFooterToggle = document.getElementById('settingsSidebarShowFooterToggle');
+  const settingsSidebarShowBadgesToggle = document.getElementById('settingsSidebarShowBadgesToggle');
+  const settingsSidebarShowSelectorsToggle = document.getElementById('settingsSidebarShowSelectorsToggle');
+  const settingsSidebarExpandAllBtn = document.getElementById('settingsSidebarExpandAllBtn');
+  const settingsSidebarCollapseAllBtn = document.getElementById('settingsSidebarCollapseAllBtn');
+  const settingsSidebarResetBtn = document.getElementById('settingsSidebarResetBtn');
+  const sidebarViewPresetGrid = document.getElementById('sidebarViewPresetGrid');
   const settingsMotionSelect = document.getElementById('settingsMotionModeSelect');
   const settingsDensitySelect = document.getElementById('settingsDensityModeSelect');
   const settingsLightingSelect = document.getElementById('settingsLightingThemeSelect');
@@ -131,6 +159,12 @@
   function applyUiState() {
     const narrow = isNarrowViewport();
     document.body.dataset.sidebarMode = sidebarMode;
+    document.body.dataset.sidebarSide = sidebarSide;
+    document.body.dataset.sidebarWidth = sidebarWidth;
+    document.body.dataset.sidebarNavStyle = sidebarNavStyle;
+    document.body.dataset.sidebarFooter = showSidebarFooter ? 'shown' : 'hidden';
+    document.body.dataset.sidebarBadges = showSidebarBadges ? 'shown' : 'hidden';
+    document.body.dataset.sidebarSelectors = showSidebarSelectors ? 'shown' : 'hidden';
     document.body.dataset.motion = motionMode;
     document.body.dataset.density = densityMode;
     document.body.dataset.lighting = lightingTheme;
@@ -149,10 +183,10 @@
     if (collapseBtn) {
       const nextHint = narrow
         ? 'Cerrar menú (Esc)'
-        : sidebarMode === 'expanded'
+        : sidebarMode === 'expanded' || sidebarMode === 'floating'
           ? 'Compactar barra lateral a iconos (Ctrl+B)'
-          : sidebarMode === 'compact'
-            ? 'Ocultar barra lateral (Ctrl+B)'
+          : sidebarMode === 'compact' || sidebarMode === 'hover-rail'
+            ? 'Cambiar vista de barra lateral (Ctrl+B)'
             : 'Mostrar barra lateral (Ctrl+B)';
       collapseBtn.title = nextHint;
     }
@@ -176,6 +210,31 @@
     }
     if (settingsSidebarSelect && settingsSidebarSelect.value !== sidebarMode) {
       settingsSidebarSelect.value = sidebarMode;
+    }
+    if (settingsSidebarSideSelect && settingsSidebarSideSelect.value !== sidebarSide) {
+      settingsSidebarSideSelect.value = sidebarSide;
+    }
+    if (settingsSidebarWidthSelect && settingsSidebarWidthSelect.value !== sidebarWidth) {
+      settingsSidebarWidthSelect.value = sidebarWidth;
+    }
+    if (settingsSidebarNavStyleSelect && settingsSidebarNavStyleSelect.value !== sidebarNavStyle) {
+      settingsSidebarNavStyleSelect.value = sidebarNavStyle;
+    }
+    if (settingsSidebarShowFooterToggle) {
+      settingsSidebarShowFooterToggle.checked = showSidebarFooter;
+    }
+    if (settingsSidebarShowBadgesToggle) {
+      settingsSidebarShowBadgesToggle.checked = showSidebarBadges;
+    }
+    if (settingsSidebarShowSelectorsToggle) {
+      settingsSidebarShowSelectorsToggle.checked = showSidebarSelectors;
+    }
+    if (sidebarViewPresetGrid) {
+      for (const btn of sidebarViewPresetGrid.querySelectorAll('.sidebar-preset-card[data-sidebar-preset]')) {
+        const active = btn.dataset.sidebarPreset === sidebarMode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
     }
     if (settingsMotionSelect && settingsMotionSelect.value !== motionMode) {
       settingsMotionSelect.value = motionMode;
@@ -250,10 +309,73 @@
   }
 
   function setSidebarMode(nextMode) {
-    if (!['expanded', 'compact', 'hidden'].includes(nextMode)) return;
+    if (!SIDEBAR_MODES.includes(nextMode)) return;
+    if (nextMode !== 'hidden') {
+      lastVisibleSidebarMode = nextMode;
+    }
     sidebarMode = nextMode;
     safeWriteStorage(STORAGE_SIDEBAR_MODE, sidebarMode);
     applyUiState();
+  }
+
+  function setSidebarSide(nextSide) {
+    if (!['left', 'right'].includes(nextSide)) return;
+    sidebarSide = nextSide;
+    safeWriteStorage(STORAGE_SIDEBAR_SIDE, sidebarSide);
+    applyUiState();
+  }
+
+  function setSidebarWidth(nextWidth) {
+    if (!['narrow', 'normal', 'wide'].includes(nextWidth)) return;
+    sidebarWidth = nextWidth;
+    safeWriteStorage(STORAGE_SIDEBAR_WIDTH, sidebarWidth);
+    applyUiState();
+  }
+
+  function setSidebarNavStyle(nextStyle) {
+    if (!['grouped', 'flat', 'pills'].includes(nextStyle)) return;
+    sidebarNavStyle = nextStyle;
+    safeWriteStorage(STORAGE_SIDEBAR_NAV_STYLE, sidebarNavStyle);
+    applyUiState();
+  }
+
+  function setSidebarFooterVisible(visible) {
+    showSidebarFooter = Boolean(visible);
+    safeWriteStorage(STORAGE_SIDEBAR_SHOW_FOOTER, showSidebarFooter ? '1' : '0');
+    applyUiState();
+  }
+
+  function setSidebarBadgesVisible(visible) {
+    showSidebarBadges = Boolean(visible);
+    safeWriteStorage(STORAGE_SIDEBAR_SHOW_BADGES, showSidebarBadges ? '1' : '0');
+    applyUiState();
+  }
+
+  function setSidebarSelectorsVisible(visible) {
+    showSidebarSelectors = Boolean(visible);
+    safeWriteStorage(STORAGE_SIDEBAR_SHOW_SELECTORS, showSidebarSelectors ? '1' : '0');
+    applyUiState();
+  }
+
+  function resetSidebarConfig() {
+    sidebarMode = 'expanded';
+    lastVisibleSidebarMode = 'expanded';
+    sidebarSide = 'left';
+    sidebarWidth = 'normal';
+    sidebarNavStyle = 'grouped';
+    showSidebarFooter = true;
+    showSidebarBadges = true;
+    showSidebarSelectors = true;
+    safeWriteStorage(STORAGE_SIDEBAR_MODE, sidebarMode);
+    safeWriteStorage(STORAGE_SIDEBAR_SIDE, sidebarSide);
+    safeWriteStorage(STORAGE_SIDEBAR_WIDTH, sidebarWidth);
+    safeWriteStorage(STORAGE_SIDEBAR_NAV_STYLE, sidebarNavStyle);
+    safeWriteStorage(STORAGE_SIDEBAR_SHOW_FOOTER, '1');
+    safeWriteStorage(STORAGE_SIDEBAR_SHOW_BADGES, '1');
+    safeWriteStorage(STORAGE_SIDEBAR_SHOW_SELECTORS, '1');
+    expandAllNavGroups();
+    applyUiState();
+    showShellToast('Barra lateral restablecida.');
   }
 
   function setMotionMode(nextMode) {
@@ -280,7 +402,7 @@
       setDrawerOpen(!drawerOpen);
       return;
     }
-    setSidebarMode(sidebarMode === 'hidden' ? 'expanded' : 'hidden');
+    setSidebarMode(sidebarMode === 'hidden' ? lastVisibleSidebarMode : 'hidden');
   }
 
   function cycleSidebarMode() {
@@ -288,9 +410,8 @@
       setDrawerOpen(!drawerOpen);
       return;
     }
-    const order = ['expanded', 'compact', 'hidden'];
-    const idx = order.indexOf(sidebarMode);
-    setSidebarMode(order[(idx + 1) % order.length]);
+    const idx = SIDEBAR_MODES.indexOf(sidebarMode);
+    setSidebarMode(SIDEBAR_MODES[(idx + 1) % SIDEBAR_MODES.length]);
   }
 
   function syncActiveViewTitle() {
@@ -392,6 +513,50 @@
 
   settingsSidebarSelect?.addEventListener('change', () => {
     setSidebarMode(settingsSidebarSelect.value);
+  });
+
+  sidebarViewPresetGrid?.addEventListener('click', (ev) => {
+    const presetBtn = ev.target?.closest?.('.sidebar-preset-card[data-sidebar-preset]');
+    if (!presetBtn) return;
+    setSidebarMode(presetBtn.dataset.sidebarPreset);
+  });
+
+  settingsSidebarSideSelect?.addEventListener('change', () => {
+    setSidebarSide(settingsSidebarSideSelect.value);
+  });
+
+  settingsSidebarWidthSelect?.addEventListener('change', () => {
+    setSidebarWidth(settingsSidebarWidthSelect.value);
+  });
+
+  settingsSidebarNavStyleSelect?.addEventListener('change', () => {
+    setSidebarNavStyle(settingsSidebarNavStyleSelect.value);
+  });
+
+  settingsSidebarShowFooterToggle?.addEventListener('change', () => {
+    setSidebarFooterVisible(settingsSidebarShowFooterToggle.checked);
+  });
+
+  settingsSidebarShowBadgesToggle?.addEventListener('change', () => {
+    setSidebarBadgesVisible(settingsSidebarShowBadgesToggle.checked);
+  });
+
+  settingsSidebarShowSelectorsToggle?.addEventListener('change', () => {
+    setSidebarSelectorsVisible(settingsSidebarShowSelectorsToggle.checked);
+  });
+
+  settingsSidebarExpandAllBtn?.addEventListener('click', () => {
+    expandAllNavGroups();
+    showShellToast('Todas las categorías de la barra quedaron expandidas.');
+  });
+
+  settingsSidebarCollapseAllBtn?.addEventListener('click', () => {
+    collapseAllNavGroups();
+    showShellToast('Categorías plegadas (se mantiene activa la actual).');
+  });
+
+  settingsSidebarResetBtn?.addEventListener('click', () => {
+    resetSidebarConfig();
   });
 
   settingsMotionSelect?.addEventListener('change', () => {
@@ -518,6 +683,27 @@
       if (toggle) toggle.setAttribute('aria-expanded', 'true');
       saveCollapsedGroupsState();
     }
+  }
+
+  function expandAllNavGroups() {
+    if (!sidebar) return;
+    for (const grp of sidebar.querySelectorAll('.nav-group[data-nav-group]')) {
+      grp.classList.remove('is-collapsed');
+      const toggle = grp.querySelector('.nav-group-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    }
+    saveCollapsedGroupsState();
+  }
+
+  function collapseAllNavGroups() {
+    if (!sidebar) return;
+    for (const grp of sidebar.querySelectorAll('.nav-group[data-nav-group]')) {
+      grp.classList.add('is-collapsed');
+      const toggle = grp.querySelector('.nav-group-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    }
+    ensureActiveNavGroupExpanded();
+    saveCollapsedGroupsState();
   }
 
   function restoreCollapsedGroupsState() {
@@ -703,8 +889,31 @@
   }
 
   window.vcUiShell = {
-    getState: () => ({ sidebarMode, motionMode, densityMode, lightingTheme, themeMode, cursorMode, drawerOpen }),
+    getState: () => ({
+      sidebarMode,
+      sidebarSide,
+      sidebarWidth,
+      sidebarNavStyle,
+      showSidebarFooter,
+      showSidebarBadges,
+      showSidebarSelectors,
+      motionMode,
+      densityMode,
+      lightingTheme,
+      themeMode,
+      cursorMode,
+      drawerOpen,
+    }),
     setSidebarMode,
+    setSidebarSide,
+    setSidebarWidth,
+    setSidebarNavStyle,
+    setSidebarFooterVisible,
+    setSidebarBadgesVisible,
+    setSidebarSelectorsVisible,
+    resetSidebarConfig,
+    expandAllNavGroups,
+    collapseAllNavGroups,
     setMotionMode,
     setDensityMode,
     setLightingTheme,

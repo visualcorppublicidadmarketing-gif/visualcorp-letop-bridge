@@ -51,7 +51,7 @@
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.49.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.50.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -327,7 +327,7 @@
               id="stageSidebarModeCycleBtn"
               type="button"
               class="btn btn-ghost btn-sm stage-mode-cycle-btn"
-              title="Alternar barra lateral: Expandida / Solo iconos / Oculta"
+              title="Alternar vista de barra lateral: Expandida / Solo iconos / Auto-expandible / Flotante / Dock inferior / Oculta"
             >
               Expandida
             </button>
@@ -3456,10 +3456,47 @@
             <div class="card-head">
               <div>
                 <h2>Apariencia, Barra Lateral y Efectos</h2>
-                <p class="card-desc">Personaliza cómo se comporta la barra lateral, la densidad visual en laptops o monitores grandes y el nivel de animaciones Studio.</p>
+                <p class="card-desc">Elige entre 6 vistas de barra lateral, su posición, ancho, estilo de menú, densidad visual y nivel de efectos Studio.</p>
               </div>
               <span class="pill pill-cyan">Atajo: Ctrl+B</span>
             </div>
+
+            <div class="sidebar-presets-block">
+              <div class="field-label">Vista rápida de barra lateral</div>
+              <div id="sidebarViewPresetGrid" class="sidebar-preset-grid" role="group" aria-label="Vistas de barra lateral">
+                <button type="button" class="sidebar-preset-card" data-sidebar-preset="expanded" aria-pressed="true">
+                  <span class="sidebar-preset-thumb preset-expanded" aria-hidden="true"><span></span></span>
+                  <span class="sidebar-preset-name">Expandida</span>
+                  <span class="sidebar-preset-desc">Clásica fija con categorías</span>
+                </button>
+                <button type="button" class="sidebar-preset-card" data-sidebar-preset="compact" aria-pressed="false">
+                  <span class="sidebar-preset-thumb preset-compact" aria-hidden="true"><span></span></span>
+                  <span class="sidebar-preset-name">Solo iconos</span>
+                  <span class="sidebar-preset-desc">Rail estrecho de 72 px</span>
+                </button>
+                <button type="button" class="sidebar-preset-card" data-sidebar-preset="hover-rail" aria-pressed="false">
+                  <span class="sidebar-preset-thumb preset-hover-rail" aria-hidden="true"><span></span></span>
+                  <span class="sidebar-preset-name">Auto-expandible</span>
+                  <span class="sidebar-preset-desc">Se abre al pasar el cursor</span>
+                </button>
+                <button type="button" class="sidebar-preset-card" data-sidebar-preset="floating" aria-pressed="false">
+                  <span class="sidebar-preset-thumb preset-floating" aria-hidden="true"><span></span></span>
+                  <span class="sidebar-preset-name">Flotante</span>
+                  <span class="sidebar-preset-desc">Isla glass despegada</span>
+                </button>
+                <button type="button" class="sidebar-preset-card" data-sidebar-preset="dock" aria-pressed="false">
+                  <span class="sidebar-preset-thumb preset-dock" aria-hidden="true"><span></span></span>
+                  <span class="sidebar-preset-name">Barra inferior</span>
+                  <span class="sidebar-preset-desc">Dock horizontal flotante</span>
+                </button>
+                <button type="button" class="sidebar-preset-card" data-sidebar-preset="hidden" aria-pressed="false">
+                  <span class="sidebar-preset-thumb preset-hidden" aria-hidden="true"><span></span></span>
+                  <span class="sidebar-preset-name">Oculta</span>
+                  <span class="sidebar-preset-desc">Pantalla completa sin barra</span>
+                </button>
+              </div>
+            </div>
+
             <div class="form-row-wrap">
               <div class="field-grow">
                 <label for="settingsThemeModeSelect" class="field-label">Tema de color de la aplicación</label>
@@ -3469,11 +3506,37 @@
                 </select>
               </div>
               <div class="field-grow">
-                <label for="settingsSidebarModeSelect" class="field-label">Estado de barra lateral (Escritorio)</label>
+                <label for="settingsSidebarModeSelect" class="field-label">Vista de barra lateral (Escritorio)</label>
                 <select id="settingsSidebarModeSelect" class="input select-input input-compact">
-                  <option value="expanded">Expandida (completa · 238 px)</option>
-                  <option value="compact">Compacta (solo iconos · 70 px)</option>
+                  <option value="expanded">Expandida (clásica fija)</option>
+                  <option value="compact">Solo iconos (rail estrecho · 72 px)</option>
+                  <option value="hover-rail">Auto-expandible (rail al pasar cursor)</option>
+                  <option value="floating">Flotante (isla glass despegada)</option>
+                  <option value="dock">Barra inferior (Dock horizontal)</option>
                   <option value="hidden">Oculta (pantalla completa)</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsSidebarSideSelect" class="field-label">Posición de barra lateral</label>
+                <select id="settingsSidebarSideSelect" class="input select-input input-compact">
+                  <option value="left">Izquierda (estándar)</option>
+                  <option value="right">Derecha</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsSidebarWidthSelect" class="field-label">Ancho al expandir</label>
+                <select id="settingsSidebarWidthSelect" class="input select-input input-compact">
+                  <option value="narrow">Compacto · 228 px</option>
+                  <option value="normal">Estándar · 252 px</option>
+                  <option value="wide">Amplio · 284 px</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsSidebarNavStyleSelect" class="field-label">Estilo de menú</label>
+                <select id="settingsSidebarNavStyleSelect" class="input select-input input-compact">
+                  <option value="grouped">Categorías plegables</option>
+                  <option value="flat">Lista continua sin grupos</option>
+                  <option value="pills">Tarjetas / Píldoras destacadas</option>
                 </select>
               </div>
               <div class="field-grow">
@@ -3506,7 +3569,29 @@
                 </select>
               </div>
             </div>
+
+            <div class="toggles-stack sidebar-config-toggles">
+              <label class="toggle-row" for="settingsSidebarShowFooterToggle">
+                <input id="settingsSidebarShowFooterToggle" type="checkbox" class="toggle-input" checked />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Mostrar pie de estado y botones</strong> en barra lateral</span>
+              </label>
+              <label class="toggle-row" for="settingsSidebarShowBadgesToggle">
+                <input id="settingsSidebarShowBadgesToggle" type="checkbox" class="toggle-input" checked />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Mostrar contadores y puntos de alerta</strong> en menú</span>
+              </label>
+              <label class="toggle-row" for="settingsSidebarShowSelectorsToggle">
+                <input id="settingsSidebarShowSelectorsToggle" type="checkbox" class="toggle-input" checked />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Mostrar selectores de Rol e Impresora</strong> en barra</span>
+              </label>
+            </div>
+
             <div class="header-actions">
+              <button id="settingsSidebarExpandAllBtn" type="button" class="btn btn-ghost btn-sm">Expandir categorías</button>
+              <button id="settingsSidebarCollapseAllBtn" type="button" class="btn btn-ghost btn-sm">Plegar categorías</button>
+              <button id="settingsSidebarResetBtn" type="button" class="btn btn-ghost btn-sm">Restablecer barra</button>
               <span class="pill pill-neutral">Ctrl+B · Mostrar/ocultar barra</span>
               <span class="pill pill-neutral">Ctrl+K · Paleta de comandos</span>
               <span class="pill pill-neutral">Esc · Cerrar menú / modales</span>
@@ -3756,7 +3841,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.49.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.50.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -3919,7 +4004,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.49.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.50.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>

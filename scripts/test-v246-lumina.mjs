@@ -30,7 +30,7 @@ test('v2.46.0 Studio Lumina HTML ambient stage, orbs, grid, and lighting control
   for (const frag of requiredFragments) {
     assert.ok(html.includes(frag), `Falta elemento Studio Lumina requerido en index.html: ${frag}`);
   }
-  assert.match(html, /v2\.4[6-9]\.\d+/, 'Debe mostrar version v2.46.0+');
+  assert.match(html, /v2\.(4[6-9]|5\d)\.\d+/, 'Debe mostrar version v2.46.0+');
 });
 
 test('v2.46.0 ui-shell.js lighting theme persistence and spotlight pointer tracking', () => {
