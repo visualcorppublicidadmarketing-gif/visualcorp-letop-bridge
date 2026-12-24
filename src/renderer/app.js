@@ -7209,11 +7209,34 @@
         idRow.appendChild(tiffPill);
       }
 
+      const rawTitleText = String(job.short_title || job.title || 'Orden de trabajo').trim();
+      const titleParts = rawTitleText.split('·').map((part) => part.trim()).filter(Boolean);
+      const cleanMainTitle = (titleParts[0] || rawTitleText).slice(0, 64) + ((titleParts[0] || rawTitleText).length > 64 ? '…' : '');
+      const usefulSpecs = titleParts.slice(1).filter((part) => (
+        !part.includes('$') &&
+        !/^(?:corporativo|normal|con instalaci[oó]n|sin costo|m[²2]\s*[\d.,]+|[\d.,]+\s*m[²2]\s*c\/u|[\d.,]+\s*m[²2]\s*facturados?)/i.test(part)
+      ));
+
       const h3 = document.createElement('h3');
       h3.className = 'work-order-short-title';
-      h3.textContent = job.short_title || job.title || 'Orden de trabajo';
+      h3.textContent = cleanMainTitle;
+      h3.title = rawTitleText;
       left.appendChild(idRow);
       left.appendChild(h3);
+
+      if (usefulSpecs.length > 0) {
+        const specsRow = document.createElement('div');
+        specsRow.className = 'work-order-id-row';
+        specsRow.style.marginTop = '4px';
+        specsRow.style.marginBottom = '4px';
+        usefulSpecs.slice(0, 5).forEach((specText) => {
+          const pill = document.createElement('span');
+          pill.className = 'pill';
+          pill.textContent = specText;
+          specsRow.appendChild(pill);
+        });
+        left.appendChild(specsRow);
+      }
 
       const meta = document.createElement('div');
       meta.className = 'work-order-meta';
