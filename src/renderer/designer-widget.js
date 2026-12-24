@@ -145,10 +145,12 @@
 
     const copyWrap = document.createElement('div');
     copyWrap.className = 'dw-task-copy';
+    const rawWidgetTitle = String(job.batchName || job.title || 'Trabajo de diseño').trim();
+    const shortWidgetTitle = (rawWidgetTitle.split('·')[0] || rawWidgetTitle).trim();
     const title = document.createElement('div');
     title.className = 'dw-task-title';
-    title.textContent = job.batchName || job.title;
-    title.title = job.title;
+    title.textContent = shortWidgetTitle;
+    title.title = job.title || rawWidgetTitle;
     const meta = document.createElement('div');
     meta.className = 'dw-task-meta';
     const metaBits = [job.code, job.advisorName, job.customer].filter(Boolean);
