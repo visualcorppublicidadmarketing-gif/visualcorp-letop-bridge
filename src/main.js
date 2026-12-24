@@ -17526,6 +17526,7 @@ function bootstrap() {
       },
       getSupabaseClient: () => supabaseClient,
       getOrganizationId: () => config.organizationId,
+      isAdminUser: () => isSuperadminEmail(config.googleEmail) || ['owner', 'admin', 'manager'].includes(String(config.userRole || '').toLowerCase()),
       openExternal: (url) => {
         try {
           void shell.openExternal(url);

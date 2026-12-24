@@ -7,9 +7,10 @@ const {
 } = require('./designer-widget-model');
 
 const SUITE_BASE_URL = 'https://visualcorp-suite.vercel.app';
-const EDGE_TRIGGER_PX = 16;
+const EDGE_TRIGGER_PX = 28;
+const VERTICAL_TRIGGER_PAD_PX = 60;
 const HIDE_GRACE_MS = 450;
-const CURSOR_POLL_MS = 180;
+const CURSOR_POLL_MS = 140;
 const COMPLETED_STATUSES = new Set(['done', 'completed', 'delivered', 'cancelled', 'canceled']);
 
 function createDesignerWidgetController({
@@ -17,6 +18,7 @@ function createDesignerWidgetController({
   saveWidgetConfig,
   getSupabaseClient,
   getOrganizationId,
+  isAdminUser,
   openExternal,
   clipboard,
   screen,
@@ -42,6 +44,20 @@ function createDesignerWidgetController({
     }
   }
 
+  function currentIsAdmin() {
+    try {
+      return Boolean(typeof isAdminUser === 'function' && isAdminUser());
+    } catch {
+      return false;
+    }
+  }
+
+  function effectiveShowAll(cfg) {
+    if (cfg.scopeMode === 'all') return true;
+    if (cfg.scopeMode === 'group') return false;
+    return currentIsAdmin() || /^todos$/i.test(String(cfg.activeDesigner || '').trim());
+  }
+
   function applyBounds() {
     if (!widgetWin || widgetWin.isDestroyed()) return;
     const cfg = currentWidgetConfig();
@@ -52,7 +68,14 @@ function createDesignerWidgetController({
       expanded: shouldExpand,
       topSafeOffset: cfg.topSafeOffset,
     });
-    widgetWin.setBounds(bounds, true);
+    // On Windows, Electron ignores width/height changes in setBounds when resizable is false.
+    widgetWin.setResizable(true);
+    widgetWin.setBounds(bounds, false);
+    widgetWin.setResizable(false);
+    widgetWin.setAlwaysOnTop(true, 'screen-saver');
+    if (shouldExpand && !widgetWin.isVisible()) {
+      widgetWin.showInactive();
+    }
   }
 
   function broadcastState() {
@@ -60,6 +83,8 @@ function createDesignerWidgetController({
     const cfg = currentWidgetConfig();
     widgetWin.webContents.send('widget:state-updated', {
       config: cfg,
+      isAdmin: currentIsAdmin(),
+      showAll: effectiveShowAll(cfg),
       expanded: Boolean(expanded || !cfg.autoHide || cfg.pinned),
     });
   }
@@ -104,7 +129,7 @@ function createDesignerWidgetController({
         point.y >= winBounds.y - 10 &&
         point.y <= winBounds.y + winBounds.height + 10;
 
-      if (!expanded && nearEdge && point.y >= winBounds.y - 24 && point.y <= winBounds.y + winBounds.height + 24) {
+      if (!expanded && nearEdge && point.y >= winBounds.y - VERTICAL_TRIGGER_PAD_PX && point.y <= winBounds.y + winBounds.height + VERTICAL_TRIGGER_PAD_PX) {
         if (leaveTimer) {
           clearTimeout(leaveTimer);
           leaveTimer = null;
@@ -149,6 +174,9 @@ function createDesignerWidgetController({
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
+      minWidth: 10,
+      minHeight: 120,
+      useContentSize: false,
       movable: false,
       minimizable: false,
       maximizable: false,
@@ -163,7 +191,7 @@ function createDesignerWidgetController({
       },
     });
 
-    widgetWin.setAlwaysOnTop(true, 'floating');
+    widgetWin.setAlwaysOnTop(true, 'screen-saver');
     if (process.platform === 'win32' && typeof widgetWin.setBackgroundMaterial === 'function') {
       try {
         widgetWin.setBackgroundMaterial('acrylic');
@@ -289,10 +317,12 @@ function createDesignerWidgetController({
         };
       });
 
-      const filtered = filterJobsForDesigner(merged, {
-        activeDesigner: cfg.activeDesigner,
-        groups: cfg.groups,
-      });
+      const filtered = effectiveShowAll(cfg)
+        ? merged
+        : filterJobsForDesigner(merged, {
+            activeDesigner: cfg.activeDesigner,
+            groups: cfg.groups,
+          });
 
       return { ok: true, jobs: filtered };
     } catch (err) {
@@ -393,7 +423,10 @@ function createDesignerWidgetController({
     toggle,
     updateConfig,
     setExpanded,
-    getState: () => ({ config: currentWidgetConfig(), expanded }),
+    getState: () => {
+      const cfg = currentWidgetConfig();
+      return { config: cfg, isAdmin: currentIsAdmin(), showAll: effectiveShowAll(cfg), expanded };
+    },
     listJobs,
     completeJob,
     copyTiffName,

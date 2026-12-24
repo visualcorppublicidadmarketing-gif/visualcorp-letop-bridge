@@ -71,7 +71,12 @@ test('archivos del widget existen y mantienen bridge seguro', async () => {
   const js = await readFile(new URL('../src/renderer/designer-widget.js', import.meta.url), 'utf8');
   const preload = await readFile(new URL('../src/preload-widget.js', import.meta.url), 'utf8');
   assert.match(html, /Mis Diseños/);
+  assert.match(html, /id="scopeBtn"/);
   assert.match(css, /backdrop-filter:\s*blur/);
   assert.match(js, /window\.designerWidget/);
+  assert.match(js, /peek\?\.addEventListener\('mouseenter'/);
   assert.match(preload, /contextBridge\.exposeInMainWorld\('designerWidget'/);
+  const winSrc = await readFile(new URL('../src/designer-widget-window.js', import.meta.url), 'utf8');
+  assert.match(winSrc, /widgetWin\.setResizable\(true\);[\s\S]*?widgetWin\.setBounds\(bounds, false\);/);
+  assert.match(winSrc, /isAdminUser/);
 });
