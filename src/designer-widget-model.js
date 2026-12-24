@@ -5,6 +5,7 @@ const DEFAULT_WIDGET_CONFIG = {
   position: 'top-right',
   autoHide: true,
   pinned: false,
+  scopeMode: 'auto',
   activeDesigner: 'Jonathan',
   topSafeOffset: 48,
   groups: [
@@ -51,11 +52,13 @@ function normalizeWidgetConfig(raw) {
     ? Math.max(36, Math.min(240, Math.round(rawOffset)))
     : DEFAULT_WIDGET_CONFIG.topSafeOffset;
   const activeDesigner = normalizeToken(src.activeDesigner || '') || DEFAULT_WIDGET_CONFIG.activeDesigner;
+  const scopeMode = src.scopeMode === 'all' || src.scopeMode === 'group' ? src.scopeMode : 'auto';
   return {
     enabled: Boolean(src.enabled),
     position,
     autoHide: src.autoHide !== false,
     pinned: Boolean(src.pinned),
+    scopeMode,
     activeDesigner,
     topSafeOffset,
     groups: normalizeGroups(src.groups),

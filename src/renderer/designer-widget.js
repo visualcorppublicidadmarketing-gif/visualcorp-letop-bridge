@@ -6,6 +6,7 @@
   const root = document.getElementById('widgetRoot');
   const peek = document.getElementById('widgetPeek');
   const pendingCount = document.getElementById('pendingCount');
+  const scopeBtn = document.getElementById('scopeBtn');
   const refreshBtn = document.getElementById('refreshBtn');
   const pinBtn = document.getElementById('pinBtn');
   const settingsBtn = document.getElementById('settingsBtn');
@@ -91,6 +92,10 @@
     const isLeft = state.config.position === 'top-left' || state.config.position === 'left-center';
     root.dataset.side = isLeft ? 'left' : 'right';
     root.classList.toggle('is-collapsed', !state.expanded);
+    if (scopeBtn) {
+      scopeBtn.textContent = state.showAll ? 'Todos' : 'Mi grupo';
+      scopeBtn.setAttribute('aria-pressed', String(Boolean(state.showAll)));
+    }
     pinBtn.setAttribute('aria-pressed', String(Boolean(state.config.pinned)));
     pinBtn.textContent = state.config.pinned ? '📍' : '📌';
     activeDesignerInput.value = state.config.activeDesigner || '';
@@ -225,7 +230,13 @@
     }
   }
 
+  peek?.addEventListener('mouseenter', () => void api.setExpanded(true));
   peek?.addEventListener('click', () => void api.setExpanded(true));
+  scopeBtn?.addEventListener('click', async () => {
+    const nextScope = state.showAll ? 'group' : 'all';
+    await api.saveConfig({ scopeMode: nextScope });
+    await refreshJobs();
+  });
   refreshBtn?.addEventListener('click', () => void refreshJobs());
   hideBtn?.addEventListener('click', () => void api.hideWidget());
   pinBtn?.addEventListener('click', async () => {
