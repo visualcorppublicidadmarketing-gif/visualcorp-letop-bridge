@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Widget de Diseño — Visual Corp Control</title>
+  <link rel="stylesheet" href="./designer-widget.css" />
+</head>
+<body>
+  <div id="widgetRoot" class="dw-root is-collapsed" data-side="right">
+    <div id="widgetPeek" class="dw-peek" title="Acercar cursor para abrir Mis Diseños">
+      <span id="peekDot" class="dw-peek-dot"></span>
+    </div>
+
+    <div class="dw-shell" role="region" aria-label="Trabajos de diseño asignados">
+      <header class="dw-header">
+        <div class="dw-title-group">
+          <strong>Mis Diseños</strong>
+          <span id="pendingCount" class="dw-count">0</span>
+        </div>
+        <div class="dw-header-actions">
+          <button id="refreshBtn" type="button" class="dw-icon-btn" title="Actualizar lista" aria-label="Actualizar lista">↻</button>
+          <button id="pinBtn" type="button" class="dw-icon-btn" title="Fijar en pantalla" aria-pressed="false" aria-label="Fijar widget">📌</button>
+          <button id="settingsBtn" type="button" class="dw-icon-btn" title="Configurar posición y grupos" aria-expanded="false" aria-label="Configurar widget">⚙</button>
+          <button id="hideBtn" type="button" class="dw-icon-btn" title="Ocultar widget" aria-label="Ocultar widget">✕</button>
+        </div>
+      </header>
+
+      <div id="settingsPanel" class="dw-settings hidden">
+        <label class="dw-field">
+          <span>Diseñador activo</span>
+          <input id="activeDesignerInput" type="text" placeholder="Jonathan o Todos" />
+        </label>
+        <label class="dw-field">
+          <span>Posición en pantalla</span>
+          <select id="positionSelect">
+            <option value="top-right">Superior derecha (debajo de X)</option>
+            <option value="right-center">Centro derecha</option>
+            <option value="top-left">Superior izquierda</option>
+            <option value="left-center">Centro izquierda</option>
+          </select>
+        </label>
+        <label class="dw-check">
+          <input id="autoHideCheck" type="checkbox" checked />
+          <span>Auto-ocultar al borde</span>
+        </label>
+        <div class="dw-groups-editor">
+          <span class="dw-section-label">Grupos Asesora → Diseñador</span>
+          <div id="groupsList" class="dw-groups-list"></div>
+          <div class="dw-group-add">
+            <input id="newAdvisorInput" type="text" placeholder="Asesora" />
+            <input id="newDesignerInput" type="text" placeholder="Diseñador" />
+            <button id="addGroupBtn" type="button" class="dw-mini-btn">+</button>
+          </div>
+        </div>
+        <button id="saveSettingsBtn" type="button" class="dw-save-btn">Guardar ajustes</button>
+      </div>
+
+      <div id="statusToast" class="dw-toast hidden" role="status"></div>
+
+      <main class="dw-body">
+        <div id="pendingList" class="dw-task-list"></div>
+        <details id="completedSection" class="dw-completed hidden">
+          <summary id="completedSummary">Completados (0)</summary>
+          <div id="completedList" class="dw-task-list"></div>
+        </details>
+        <p id="emptyState" class="dw-empty hidden">Sin diseños pendientes para este grupo.</p>
+      </main>
+    </div>
+  </div>
+  <script src="./designer-widget.js"></script>
+</body>
+</html>

@@ -6,7 +6,7 @@ const electronModule = (() => {
     return null;
   }
 })();
-const { app, BrowserWindow, WebContentsView, clipboard, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification, desktopCapturer } = electronModule || {};
+const { app, BrowserWindow, WebContentsView, clipboard, Tray, Menu, nativeImage, ipcMain, dialog, shell, safeStorage, powerMonitor, globalShortcut, Notification, desktopCapturer, screen } = electronModule || {};
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -22,6 +22,8 @@ const { createClient } = require('@supabase/supabase-js');
 const QRCode = require('qrcode');
 const { autoUpdater } = electronModule ? require('electron-updater') : { autoUpdater: null };
 const { parseShortPairingCode, normalizeEnrollmentResponse } = require('./pairing');
+const { createDesignerWidgetController } = require('./designer-widget-window');
+const { normalizeWidgetConfig } = require('./designer-widget-model');
 const { autoJoinTailscale, joinTailscaleWithPin, normalizeTailnetDnsSuffix, requestTailscalePin } = require('./tailscale-pin');
 const { VISUAL_CORP_TEAM, isPrinterStationRole, isLikelyNonPrinterStationName, findTeamMemberByName } = require('./team-directory');
 const { MODULE_CATALOG, resolveActiveModules } = require('./module-registry');
@@ -1371,6 +1373,7 @@ function bootstrap() {
   let mainWindow = null;
   let tray = null;
   let trayIcon = null;
+  let designerWidgetController = null;
   let isQuitting = false;
 
   let config = structuredCloneSafe(DEFAULT_CONFIG);
@@ -9092,6 +9095,12 @@ function bootstrap() {
       {
         label: 'Ir a Cola de Artes',
         click: () => navigateTrayToView('art-queue'),
+      },
+      {
+        label: 'Widget de Diseño (Mostrar / Ocultar)',
+        click: () => {
+          if (designerWidgetController) void designerWidgetController.toggle();
+        },
       },
       {
         label: 'Ir a Torre de Control',
@@ -17366,6 +17375,7 @@ function bootstrap() {
     hotFolderWatcher.stop();
     await Promise.race([expireStaleUserPromptScripts(0), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
     if (remoteFileGateway) await remoteFileGateway.stop().catch(() => {});
+    if (designerWidgetController) designerWidgetController.destroy();
     if (rcloneMountManager) await rcloneMountManager.unmountAll().catch(() => {});
     await stopLanServer();
     await teardownSupabase();
@@ -17506,6 +17516,62 @@ function bootstrap() {
       void remoteFileGateway.start(Number(config.remoteGatewayPort) || DEFAULT_GATEWAY_PORT);
     }
     registerIpcHandlers();
+    designerWidgetController = createDesignerWidgetController({
+      getConfig: () => config,
+      saveWidgetConfig: async (partial) => {
+        const merged = normalizeWidgetConfig({ ...(config.designerWidget || {}), ...(partial || {}) });
+        config.designerWidget = merged;
+        persistConfig(config, { silent: true });
+        return merged;
+      },
+      getSupabaseClient: () => supabaseClient,
+      getOrganizationId: () => config.organizationId,
+      openExternal: (url) => {
+        try {
+          void shell.openExternal(url);
+        } catch {
+          // Ignore shell errors
+        }
+      },
+      clipboard,
+      screen,
+      BrowserWindow,
+      appendLog,
+    });
+    ipcMain.handle('bridge:toggle-designer-widget', async () => (
+      designerWidgetController ? designerWidgetController.toggle() : { enabled: false }
+    ));
+    ipcMain.handle('widget:get-state', async () => (
+      designerWidgetController ? designerWidgetController.getState() : { config: normalizeWidgetConfig({}), expanded: false }
+    ));
+    ipcMain.handle('widget:save-config', async (_event, partial) => (
+      designerWidgetController ? designerWidgetController.updateConfig(partial) : normalizeWidgetConfig({})
+    ));
+    ipcMain.handle('widget:set-expanded', async (_event, expanded) => (
+      designerWidgetController ? designerWidgetController.setExpanded(expanded) : { expanded: false }
+    ));
+    ipcMain.handle('widget:hide', async () => {
+      if (designerWidgetController) {
+        await designerWidgetController.updateConfig({ enabled: false });
+      }
+      return { ok: true };
+    });
+    ipcMain.handle('widget:list-jobs', async () => (
+      designerWidgetController ? designerWidgetController.listJobs() : { ok: false, error: 'Widget no disponible.', jobs: [] }
+    ));
+    ipcMain.handle('widget:complete-job', async (_event, payload) => (
+      designerWidgetController ? designerWidgetController.completeJob(payload || {}) : { ok: false, error: 'Widget no disponible.' }
+    ));
+    ipcMain.handle('widget:copy-tiff', async (_event, text) => (
+      designerWidgetController ? designerWidgetController.copyTiffName(text) : { ok: false, error: 'Widget no disponible.' }
+    ));
+    ipcMain.handle('widget:paste-image', async (_event, payload) => (
+      designerWidgetController ? designerWidgetController.pasteClipboardImage(payload || {}) : { ok: false, error: 'Widget no disponible.' }
+    ));
+    ipcMain.handle('widget:open-sheet', async (_event, jobId) => (
+      designerWidgetController ? designerWidgetController.openJobSheet(jobId) : { ok: false }
+    ));
+    designerWidgetController.init();
     createWindow();
     setupAutoUpdater();
 

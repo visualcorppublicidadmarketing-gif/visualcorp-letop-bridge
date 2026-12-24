@@ -488,6 +488,11 @@
     openCmdkBtn?.click();
   });
 
+  const stageDesignerWidgetBtn = document.getElementById('stageDesignerWidgetBtn');
+  stageDesignerWidgetBtn?.addEventListener('click', () => {
+    void window.letopBridge?.toggleDesignerWidget?.();
+  });
+
   stageThemeToggleBtn?.addEventListener('click', toggleThemeMode);
   quickThemeBtn?.addEventListener('click', toggleThemeMode);
   quickSidebarBtn?.addEventListener('click', cycleSidebarMode);

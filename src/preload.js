@@ -230,6 +230,7 @@ contextBridge.exposeInMainWorld('letopBridge', {
   runImageEnhancer: (payload) => ipcRenderer.invoke('bridge:enhancer-run', payload),
   cancelImageEnhancer: () => ipcRenderer.invoke('bridge:enhancer-cancel'),
   onEnhancerProgress: (callback) => subscribe('bridge:enhancer-progress', callback),
+  toggleDesignerWidget: () => ipcRenderer.invoke('bridge:toggle-designer-widget'),
 });
 
 contextBridge.exposeInMainWorld('vcBridge', {
@@ -370,4 +371,5 @@ contextBridge.exposeInMainWorld('vcBridge', {
   runImageEnhancer: (payload) => ipcRenderer.invoke('bridge:enhancer-run', payload),
   cancelImageEnhancer: () => ipcRenderer.invoke('bridge:enhancer-cancel'),
   onEnhancerProgress: (callback) => subscribe('bridge:enhancer-progress', callback),
+  toggleDesignerWidget: () => ipcRenderer.invoke('bridge:toggle-designer-widget'),
 });
