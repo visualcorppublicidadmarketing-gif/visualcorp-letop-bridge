@@ -97,6 +97,34 @@ class ArtQueueAdapter(
         }
     }
 
+    /**
+     * Inflates every row directly into a plain LinearLayout (no RecyclerView measuring).
+     * Used inside the tab ScrollView so that ALL paginated cards are always visible.
+     */
+    fun inflateRowsInto(parent: ViewGroup, rows: List<ArtQueueRow>) {
+        parent.removeAllViews()
+        for (row in rows) {
+            val type = when (row) {
+                is ArtQueueRow.Header -> TYPE_HEADER
+                is ArtQueueRow.IconPair -> TYPE_ICON_PAIR
+                is ArtQueueRow.ItemCard -> TYPE_CARD
+            }
+            val holder = onCreateViewHolder(parent, type)
+            when (row) {
+                is ArtQueueRow.Header -> (holder as HeaderVH).bind(row)
+                is ArtQueueRow.ItemCard -> (holder as CardVH).bind(row.item)
+                is ArtQueueRow.IconPair -> (holder as IconPairVH).bind(row.left, row.right)
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            val src = holder.itemView.layoutParams as? ViewGroup.MarginLayoutParams
+            if (src != null) lp.setMargins(src.leftMargin, src.topMargin, src.rightMargin, src.bottomMargin)
+            parent.addView(holder.itemView, lp)
+        }
+    }
+
     fun getItemAtForSwipe(position: Int): ArtQueueItem? {
         if (position < 0 || position >= itemCount) return null
         return (getItem(position) as? ArtQueueRow.ItemCard)?.item

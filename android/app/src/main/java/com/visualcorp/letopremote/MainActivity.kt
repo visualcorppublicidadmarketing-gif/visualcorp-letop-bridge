@@ -3897,9 +3897,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 renderArtTableAndroid(gItems, dp)
             }
         } else {
-            llArtQueueContainer.removeAllViews()
-            llArtQueueContainer.visibility = View.GONE
-            rvArtQueue.visibility = View.VISIBLE
+            rvArtQueue.visibility = View.GONE
+            llArtQueueContainer.visibility = View.VISIBLE
             val rows = ArrayList<ArtQueueRow>(visibleItems.size + groups.size)
             for ((gTitle, gItems) in groups) {
                 if (gTitle.isNotBlank()) rows.add(ArtQueueRow.Header(gTitle, gItems.size))
@@ -3912,9 +3911,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 }
             }
             artQueueAdapter.viewMode = artViewMode
-            artQueueAdapter.submitList(rows) {
-                rvArtQueue.requestLayout()
-            }
+            artQueueAdapter.inflateRowsInto(llArtQueueContainer, rows)
         }
     }
 

@@ -56,5 +56,5 @@ test('v2.55.0 Android MainActivity, layout, FileProvider, and Gradle version wir
   assert.ok(layout.includes('id="@+id/btnArtExportRegistry"'));
   assert.ok(layout.includes('60d'));
   assert.ok(filePaths.includes('path="exports/"'));
-  assert.ok(gradle.includes('"2.60.0"'));
+  assert.ok(gradle.includes('"2.60.1"'));
 });
