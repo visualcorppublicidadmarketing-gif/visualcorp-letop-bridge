@@ -51,7 +51,7 @@
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.52.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.53.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -543,7 +543,7 @@
           <header class="view-header">
             <div>
               <h1>Cola de Artes e Historial Semanal</h1>
-              <p class="view-subtitle">Pendientes en la raíz de New Artes Finales e impresos de los últimos 7 días con miniaturas protegidas</p>
+              <p class="view-subtitle">Pendientes en la raíz de New Artes Finales e historial protegido de 60 días (Nube + Bóveda Offline)</p>
             </div>
             <div class="header-actions export-toolbar-group">
               <label class="toggle-inline" title="Incluir miniaturas al exportar lista de Cola de Artes">
@@ -647,7 +647,7 @@
             <div class="art-controls-header">
               <div class="art-scope-tabs" role="tablist" aria-label="Alcance de Cola de Artes">
                 <button type="button" class="art-scope-btn is-active" data-art-scope="pending">Pendientes (<span id="artScopePendingCount">0</span>)</button>
-                <button type="button" class="art-scope-btn" data-art-scope="printed">Impresos 7 días (<span id="artScopePrintedCount">0</span>)</button>
+                <button type="button" class="art-scope-btn" data-art-scope="printed">Impresos 60d (<span id="artScopePrintedCount">0</span>)</button>
                 <button type="button" class="art-scope-btn" data-art-scope="all">Todos (<span id="artScopeAllCount">0</span>)</button>
                 <button type="button" class="art-scope-btn" data-art-scope="explorer">Explorador</button>
               </div>
@@ -666,6 +666,9 @@
               <button type="button" class="art-quick-chip" data-quick-chip="today">📅 Solo hoy</button>
               <button type="button" class="art-quick-chip" data-quick-chip="large">📐 Gran formato ≥ 3 m²</button>
               <button type="button" class="art-quick-chip" data-quick-chip="finish">🛠 Con acabados</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="sla">⏰ Riesgo SLA</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="approved">✅ Aprobados</button>
+              <button type="button" class="art-quick-chip" data-quick-chip="rejected">↩ Devueltos</button>
               <button type="button" class="art-quick-chip art-quick-chip-reset" data-quick-chip="reset">Limpiar filtros</button>
             </div>
 
@@ -3853,7 +3856,7 @@
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.52.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.53.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -4016,7 +4019,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.52.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.53.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>
@@ -4217,6 +4220,7 @@
     </div>
 
     <!-- Art Preview Lightbox Modal -->
+    <!-- Art Preview Modal -->
     <div id="artPreviewModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="artPreviewModalTitle">
       <div class="modal-card modal-card-wide glass-card">
         <div class="card-head">
@@ -4243,6 +4247,46 @@
             <i class="art-grommet g-tl"></i><i class="art-grommet g-tc"></i><i class="art-grommet g-tr"></i>
             <i class="art-grommet g-ml"></i><i class="art-grommet g-mr"></i>
             <i class="art-grommet g-bl"></i><i class="art-grommet g-bc"></i><i class="art-grommet g-br"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Art Review & Notes Modal -->
+    <div id="artReviewModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="artReviewModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div style="min-width: 0; flex: 1 1 220px;">
+            <h2 id="artReviewModalTitle">Revisión y notas del arte</h2>
+            <p class="card-desc"><span id="artReviewStatusPill" class="pill pill-neutral">Sin marca</span></p>
+          </div>
+          <button id="artReviewModalCloseBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <div class="art-review-modal-body">
+          <div>
+            <div class="field-label">Motivo rápido para devolver a Diseño</div>
+            <div id="artReviewReasonChips" class="art-review-reason-chips">
+              <button type="button" class="art-quick-chip art-review-reason-chip" data-reason="RGB detectado">RGB detectado</button>
+              <button type="button" class="art-quick-chip art-review-reason-chip" data-reason="Baja resolución / pixelado">Baja resolución</button>
+              <button type="button" class="art-quick-chip art-review-reason-chip" data-reason="Medida incorrecta">Medida incorrecta</button>
+              <button type="button" class="art-quick-chip art-review-reason-chip" data-reason="Falta sangrado / margen">Falta sangrado</button>
+              <button type="button" class="art-quick-chip art-review-reason-chip" data-reason="Archivo dañado">Archivo dañado</button>
+              <button type="button" class="art-quick-chip art-review-reason-chip" data-reason="Cliente pidió cambios">Cambios cliente</button>
+            </div>
+            <input id="artReviewReasonInput" type="text" class="input input-compact" placeholder="Motivo u observación para Diseño / Asesora…" maxlength="220" style="width: 100%; margin-top: 8px;" />
+            <div class="header-actions" style="margin-top: 10px; flex-wrap: wrap;">
+              <button id="artReviewApproveBtn" type="button" class="btn btn-success btn-sm">✓ Aprobar para impresión</button>
+              <button id="artReviewRejectBtn" type="button" class="btn btn-danger-outline btn-sm">↩ Devolver a Diseño</button>
+              <button id="artReviewClearStatusBtn" type="button" class="btn btn-ghost btn-sm">Quitar marca</button>
+            </div>
+          </div>
+          <div class="art-review-notes-section">
+            <div class="field-label">Notas rápidas del arte</div>
+            <div id="artReviewNotesList" class="art-review-notes-list"></div>
+            <div class="input-with-action" style="margin-top: 8px;">
+              <input id="artReviewNoteInput" type="text" class="input input-compact" placeholder="Ej: Dejar 5 cm de bolsillo arriba y abajo…" maxlength="320" />
+              <button id="artReviewAddNoteBtn" type="button" class="btn btn-cyan btn-sm">Agregar nota</button>
+            </div>
           </div>
         </div>
       </div>

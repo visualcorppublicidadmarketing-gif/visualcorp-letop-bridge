@@ -3018,6 +3018,97 @@ function createArtQueueService({
     return { ...persistedDailySummaries };
   }
 
+  async function updateArtReview({
+    id = '',
+    fileKey = '',
+    action = 'status',
+    status = '',
+    reason = '',
+    noteText = '',
+    noteId = '',
+    author = '',
+  } = {}) {
+    const cleanKey = String(fileKey || '').trim();
+    const cleanId = String(id || '').trim();
+    const cleanAuthor = String(author || '').trim().slice(0, 60) || os.hostname();
+    const entry = findLocalItemEntry({ id: cleanId, fileKey: cleanKey });
+    if (!entry) {
+      return { ok: false, message: 'No se encontró el arte en la cola local.' };
+    }
+    const item = entry.item;
+    const prevMeta = item.tiffMeta && typeof item.tiffMeta === 'object' ? { ...item.tiffMeta } : {};
+    const prevReview = prevMeta.review && typeof prevMeta.review === 'object' ? prevMeta.review : {};
+    const nextNotes = Array.isArray(prevReview.notes)
+      ? prevReview.notes.filter((n) => n && typeof n.text === 'string' && n.text.trim())
+      : [];
+    const nowIso = new Date().toISOString();
+    const nextReview = {
+      status: prevReview.status === 'approved' || prevReview.status === 'rejected' ? prevReview.status : 'none',
+      reason: typeof prevReview.reason === 'string' ? prevReview.reason : '',
+      updatedBy: typeof prevReview.updatedBy === 'string' ? prevReview.updatedBy : '',
+      updatedAt: typeof prevReview.updatedAt === 'string' ? prevReview.updatedAt : '',
+      notes: nextNotes,
+    };
+
+    if (action === 'status') {
+      const nextStatus = ['approved', 'rejected', 'none'].includes(status) ? status : 'none';
+      nextReview.status = nextStatus;
+      nextReview.reason = nextStatus === 'rejected' ? String(reason || '').trim().slice(0, 220) : '';
+      nextReview.updatedBy = cleanAuthor;
+      nextReview.updatedAt = nowIso;
+    } else if (action === 'add_note') {
+      const cleanNote = String(noteText || '').trim().slice(0, 320);
+      if (!cleanNote) return { ok: false, message: 'Escribe una nota antes de guardar.' };
+      nextReview.notes = [
+        ...nextNotes,
+        {
+          id: `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          text: cleanNote,
+          author: cleanAuthor,
+          at: nowIso,
+        },
+      ].slice(-30);
+    } else if (action === 'delete_note') {
+      const cleanNoteId = String(noteId || '').trim();
+      nextReview.notes = nextNotes.filter((n) => String(n.id || '') !== cleanNoteId);
+    } else {
+      return { ok: false, message: 'Acción de revisión inválida.' };
+    }
+
+    prevMeta.review = nextReview;
+    item.tiffMeta = prevMeta;
+    localItemsByKey.set(entry.key, item);
+    persistSnapshotToDisk(Array.from(localItemsByKey.values()), { force: true });
+
+    const sb = getSupabaseClient?.();
+    const { organizationId, branchId } = getDeviceIds?.() || {};
+    if (sb && organizationId && branchId) {
+      try {
+        const isRowUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(item.id || cleanId));
+        if (isRowUuid) {
+          await sb
+            .from('fleet_art_queue')
+            .update({ tiff_meta: prevMeta, updated_at: nowIso })
+            .eq('id', item.id || cleanId);
+        } else if (item.fileKey) {
+          await sb
+            .from('fleet_art_queue')
+            .update({ tiff_meta: prevMeta, updated_at: nowIso })
+            .eq('organization_id', organizationId)
+            .eq('branch_id', branchId)
+            .eq('file_key', item.fileKey);
+        }
+      } catch (err) {
+        appendLog('warn', `Revisión Cola de Artes (sync nube): ${err?.message || err}`);
+      }
+    }
+
+    const snap = await getSnapshot();
+    lastEmittedQueueSig = computeQueueSignature(snap);
+    onQueueUpdated(snap);
+    return { ok: true, review: nextReview, item };
+  }
+
   return {
     start,
     stop,
@@ -3027,6 +3118,7 @@ function createArtQueueService({
     retryJob,
     renameArtFile,
     deleteArtFile,
+    updateArtReview,
     markNotificationsRead,
     getSnapshot,
     getVaultSummaries,

@@ -13219,6 +13219,20 @@ function bootstrap() {
       }
     });
 
+    ipcMain.handle('bridge:update-art-review', async (_event, payload = {}) => {
+      try {
+        if (!artQueueService || typeof artQueueService.updateArtReview !== 'function') {
+          return { ok: false, message: 'Cola de Artes no inicializada.' };
+        }
+        return await artQueueService.updateArtReview({
+          ...payload,
+          author: payload?.author || config.operatorName || config.deviceName || os.hostname(),
+        });
+      } catch (error) {
+        return { ok: false, message: error.message };
+      }
+    });
+
     ipcMain.handle('bridge:update-art-queue-schedule', async (_event, payload = {}) => {
       try {
         const id = String(payload?.id || '').trim();

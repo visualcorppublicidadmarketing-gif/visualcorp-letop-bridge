@@ -7153,7 +7153,9 @@
       showToast('Actualiza Visual Corp Control para exportar registros WebP.', 'error');
       return;
     }
-    const items = Array.isArray(latestArtQueueSnap?.items) ? latestArtQueueSnap.items : [];
+    const items = Array.isArray(latestFilteredArtItems) && latestFilteredArtItems.length
+      ? latestFilteredArtItems
+      : (Array.isArray(latestArtQueueSnap?.items) ? latestArtQueueSnap.items : []);
     if (!items.length) {
       showToast('No hay artes cargados para exportar.', 'info');
       return;
@@ -8025,6 +8027,10 @@
   const selectedArtKeys = new Set();
   let artQuickChipLargeOnly = false;
   let artQuickChipFinishOnly = false;
+  let artQuickChipSlaOnly = false;
+  let artQuickChipApprovedOnly = false;
+  let artQuickChipRejectedOnly = false;
+  let activeArtReviewItem = null;
   let artPreviewZoomLevel = 1;
   let artPreviewGuidesActive = false;
 
@@ -8630,6 +8636,16 @@
     const safeDesigner = cleanDesignerText(item.designerName);
     if (safeDesigner) addPill(`Diseño: ${safeDesigner}`);
     if (item.deliveryTimeText) addPill(`Entrega: ${item.deliveryTimeText}`, 'is-time');
+    const slaInfo = window.vcArtQueuePro?.evaluateArtDeliverySla ? window.vcArtQueuePro.evaluateArtDeliverySla(item) : null;
+    if (slaInfo) {
+      addPill(slaInfo.label, `is-sla-${slaInfo.level}`);
+    }
+    const reviewInfo = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { status: 'none', reason: '', notes: [] };
+    if (reviewInfo.status === 'approved') {
+      addPill('✓ Aprobado', 'is-review-approved');
+    } else if (reviewInfo.status === 'rejected') {
+      addPill(reviewInfo.reason ? `↩ Devuelto: ${reviewInfo.reason}` : '↩ Devuelto a Diseño', 'is-review-rejected');
+    }
     for (const ft of Array.isArray(item.finishTags) ? item.finishTags.slice(0, 3) : []) {
       addPill(ft, 'is-finish');
     }
@@ -8775,6 +8791,9 @@
       if (item.isUrgent && item.status !== 'printed') card.classList.add('is-urgent');
       if (item.livePrint && item.status !== 'printed') card.classList.add('is-printing');
       if (item.status === 'printed') card.classList.add('is-printed');
+      const cardReview = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { status: 'none', reason: '', notes: [] };
+      if (cardReview.status === 'approved') card.classList.add('is-art-approved');
+      else if (cardReview.status === 'rejected') card.classList.add('is-art-rejected');
 
       if (selKey) {
         const selLabel = document.createElement('label');
@@ -8823,6 +8842,15 @@
 
       card.appendChild(inkBox);
       card.appendChild(buildArtTagsRow(item));
+
+      if (cardReview.notes.length > 0) {
+        const lastNote = cardReview.notes[cardReview.notes.length - 1];
+        const notePrev = document.createElement('div');
+        notePrev.className = 'art-card-note-preview';
+        notePrev.textContent = `💬 ${lastNote.text}`;
+        notePrev.title = `${lastNote.author || 'Equipo'}: ${lastNote.text}`;
+        card.appendChild(notePrev);
+      }
 
       const dupKey = String(item.id || item.fileKey || item.fileName || '');
       const dupInfo = item.status !== 'printed' && dupKey ? latestDuplicateMap[dupKey] : null;
@@ -8915,6 +8943,37 @@
         fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
         btnGroup.appendChild(fixTiffBtn);
       }
+
+      if (item.status !== 'printed') {
+        const approveBtn = document.createElement('button');
+        approveBtn.type = 'button';
+        approveBtn.className = cardReview.status === 'approved' ? 'btn btn-success btn-sm' : 'btn btn-ghost btn-sm';
+        approveBtn.textContent = cardReview.status === 'approved' ? '✓ Aprobado' : '✓ Aprobar';
+        approveBtn.title = cardReview.status === 'approved' ? 'Quitar aprobación' : 'Marcar como listo para imprimir';
+        approveBtn.addEventListener('click', async () => {
+          const nextStatus = cardReview.status === 'approved' ? 'none' : 'approved';
+          const res = await window.letopBridge?.updateArtReview?.({
+            id: item.id || '',
+            fileKey: item.fileKey || '',
+            action: 'status',
+            status: nextStatus,
+          });
+          if (res?.ok) {
+            showToast(nextStatus === 'approved' ? 'Arte aprobado para impresión.' : 'Aprobación removida.', 'success');
+          } else {
+            showToast(res?.message || 'No se pudo actualizar el estado.', 'error');
+          }
+        });
+        btnGroup.appendChild(approveBtn);
+      }
+
+      const reviewNotesBtn = document.createElement('button');
+      reviewNotesBtn.type = 'button';
+      reviewNotesBtn.className = cardReview.status === 'rejected' ? 'btn btn-danger-outline btn-sm' : 'btn btn-ghost btn-sm';
+      reviewNotesBtn.textContent = cardReview.notes.length > 0 ? `💬 Notas (${cardReview.notes.length})` : '↩ Revisar / Notas';
+      reviewNotesBtn.title = 'Devolver a Diseño con motivo o agregar notas rápidas';
+      reviewNotesBtn.addEventListener('click', () => openArtReviewModal(item));
+      btnGroup.appendChild(reviewNotesBtn);
 
       const copyWaBtn = document.createElement('button');
       copyWaBtn.type = 'button';
@@ -9069,11 +9128,15 @@
       const tdState = document.createElement('td');
       const tableInk = resolveArtInkEstimate(item);
       const inkNote = tableInk?.totalMl > 0 ? ` · 💧 ~${tableInk.totalMl} ml` : '';
+      const tableSla = window.vcArtQueuePro?.evaluateArtDeliverySla ? window.vcArtQueuePro.evaluateArtDeliverySla(item) : null;
+      const tableReview = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { status: 'none', notes: [] };
+      const revNote = tableReview.status === 'approved' ? ' · ✅ Aprobado' : (tableReview.status === 'rejected' ? ' · ↩ Devuelto' : '');
+      const slaNote = tableSla ? ` · ${tableSla.label}` : '';
       tdState.textContent = item.livePrint && item.status !== 'printed'
-        ? `🖨 Imprimiendo en ${item.livePrint.printerName} (${Number(item.livePrint.progressPercent || 0).toFixed(1)}% · Faltan ${item.livePrint.etaText || '--'})${inkNote}`
+        ? `🖨 Imprimiendo en ${item.livePrint.printerName} (${Number(item.livePrint.progressPercent || 0).toFixed(1)}% · Faltan ${item.livePrint.etaText || '--'})${slaNote}${revNote}${inkNote}`
         : (item.status === 'printed'
           ? `Impreso ${formatArtDateShort(item.printedAt || item.detectedAt)}${item.actualPrintDuration?.elapsedText ? ` · ${item.actualPrintDuration.elapsedText}` : ''}${item.printedFolder ? ` (${item.printedFolder})` : ''}${inkNote}`
-          : `${item.isUrgent ? 'URGENTE · ' : ''}Esperando ${item.waitingLabel || 'ahora'}${item.printTimeForecast?.estimatedText ? ` · Est. ${item.printTimeForecast.estimatedText}` : ''}${item.deliveryTimeText ? ` · Entrega ${item.deliveryTimeText}` : ''}${inkNote}`);
+          : `${item.isUrgent ? 'URGENTE · ' : ''}Esperando ${item.waitingLabel || 'ahora'}${item.printTimeForecast?.estimatedText ? ` · Est. ${item.printTimeForecast.estimatedText}` : ''}${slaNote}${revNote}${inkNote}`);
       tr.appendChild(tdState);
 
       const tdAct = document.createElement('td');
@@ -9087,7 +9150,7 @@
         fixTiffBtn.textContent = '⚡ Estudio TIFF';
         fixTiffBtn.title = 'Corregir CMYK / DPI / Tamaño en Estudio TIFF';
         fixTiffBtn.addEventListener('click', () => { void handoffArtItemToTool(item, 'tiff-studio'); });
-        btnGroup.appendChild(fixTiffBtn);
+        actWrap.appendChild(fixTiffBtn);
       }
 
       const copyWaBtn = document.createElement('button');
@@ -10173,6 +10236,9 @@
       preflightOnlyVal,
       artQuickChipLargeOnly ? '1' : '0',
       artQuickChipFinishOnly ? '1' : '0',
+      artQuickChipSlaOnly ? '1' : '0',
+      artQuickChipApprovedOnly ? '1' : '0',
+      artQuickChipRejectedOnly ? '1' : '0',
       sortVal,
       groupVal,
     ].join('::');
@@ -10192,6 +10258,9 @@
       preflightOnlyVal,
       artQuickChipLargeOnly ? '1' : '0',
       artQuickChipFinishOnly ? '1' : '0',
+      artQuickChipSlaOnly ? '1' : '0',
+      artQuickChipApprovedOnly ? '1' : '0',
+      artQuickChipRejectedOnly ? '1' : '0',
       sortVal,
       groupVal,
       activeArtViewMode === 'calendar' ? `${artCalendarState.mode}:${artCalendarState.anchorDate}:${artCalendarState.timeAxis}` : '',
@@ -10199,7 +10268,7 @@
       snap.dirPath || '',
       allItems.length,
       (snap.notifications || []).slice(0, 12).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(','),
-      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.kanbanColumn || ''}:${i.scheduledStartAt || ''}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}` : ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
+      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.kanbanColumn || ''}:${i.scheduledStartAt || ''}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.tiffMeta?.review?.status || ''}:${Array.isArray(i.tiffMeta?.review?.notes) ? i.tiffMeta.review.notes.length : 0}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}` : ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
     ].join('::');
     if (!force && viewSig === lastArtQueueRenderSig) {
       return;
@@ -10337,6 +10406,13 @@
       if (urgFilter === 'wait_24h' && Number(item.waitingMinutes || 0) < 1440) return false;
       if (artQuickChipLargeOnly && Number(item.totalSqm || 0) < 3) return false;
       if (artQuickChipFinishOnly && !(item.finishLabel || (Array.isArray(item.finishTags) && item.finishTags.length > 0))) return false;
+      const revState = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { status: 'none', reason: '', notes: [] };
+      if (artQuickChipApprovedOnly && revState.status !== 'approved') return false;
+      if (artQuickChipRejectedOnly && revState.status !== 'rejected') return false;
+      if (artQuickChipSlaOnly) {
+        const sla = window.vcArtQueuePro?.evaluateArtDeliverySla ? window.vcArtQueuePro.evaluateArtDeliverySla(item) : null;
+        if (!sla || (sla.level !== 'overdue' && sla.level !== 'critical')) return false;
+      }
       if (q) {
         const hay = [
           item.fileName,
@@ -10350,6 +10426,8 @@
           item.materialLabel,
           item.printedFolder,
           item.deliveryTimeText,
+          revState.reason,
+          ...revState.notes.map((n) => n.text),
           ...(item.preflightWarnings || []),
           ...(item.finishTags || []),
           ...(item.tags || []),
@@ -10361,6 +10439,16 @@
 
     filtered.sort((a, b) => {
       if (sortBy === 'priority') {
+        const slaRank = (it) => {
+          const s = window.vcArtQueuePro?.evaluateArtDeliverySla ? window.vcArtQueuePro.evaluateArtDeliverySla(it) : null;
+          if (!s) return 0;
+          if (s.level === 'overdue') return 3;
+          if (s.level === 'critical') return 2;
+          if (s.level === 'soon') return 1;
+          return 0;
+        };
+        const slaDiff = slaRank(b) - slaRank(a);
+        if (slaDiff !== 0) return slaDiff;
         const urgDiff = Number(Boolean(b.isUrgent)) - Number(Boolean(a.isUrgent));
         if (urgDiff !== 0) return urgDiff;
         if (activeArtScope === 'printed') {
@@ -10388,6 +10476,9 @@
       quickBar.querySelector('[data-quick-chip="today"]')?.classList.toggle('is-active', onlyToday);
       quickBar.querySelector('[data-quick-chip="large"]')?.classList.toggle('is-active', artQuickChipLargeOnly);
       quickBar.querySelector('[data-quick-chip="finish"]')?.classList.toggle('is-active', artQuickChipFinishOnly);
+      quickBar.querySelector('[data-quick-chip="sla"]')?.classList.toggle('is-active', artQuickChipSlaOnly);
+      quickBar.querySelector('[data-quick-chip="approved"]')?.classList.toggle('is-active', artQuickChipApprovedOnly);
+      quickBar.querySelector('[data-quick-chip="rejected"]')?.classList.toggle('is-active', artQuickChipRejectedOnly);
     }
 
     if (activeArtViewMode === 'calendar' && typeof window.vcArtViews?.renderArtCalendarView === 'function') {
@@ -12988,6 +13079,14 @@
         artQuickChipLargeOnly = !artQuickChipLargeOnly;
       } else if (mode === 'finish') {
         artQuickChipFinishOnly = !artQuickChipFinishOnly;
+      } else if (mode === 'sla') {
+        artQuickChipSlaOnly = !artQuickChipSlaOnly;
+      } else if (mode === 'approved') {
+        artQuickChipApprovedOnly = !artQuickChipApprovedOnly;
+        if (artQuickChipApprovedOnly) artQuickChipRejectedOnly = false;
+      } else if (mode === 'rejected') {
+        artQuickChipRejectedOnly = !artQuickChipRejectedOnly;
+        if (artQuickChipRejectedOnly) artQuickChipApprovedOnly = false;
       } else if (mode === 'reset') {
         if (els.artQueueSearchInput) els.artQueueSearchInput.value = '';
         if (els.artQueueUrgencyFilter) els.artQueueUrgencyFilter.value = 'all';
@@ -12998,8 +13097,171 @@
         if (els.artQueuePreflightOnlyToggle) els.artQueuePreflightOnlyToggle.checked = false;
         artQuickChipLargeOnly = false;
         artQuickChipFinishOnly = false;
+        artQuickChipSlaOnly = false;
+        artQuickChipApprovedOnly = false;
+        artQuickChipRejectedOnly = false;
       }
       if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+    });
+
+    function renderArtReviewModalNotes(item) {
+      const listEl = document.getElementById('artReviewNotesList');
+      if (!listEl) return;
+      const rev = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { status: 'none', reason: '', notes: [] };
+      const statusPill = document.getElementById('artReviewStatusPill');
+      if (statusPill) {
+        if (rev.status === 'approved') {
+          statusPill.textContent = `✓ Aprobado${rev.updatedBy ? ` por ${rev.updatedBy}` : ''}`;
+          statusPill.className = 'pill pill-success';
+        } else if (rev.status === 'rejected') {
+          statusPill.textContent = rev.reason ? `↩ Devuelto: ${rev.reason}` : '↩ Devuelto a Diseño';
+          statusPill.className = 'pill pill-danger';
+        } else {
+          statusPill.textContent = 'Sin marca';
+          statusPill.className = 'pill pill-neutral';
+        }
+      }
+      listEl.replaceChildren();
+      if (!rev.notes.length) {
+        const empty = document.createElement('p');
+        empty.className = 'meta-muted';
+        empty.textContent = 'Sin notas aún para este arte.';
+        listEl.appendChild(empty);
+        return;
+      }
+      for (const note of rev.notes) {
+        const row = document.createElement('div');
+        row.className = 'art-review-note-row';
+        const txtWrap = document.createElement('div');
+        txtWrap.className = 'art-review-note-text';
+        const body = document.createElement('div');
+        body.textContent = note.text;
+        const meta = document.createElement('small');
+        meta.className = 'meta-muted';
+        const timeStr = note.at ? new Date(note.at).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '';
+        meta.textContent = [note.author || 'Equipo', timeStr].filter(Boolean).join(' · ');
+        txtWrap.append(body, meta);
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-sm';
+        delBtn.textContent = '✕';
+        delBtn.title = 'Borrar nota';
+        delBtn.addEventListener('click', async () => {
+          const res = await window.letopBridge?.updateArtReview?.({
+            id: item.id || '',
+            fileKey: item.fileKey || '',
+            action: 'delete_note',
+            noteId: note.id || '',
+          });
+          if (res?.ok && res.item) {
+            activeArtReviewItem = res.item;
+            renderArtReviewModalNotes(res.item);
+          }
+        });
+        row.append(txtWrap, delBtn);
+        listEl.appendChild(row);
+      }
+    }
+
+    function openArtReviewModal(item) {
+      const overlay = document.getElementById('artReviewModalOverlay');
+      if (!overlay || !item) return;
+      activeArtReviewItem = item;
+      const titleEl = document.getElementById('artReviewModalTitle');
+      if (titleEl) titleEl.textContent = item.jobTitle || item.fileName || 'Revisión y notas';
+      const rev = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { reason: '' };
+      const reasonInput = document.getElementById('artReviewReasonInput');
+      if (reasonInput) reasonInput.value = rev.reason || '';
+      const noteInput = document.getElementById('artReviewNoteInput');
+      if (noteInput) noteInput.value = '';
+      renderArtReviewModalNotes(item);
+      overlay.classList.remove('hidden');
+    }
+
+    function closeArtReviewModal() {
+      document.getElementById('artReviewModalOverlay')?.classList.add('hidden');
+      activeArtReviewItem = null;
+    }
+
+    document.getElementById('artReviewModalCloseBtn')?.addEventListener('click', closeArtReviewModal);
+    document.getElementById('artReviewModalOverlay')?.addEventListener('click', (ev) => {
+      if (ev.target?.id === 'artReviewModalOverlay') closeArtReviewModal();
+    });
+    document.getElementById('artReviewReasonChips')?.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('.art-review-reason-chip');
+      const reasonInput = document.getElementById('artReviewReasonInput');
+      if (btn && reasonInput) {
+        reasonInput.value = btn.dataset.reason || '';
+        reasonInput.focus();
+      }
+    });
+    document.getElementById('artReviewApproveBtn')?.addEventListener('click', async () => {
+      if (!activeArtReviewItem) return;
+      const res = await window.letopBridge?.updateArtReview?.({
+        id: activeArtReviewItem.id || '',
+        fileKey: activeArtReviewItem.fileKey || '',
+        action: 'status',
+        status: 'approved',
+      });
+      if (res?.ok && res.item) {
+        activeArtReviewItem = res.item;
+        renderArtReviewModalNotes(res.item);
+        showToast('Arte aprobado para impresión.', 'success');
+      } else {
+        showToast(res?.message || 'No se pudo aprobar.', 'error');
+      }
+    });
+    document.getElementById('artReviewRejectBtn')?.addEventListener('click', async () => {
+      if (!activeArtReviewItem) return;
+      const reason = String(document.getElementById('artReviewReasonInput')?.value || '').trim();
+      const res = await window.letopBridge?.updateArtReview?.({
+        id: activeArtReviewItem.id || '',
+        fileKey: activeArtReviewItem.fileKey || '',
+        action: 'status',
+        status: 'rejected',
+        reason,
+      });
+      if (res?.ok && res.item) {
+        activeArtReviewItem = res.item;
+        renderArtReviewModalNotes(res.item);
+        showToast('Arte marcado como devuelto a Diseño.', 'info');
+      } else {
+        showToast(res?.message || 'No se pudo devolver.', 'error');
+      }
+    });
+    document.getElementById('artReviewClearStatusBtn')?.addEventListener('click', async () => {
+      if (!activeArtReviewItem) return;
+      const res = await window.letopBridge?.updateArtReview?.({
+        id: activeArtReviewItem.id || '',
+        fileKey: activeArtReviewItem.fileKey || '',
+        action: 'status',
+        status: 'none',
+      });
+      if (res?.ok && res.item) {
+        activeArtReviewItem = res.item;
+        renderArtReviewModalNotes(res.item);
+        showToast('Marca de revisión removida.', 'info');
+      }
+    });
+    document.getElementById('artReviewAddNoteBtn')?.addEventListener('click', async () => {
+      if (!activeArtReviewItem) return;
+      const inputEl = document.getElementById('artReviewNoteInput');
+      const noteText = String(inputEl?.value || '').trim();
+      if (!noteText) return;
+      const res = await window.letopBridge?.updateArtReview?.({
+        id: activeArtReviewItem.id || '',
+        fileKey: activeArtReviewItem.fileKey || '',
+        action: 'add_note',
+        noteText,
+      });
+      if (res?.ok && res.item) {
+        if (inputEl) inputEl.value = '';
+        activeArtReviewItem = res.item;
+        renderArtReviewModalNotes(res.item);
+        showToast('Nota guardada.', 'success');
+      } else {
+        showToast(res?.message || 'No se pudo guardar la nota.', 'error');
+      }
     });
     document.getElementById('artBatchSelectVisibleBtn')?.addEventListener('click', () => {
       const visible = Array.isArray(latestFilteredArtItems) ? latestFilteredArtItems.slice(0, artQueueVisibleLimit) : [];

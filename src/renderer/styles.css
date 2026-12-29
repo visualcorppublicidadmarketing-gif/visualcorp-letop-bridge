@@ -9720,6 +9720,152 @@ body[data-theme='light'] #artQueueSourceModePill.is-offline {
   color: #92400e;
 }
 
+/* ================= v2.53.0 SEMÁFORO SLA, APROBAR/DEVOLVER Y NOTAS RÁPIDAS ================= */
+.art-tag.is-sla-overdue {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+  font-weight: 800;
+}
+
+.art-tag.is-sla-critical {
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(249, 115, 22, 0.55);
+  color: #fdba74;
+  font-weight: 700;
+}
+
+.art-tag.is-sla-soon {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.44);
+  color: #fcd34d;
+}
+
+.art-tag.is-sla-ok {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.36);
+  color: #6ee7b7;
+}
+
+.art-tag.is-review-approved {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #6ee7b7;
+  font-weight: 800;
+}
+
+.art-tag.is-review-rejected {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+  font-weight: 800;
+}
+
+.art-card.is-art-approved {
+  border-color: rgba(16, 185, 129, 0.5);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.22);
+}
+
+.art-card.is-art-rejected {
+  border-color: rgba(239, 68, 68, 0.6);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25);
+}
+
+.art-card-note-preview {
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  color: #bae6fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.art-review-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.art-review-reason-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.art-review-notes-section {
+  border-top: 1px solid var(--glass-border);
+  padding-top: 12px;
+}
+
+.art-review-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+
+.art-review-note-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-border);
+  font-size: 12.5px;
+}
+
+.art-review-note-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+body[data-theme='light'] .art-tag.is-sla-overdue,
+body[data-theme='light'] .art-tag.is-review-rejected {
+  background: rgba(220, 38, 38, 0.12);
+  border-color: rgba(220, 38, 38, 0.36);
+  color: #991b1b;
+}
+
+body[data-theme='light'] .art-tag.is-sla-critical {
+  background: rgba(234, 88, 12, 0.12);
+  border-color: rgba(234, 88, 12, 0.38);
+  color: #9a3412;
+}
+
+body[data-theme='light'] .art-tag.is-sla-soon {
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #92400e;
+}
+
+body[data-theme='light'] .art-tag.is-sla-ok,
+body[data-theme='light'] .art-tag.is-review-approved {
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.36);
+  color: #065f46;
+}
+
+body[data-theme='light'] .art-card-note-preview {
+  background: rgba(2, 132, 199, 0.08);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0c4a6e;
+}
+
+body[data-theme='light'] .art-review-note-row {
+  background: rgba(15, 23, 42, 0.03);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+
 
 
 

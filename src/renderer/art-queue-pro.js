@@ -244,11 +244,119 @@
     return lines.join('\n');
   }
 
+  function parseDeliveryTimeMinutes(text) {
+    const raw = String(text || '').trim().toUpperCase();
+    if (!raw) return null;
+    // Match formats like: "10AM", "10:30 AM", "2PM", "2.15PM", "14:30", "16H", "16H30", "5 pm"
+    const m = raw.match(/\b(\d{1,2})(?:[:.H](\d{2}))?\s*(A\.?\s*M\.?|P\.?\s*M\.?|H)?\b/);
+    if (!m) return null;
+    let hour = Number(m[1]);
+    const minute = m[2] ? Number(m[2]) : 0;
+    const suffix = String(m[3] || '').replace(/[.\s]/g, '');
+    if (!Number.isFinite(hour) || !Number.isFinite(minute) || minute < 0 || minute > 59) return null;
+    if (suffix === 'PM' && hour >= 1 && hour < 12) hour += 12;
+    else if (suffix === 'AM' && hour === 12) hour = 0;
+    if (hour < 0 || hour > 23) return null;
+    // Ignore bare numbers without any delimiter/suffix (e.g. "10" or "2") unless H/AM/PM/: was present
+    if (!m[2] && !suffix) return null;
+    return hour * 60 + minute;
+  }
+
+  function formatMinutesShort(totalMin) {
+    const abs = Math.max(0, Math.round(Math.abs(Number(totalMin) || 0)));
+    if (abs < 60) return `${abs}m`;
+    const h = Math.floor(abs / 60);
+    const rem = abs % 60;
+    return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+  }
+
+  function evaluateArtDeliverySla(item, nowMs = Date.now()) {
+    if (!item || item.status === 'printed' || item.status === 'archived') return null;
+    let targetMs = null;
+    let targetLabel = '';
+
+    if (item.scheduledStartAt) {
+      const parsed = Date.parse(String(item.scheduledStartAt));
+      if (Number.isFinite(parsed)) {
+        targetMs = parsed;
+        targetLabel = new Date(parsed).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
+      }
+    }
+
+    if (targetMs === null && item.deliveryTimeText) {
+      const mins = parseDeliveryTimeMinutes(item.deliveryTimeText);
+      if (mins !== null) {
+        const baseDate = new Date(nowMs);
+        const target = new Date(
+          baseDate.getFullYear(),
+          baseDate.getMonth(),
+          baseDate.getDate(),
+          Math.floor(mins / 60),
+          mins % 60,
+          0,
+          0
+        );
+        targetMs = target.getTime();
+        targetLabel = String(item.deliveryTimeText).trim();
+      }
+    }
+
+    if (targetMs === null) return null;
+
+    const minutesRemaining = Math.round((targetMs - nowMs) / 60000);
+    const forecastSec = Number(item?.printTimeForecast?.estimatedSeconds || 0);
+    const estimatedMinutes = forecastSec > 0
+      ? Math.max(2, Math.round(forecastSec / 60))
+      : Math.max(5, Math.round((Number(item?.totalSqm) || 0.5) * 4));
+
+    let level = 'ok';
+    let label = '';
+    if (minutesRemaining < 0) {
+      level = 'overdue';
+      label = `Atrasado ${formatMinutesShort(minutesRemaining)}`;
+    } else if (minutesRemaining <= estimatedMinutes + 10) {
+      level = 'critical';
+      label = `⚠ Riesgo atraso: faltan ${formatMinutesShort(minutesRemaining)} (impr. ~${formatMinutesShort(estimatedMinutes)})`;
+    } else if (minutesRemaining <= Math.max(45, estimatedMinutes * 2)) {
+      level = 'soon';
+      label = `⏰ Entrega en ${formatMinutesShort(minutesRemaining)}`;
+    } else {
+      level = 'ok';
+      label = `Entrega en ${formatMinutesShort(minutesRemaining)}`;
+    }
+
+    return {
+      level,
+      minutesRemaining,
+      estimatedMinutes,
+      targetLabel,
+      label,
+    };
+  }
+
+  function getArtReviewState(item) {
+    const raw = item?.tiffMeta?.review;
+    const status = raw && (raw.status === 'approved' || raw.status === 'rejected') ? raw.status : 'none';
+    const notes = Array.isArray(raw?.notes)
+      ? raw.notes.filter((n) => n && typeof n.text === 'string' && n.text.trim())
+      : [];
+    return {
+      status,
+      reason: typeof raw?.reason === 'string' ? raw.reason.trim() : '',
+      updatedBy: typeof raw?.updatedBy === 'string' ? raw.updatedBy.trim() : '',
+      updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : '',
+      notes,
+    };
+  }
+
   return {
     resolveArtDiskPath,
     packArtsOnRoll2D,
     buildRollNestingSvgElement,
     formatArtWhatsappCard,
     formatBatchWhatsappSummary,
+    parseDeliveryTimeMinutes,
+    evaluateArtDeliverySla,
+    getArtReviewState,
   };
 });

@@ -140,7 +140,7 @@ test('v2.51.0 wiring across worker, preload, main, index.html, and app.js', () =
   assert.ok(worker.includes('isSuspiciousEmptyRootScan'), 'Debe proteger contra vaciados SMB transitorios');
   assert.ok(preload.includes('exportArtRegistry'), 'preload debe exponer exportArtRegistry');
   assert.ok(main.includes("ipcMain.handle('bridge:export-art-registry'"), 'main debe registrar bridge:export-art-registry');
-  assert.ok(html.includes('v2.52.0'), 'index.html debe reflejar v2.52.0');
+  assert.match(html, /v2\.5[2-9]\.\d+/, 'index.html debe reflejar v2.52.0 o superior');
   assert.ok(html.includes('id="artQueueExportHtmlWebpBtn"'), 'Debe exponer botón HTML + WebP');
   assert.ok(html.includes('id="artQueueSourceModePill"'), 'Debe exponer pill de origen');
   assert.ok(app.includes('artThumbMemCache'), 'app.js debe cachear miniaturas en memoria para evitar parpadeos');
