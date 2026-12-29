@@ -45,6 +45,10 @@
     artQueueExportPdfBtn: document.getElementById('artQueueExportPdfBtn'),
     artQueueExportPngBtn: document.getElementById('artQueueExportPngBtn'),
     artQueueExportJpgBtn: document.getElementById('artQueueExportJpgBtn'),
+    artQueueExportHtmlWebpBtn: document.getElementById('artQueueExportHtmlWebpBtn'),
+    artQueueExportJsonWebpBtn: document.getElementById('artQueueExportJsonWebpBtn'),
+    artQueueExportCsvBtn: document.getElementById('artQueueExportCsvBtn'),
+    artQueueSourceModePill: document.getElementById('artQueueSourceModePill'),
     artQueueSummaryStrip: document.getElementById('artQueueSummaryStrip'),
     artSummaryCountVal: document.getElementById('artSummaryCountVal'),
     artSummaryCopiesVal: document.getElementById('artSummaryCopiesVal'),
@@ -4166,6 +4170,9 @@
     els.artQueueExportPdfBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('pdf', 'art_queue'); });
     els.artQueueExportPngBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('png', 'art_queue'); });
     els.artQueueExportJpgBtn?.addEventListener('click', () => { void handleExportDailyOrArtReport('jpg', 'art_queue'); });
+    els.artQueueExportHtmlWebpBtn?.addEventListener('click', () => { void handleExportArtRegistry('html'); });
+    els.artQueueExportJsonWebpBtn?.addEventListener('click', () => { void handleExportArtRegistry('json'); });
+    els.artQueueExportCsvBtn?.addEventListener('click', () => { void handleExportArtRegistry('csv'); });
     // Sidebar view switching & View Mode selector
     for (const btn of els.navItems) {
       btn.addEventListener('click', () => setActiveView(btn.dataset.view));
@@ -7122,7 +7129,54 @@
 
   let latestArtQueueSnap = null;
   let lastArtQueueRenderSig = '';
+  const artThumbMemCache = new Map();
   let activeArtPreviewItem = null;
+
+  function rememberArtThumb(item) {
+    const key = String(item?.fileKey || '').trim();
+    if (!key) return '';
+    const best = item?.thumbDataUrl || artThumbMemCache.get(key) || item?.thumbUrl || '';
+    if (best) {
+      if (item?.thumbDataUrl || !artThumbMemCache.has(key)) {
+        artThumbMemCache.set(key, item?.thumbDataUrl || best);
+        if (artThumbMemCache.size > 400) {
+          const oldest = artThumbMemCache.keys().next().value;
+          if (oldest) artThumbMemCache.delete(oldest);
+        }
+      }
+    }
+    return best;
+  }
+
+  async function handleExportArtRegistry(format = 'html') {
+    if (!window.letopBridge?.exportArtRegistry) {
+      showToast('Actualiza Visual Corp Control para exportar registros WebP.', 'error');
+      return;
+    }
+    const items = Array.isArray(latestArtQueueSnap?.items) ? latestArtQueueSnap.items : [];
+    if (!items.length) {
+      showToast('No hay artes cargados para exportar.', 'info');
+      return;
+    }
+    const includeThumbs = Boolean(els.artQueueExportThumbs?.checked ?? true);
+    const enrichedItems = items.map((it) => ({
+      ...it,
+      thumbDataUrl: it.thumbDataUrl || (artThumbMemCache.get(it.fileKey)?.startsWith('data:') ? artThumbMemCache.get(it.fileKey) : ''),
+    }));
+    const res = await window.letopBridge.exportArtRegistry({
+      format,
+      includeThumbs,
+      items: enrichedItems,
+      title: `Registro de Artes Finales (${items.length})`,
+      vaultSummaries: latestArtQueueSnap?.vaultSummaries || {},
+    });
+    if (res?.canceled) return;
+    if (res?.ok) {
+      showToast(res.message || `Registro ${format.toUpperCase()} exportado.`, 'success');
+    } else {
+      showToast(res?.message || 'No se pudo exportar el registro.', 'error');
+    }
+  }
   let activeArtRenameItem = null;
   let activeArtDeleteItem = null;
   let latestWorkOrders = [];
@@ -8056,7 +8110,7 @@
   }
 
   function openArtPreviewModal(item) {
-    const src = item?.thumbUrl || item?.thumbDataUrl || '';
+    const src = rememberArtThumb(item) || item?.thumbDataUrl || item?.thumbUrl || '';
     if (!src || !els.artPreviewModalOverlay) return;
     activeArtPreviewItem = item;
     artPreviewZoomLevel = 1;
@@ -8073,6 +8127,9 @@
         if (item?.thumbDataUrl && img.src !== item.thumbDataUrl) {
           img.removeAttribute('crossorigin');
           img.src = item.thumbDataUrl;
+        } else if (item?.thumbUrl && img.src !== item.thumbUrl) {
+          img.crossOrigin = 'anonymous';
+          img.src = item.thumbUrl;
         }
       };
       if (!src.startsWith('data:')) {
@@ -8438,7 +8495,7 @@
     const thumbBtn = document.createElement('button');
     thumbBtn.type = 'button';
     thumbBtn.className = compact ? 'art-table-thumb' : 'art-thumb-btn';
-    const primarySrc = item.thumbUrl || item.thumbDataUrl || '';
+    const primarySrc = rememberArtThumb(item) || item.thumbDataUrl || item.thumbUrl || '';
     if (primarySrc) {
       const img = document.createElement('img');
       if (!compact) img.className = 'art-thumb-img';
@@ -8462,9 +8519,11 @@
         }
       });
       img.addEventListener('error', () => {
-        if (item.thumbDataUrl && img.src !== item.thumbDataUrl) {
-          img.removeAttribute('crossorigin');
-          img.src = item.thumbDataUrl;
+        const altSrc = img.src === item.thumbDataUrl ? item.thumbUrl : item.thumbDataUrl;
+        if (altSrc && img.src !== altSrc) {
+          if (altSrc.startsWith('data:')) img.removeAttribute('crossorigin');
+          else img.crossOrigin = 'anonymous';
+          img.src = altSrc;
           return;
         }
         img.remove();
@@ -10060,11 +10119,39 @@
 
   function renderArtQueueView(snap, { force = false } = {}) {
     if (!snap || !els.artQueueGrid) return;
-    latestArtQueueSnap = snap;
-    updateArtQueueBadge(snap);
+    // Anti-flicker guard: never replace populated list with a transient empty non-live snapshot
+    const incomingItems = Array.isArray(snap.items) ? snap.items : [];
+    const prevItems = Array.isArray(latestArtQueueSnap?.items) ? latestArtQueueSnap.items : [];
+    const safeItems = (incomingItems.length === 0 && prevItems.length > 0 && (snap.sourceMode !== 'live' || snap.lastSyncError))
+      ? prevItems
+      : incomingItems;
+    const effectiveSnap = safeItems === incomingItems ? snap : { ...snap, items: safeItems };
+    latestArtQueueSnap = effectiveSnap;
+    for (const it of safeItems) rememberArtThumb(it);
+    updateArtQueueBadge(effectiveSnap);
     syncArtQueueExplorerVisibility();
 
-    const allItems = Array.isArray(snap.items) ? snap.items : [];
+    if (els.artQueueSourceModePill) {
+      const mode = effectiveSnap.sourceMode || (effectiveSnap.dirPath ? 'live' : 'offline-vault');
+      els.artQueueSourceModePill.classList.remove('hidden', 'is-live', 'is-cloud', 'is-offline');
+      if (mode === 'live') {
+        els.artQueueSourceModePill.textContent = 'En vivo · Carpeta local';
+        els.artQueueSourceModePill.classList.add('is-live');
+      } else if (mode === 'cloud-cache') {
+        els.artQueueSourceModePill.textContent = 'Nube activa (sin PC local)';
+        els.artQueueSourceModePill.classList.add('is-cloud');
+      } else {
+        const syncLbl = effectiveSnap.lastSyncedAt
+          ? new Date(effectiveSnap.lastSyncedAt).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' })
+          : '';
+        els.artQueueSourceModePill.textContent = syncLbl
+          ? `Bóveda Offline · ${syncLbl}`
+          : 'Bóveda Offline';
+        els.artQueueSourceModePill.classList.add('is-offline');
+      }
+    }
+
+    const allItems = safeItems;
     const qVal = String(els.artQueueSearchInput?.value || '').trim().toLowerCase();
     const matVal = String(els.artQueueMaterialFilter?.value || '').trim().toLowerCase();
     const advVal = String(els.artQueueAdvisorFilter?.value || '').trim();
@@ -10112,7 +10199,7 @@
       snap.dirPath || '',
       allItems.length,
       (snap.notifications || []).slice(0, 12).map((n) => `${n.id}:${n.read_at ? 1 : 0}`).join(','),
-      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.kanbanColumn || ''}:${i.scheduledStartAt || ''}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}@${i.livePrint.etaText || ''}` : ''}:${i.printTimeForecast?.estimatedText || ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
+      allItems.slice(0, 150).map((i) => `${i.id || i.fileKey}:${i.status}:${i.kanbanColumn || ''}:${i.scheduledStartAt || ''}:${i.thumbPath || ''}:${i.thumbDataUrl ? 1 : 0}:${i.orderCode || ''}:${i.livePrint ? `${i.livePrint.printerName}@${i.livePrint.progressPercent}` : ''}:${i.tiffMeta?.inkEstimate?.totalMl ?? ''}`).join('|'),
     ].join('::');
     if (!force && viewSig === lastArtQueueRenderSig) {
       return;

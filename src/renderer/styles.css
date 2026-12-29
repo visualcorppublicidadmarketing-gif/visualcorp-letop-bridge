@@ -9683,5 +9683,43 @@ body[data-theme='light'] .sidebar-preset-desc {
   color: #475569;
 }
 
+/* ================= v2.51.0 BÓVEDA ONLINE/OFFLINE & INDICADOR DE ORIGEN ================= */
+#artQueueSourceModePill.is-live {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #6ee7b7;
+}
+
+#artQueueSourceModePill.is-cloud {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #7dd3fc;
+}
+
+#artQueueSourceModePill.is-offline {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+}
+
+body[data-theme='light'] #artQueueSourceModePill.is-live {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(5, 150, 105, 0.35);
+  color: #065f46;
+}
+
+body[data-theme='light'] #artQueueSourceModePill.is-cloud {
+  background: rgba(2, 132, 199, 0.12);
+  border-color: rgba(2, 132, 199, 0.34);
+  color: #0c4a6e;
+}
+
+body[data-theme='light'] #artQueueSourceModePill.is-offline {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #92400e;
+}
+
+
 
 

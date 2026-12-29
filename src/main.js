@@ -41,7 +41,7 @@ const {
 } = require('./production-intelligence');
 const { parsePrintExpTelemetry } = require('./printexp-parser');
 const { createPrintTimeLearner, normalizeJobNameForMatch, formatDurationHuman } = require('./print-time-learner');
-const { exportDailyReport } = require('./report-exporter');
+const { exportDailyReport, exportArtRegistry } = require('./report-exporter');
 const { readRecentRipDiskLogsAsync } = require('./rip-log-reader');
 const {
   matchPrnFilesToArts,
@@ -10622,6 +10622,30 @@ function bootstrap() {
         );
       } catch (error) {
         return { ok: false, message: error?.message || 'No se pudo exportar el reporte.' };
+      }
+    });
+
+    ipcMain.handle('bridge:export-art-registry', async (_event, payload = {}) => {
+      try {
+        const vaultSummaries = payload?.vaultSummaries
+          || (artQueueService && typeof artQueueService.getVaultSummaries === 'function'
+            ? artQueueService.getVaultSummaries()
+            : {});
+        return await exportArtRegistry(
+          {
+            ...payload,
+            vaultSummaries,
+            branchLabel: payload?.branchLabel || config.branchName || 'Visual Corp · Milagro',
+            deviceLabel: payload?.deviceLabel || config.deviceName || os.hostname() || 'Estación local',
+          },
+          {
+            dialog,
+            shell,
+            parentWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+          }
+        );
+      } catch (error) {
+        return { ok: false, message: error?.message || 'No se pudo exportar el registro de artes.' };
       }
     });
     ipcMain.handle('bridge:get-state', async () => {

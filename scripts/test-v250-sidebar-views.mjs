@@ -29,7 +29,7 @@ test('v2.50.0 index.html exposes 6 sidebar views, presets, and full sidebar conf
   ]) {
     assert.ok(html.includes(`id="${id}"`), `Falta control #${id} en Ajustes`);
   }
-  assert.ok(html.includes('v2.50.0'), 'Debe reflejar v2.50.0');
+  assert.match(html, /v2\.5\d\.\d+/, 'Debe reflejar v2.50.0 o superior');
 });
 
 test('v2.50.0 ui-shell.js validates and persists all sidebar view modes and customization options', () => {

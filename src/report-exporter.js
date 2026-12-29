@@ -803,9 +803,378 @@ async function exportDailyReport(payload = {}, deps = {}) {
   }
 }
 
+function csvEscapeCell(value) {
+  const str = String(value ?? '').replace(/\r?\n/g, ' ');
+  if (/[",;]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function buildArtRegistryCsv(items = []) {
+  const list = Array.isArray(items) ? items : [];
+  const header = [
+    'Fecha',
+    'Archivo',
+    'Trabajo',
+    'Estado',
+    'Material',
+    'Ancho (cm)',
+    'Alto (cm)',
+    'Copias',
+    'm²',
+    'Asesor',
+    'Diseñador',
+    'Orden',
+    'Carpeta',
+    'Origen PC',
+  ];
+  const rows = [header.map(csvEscapeCell).join(',')];
+  for (const item of list) {
+    const statusLabel = item?.status === 'printed'
+      ? 'Impreso'
+      : item?.status === 'archived'
+        ? 'Archivado'
+        : 'Pendiente';
+    const dateVal = String(item?.printedAt || item?.detectedAt || item?.queueDate || '').slice(0, 19).replace('T', ' ');
+    const sqmVal = estimateItemSqm(item);
+    rows.push([
+      dateVal,
+      item?.fileName || '',
+      item?.jobTitle || item?.fileName || '',
+      statusLabel,
+      normalizeMaterialCode(item?.materialCode || item?.material_code || ''),
+      item?.widthCm ?? item?.width_cm ?? '',
+      item?.heightCm ?? item?.height_cm ?? '',
+      Math.max(1, Number(item?.copies) || 1),
+      sqmVal > 0 ? sqmVal.toFixed(2) : '',
+      item?.advisorName || item?.advisor_name || '',
+      item?.designerName || item?.designer_name || '',
+      item?.orderCode || item?.order_code || '',
+      item?.printedFolder || item?.printed_folder || '',
+      item?.sourceHostname || item?.source_hostname || '',
+    ].map(csvEscapeCell).join(','));
+  }
+  return `\uFEFF${rows.join('\r\n')}\r\n`;
+}
+
+function buildArtRegistryJson({
+  items = [],
+  title = 'Registro de Artes Finales — Visual Corp',
+  branchLabel = 'Visual Corp · Milagro',
+  deviceLabel = 'Estación local',
+  includeThumbs = true,
+  vaultSummaries = {},
+} = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const summary = summarizeReportItems(list);
+  const exportedItems = list.map((item) => {
+    const base = {
+      id: item?.id || '',
+      fileKey: item?.fileKey || '',
+      queueDate: item?.queueDate || '',
+      fileName: item?.fileName || '',
+      jobTitle: item?.jobTitle || item?.fileName || '',
+      status: item?.status || 'pending',
+      materialCode: item?.materialCode || '',
+      materialLabel: item?.materialLabel || '',
+      widthCm: item?.widthCm ?? null,
+      heightCm: item?.heightCm ?? null,
+      copies: Math.max(1, Number(item?.copies) || 1),
+      totalSqm: Number(estimateItemSqm(item).toFixed(2)),
+      advisorName: item?.advisorName || '',
+      designerName: item?.designerName || '',
+      orderCode: item?.orderCode || '',
+      printedFolder: item?.printedFolder || '',
+      detectedAt: item?.detectedAt || null,
+      printedAt: item?.printedAt || null,
+      sourceHostname: item?.sourceHostname || '',
+    };
+    if (includeThumbs) {
+      const thumbData = resolveLocalThumbDataUrl(item);
+      if (thumbData && thumbData.startsWith('data:image/')) {
+        base.thumbDataUrl = thumbData;
+      }
+    }
+    return base;
+  });
+  return JSON.stringify(
+    {
+      schema: 'visualcorp.art-registry.v1',
+      title,
+      branchLabel,
+      deviceLabel,
+      exportedAt: new Date().toISOString(),
+      includeThumbs: Boolean(includeThumbs),
+      summary: {
+        totalItems: exportedItems.length,
+        pendingCount: exportedItems.filter((i) => i.status !== 'printed' && i.status !== 'archived').length,
+        printedCount: exportedItems.filter((i) => i.status === 'printed').length,
+        totalCopies: summary.totalCopies,
+        totalSqm: Number(summary.totalSqm.toFixed(2)),
+        byMaterial: summary.materials,
+      },
+      vaultSummaries: vaultSummaries && typeof vaultSummaries === 'object' ? vaultSummaries : {},
+      items: exportedItems,
+    },
+    null,
+    2
+  );
+}
+
+function buildStandaloneArtRegistryHtml({
+  items = [],
+  title = 'Registro de Artes Finales — Visual Corp',
+  subtitle = '',
+  branchLabel = 'Visual Corp · Milagro',
+  deviceLabel = 'Estación local',
+  includeThumbs = true,
+  vaultSummaries = {},
+} = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const summary = summarizeReportItems(list);
+  const exportedAtLabel = new Date().toLocaleString('es-EC', { dateStyle: 'medium', timeStyle: 'short' });
+  const pendingCount = list.filter((i) => i?.status !== 'printed' && i?.status !== 'archived').length;
+  const printedCount = list.filter((i) => i?.status === 'printed').length;
+
+  const cardsData = list.map((item) => {
+    const thumb = includeThumbs ? resolveLocalThumbDataUrl(item) : '';
+    const mat = normalizeMaterialCode(item?.materialCode || item?.material_code || '');
+    const status = item?.status === 'printed' ? 'printed' : item?.status === 'archived' ? 'archived' : 'pending';
+    const w = Number(item?.widthCm ?? item?.width_cm);
+    const h = Number(item?.heightCm ?? item?.height_cm);
+    const sizeText = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? `${w}×${h} cm` : '—';
+    const copies = Math.max(1, Number(item?.copies) || 1);
+    const sqm = estimateItemSqm(item);
+    return {
+      fileName: String(item?.fileName || ''),
+      jobTitle: String(item?.jobTitle || item?.fileName || 'Sin título'),
+      status,
+      material: mat,
+      sizeText,
+      copies,
+      sqm: sqm > 0 ? Number(sqm.toFixed(2)) : 0,
+      advisor: String(item?.advisorName || item?.advisor_name || ''),
+      designer: String(item?.designerName || item?.designer_name || ''),
+      orderCode: String(item?.orderCode || item?.order_code || ''),
+      folder: String(item?.printedFolder || item?.printed_folder || ''),
+      date: String(item?.printedAt || item?.detectedAt || item?.queueDate || '').slice(0, 16).replace('T', ' '),
+      thumb,
+    };
+  });
+
+  const safeJson = JSON.stringify(cardsData).replace(/</g, '\\u003c');
+  const safeSummariesJson = JSON.stringify(vaultSummaries || {}).replace(/</g, '\\u003c');
+  const materialChipsHtml = (summary.materials || [])
+    .slice(0, 12)
+    .map((m) => `<span class="chip">${escapeHtml(m.code)}: ${m.count} · ${m.sqm.toFixed(2)} m²</span>`)
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escapeHtml(title)}</title>
+<style>
+  :root{--bg:#0b1120;--panel:#111a2e;--border:rgba(148,163,184,.2);--text:#f1f5f9;--muted:#94a3b8;--accent:#38bdf8;--ok:#34d399;--warn:#fbbf24;}
+  @media (prefers-color-scheme: light){:root{--bg:#f1f5f9;--panel:#ffffff;--border:rgba(15,23,42,.12);--text:#0f172a;--muted:#475569;--accent:#0284c7;--ok:#059669;--warn:#d97706;}}
+  *{box-sizing:border-box}
+  body{margin:0;padding:18px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  .wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  .head,.panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px}
+  h1{margin:0 0 4px;font-size:20px}
+  .sub{margin:0;color:var(--muted);font-size:13px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+  .kpi{border:1px solid var(--border);border-radius:10px;padding:10px}
+  .kpi small{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+  .kpi strong{font-size:20px;display:block;margin-top:2px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .chip{padding:4px 9px;border-radius:999px;font-size:12px;border:1px solid var(--border);color:var(--text)}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .controls input,.controls select,.btn{padding:8px 11px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;font-size:13px}
+  .controls input{flex:1 1 200px;min-width:0}
+  .btn{cursor:pointer}
+  .btn.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+  .thumb{aspect-ratio:4/3;background:rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;cursor:pointer;overflow:hidden}
+  .thumb img{width:100%;height:100%;object-fit:contain;display:block}
+  .body{padding:10px;display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+  .title{font-weight:700;word-break:break-word;line-height:1.25}
+  .meta{color:var(--muted);font-size:11.5px;display:flex;flex-wrap:wrap;gap:6px}
+  .badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600}
+  .b-printed{background:rgba(52,211,153,.16);color:var(--ok)}
+  .b-pending{background:rgba(251,191,36,.16);color:var(--warn)}
+  .modal{position:fixed;inset:0;background:rgba(2,6,23,.88);display:none;align-items:center;justify-content:center;padding:18px;z-index:50}
+  .modal.open{display:flex}
+  .modal img{max-width:95vw;max-height:85vh;border-radius:10px;background:#000}
+  .empty{text-align:center;padding:28px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>${escapeHtml(title)}</h1>
+    <p class="sub">${escapeHtml(subtitle || `${branchLabel} · ${deviceLabel} · Exportado ${exportedAtLabel} · Autocontenido offline${includeThumbs ? ' con miniaturas WebP' : ''}`)}</p>
+    <div class="kpis">
+      <div class="kpi"><small>Total artes</small><strong>${list.length}</strong></div>
+      <div class="kpi"><small>Pendientes</small><strong>${pendingCount}</strong></div>
+      <div class="kpi"><small>Impresos</small><strong>${printedCount}</strong></div>
+      <div class="kpi"><small>Copias</small><strong>${summary.totalCopies}V</strong></div>
+      <div class="kpi"><small>Área total</small><strong>${summary.totalSqm.toFixed(2)} m²</strong></div>
+    </div>
+    <div class="chips">${materialChipsHtml}</div>
+  </div>
+  <div class="panel controls">
+    <input id="q" type="search" placeholder="Buscar archivo, asesor, diseñador, orden o material…" />
+    <button class="btn active" data-st="all">Todos</button>
+    <button class="btn" data-st="pending">Pendientes</button>
+    <button class="btn" data-st="printed">Impresos</button>
+    <select id="mat"><option value="">Todos los materiales</option></select>
+    <span id="cnt" class="sub" style="margin-left:auto"></span>
+  </div>
+  <div id="grid" class="grid"></div>
+</div>
+<div id="modal" class="modal"><img id="mimg" alt="Vista previa" /></div>
+<script>
+const ITEMS = ${safeJson};
+const SUMMARIES = ${safeSummariesJson};
+const q = document.getElementById('q');
+const mat = document.getElementById('mat');
+const grid = document.getElementById('grid');
+const cnt = document.getElementById('cnt');
+const modal = document.getElementById('modal');
+const mimg = document.getElementById('mimg');
+let stFilter = 'all';
+Array.from(new Set(ITEMS.map((x) => x.material).filter(Boolean))).sort().forEach((m) => {
+  const o = document.createElement('option'); o.value = m; o.textContent = m; mat.appendChild(o);
+});
+function render() {
+  const term = q.value.trim().toLowerCase();
+  const mVal = mat.value;
+  const rows = ITEMS.filter((it) => {
+    if (stFilter !== 'all' && it.status !== stFilter) return false;
+    if (mVal && it.material !== mVal) return false;
+    if (term) {
+      const hay = [it.fileName, it.jobTitle, it.advisor, it.designer, it.orderCode, it.material, it.folder].join(' ').toLowerCase();
+      if (!hay.includes(term)) return false;
+    }
+    return true;
+  });
+  cnt.textContent = rows.length + ' de ' + ITEMS.length;
+  if (!rows.length) { grid.innerHTML = '<div class="empty">Sin coincidencias.</div>'; return; }
+  grid.innerHTML = '';
+  for (const it of rows) {
+    const card = document.createElement('article'); card.className = 'card';
+    const th = document.createElement('div'); th.className = 'thumb';
+    if (it.thumb) {
+      const img = document.createElement('img'); img.loading = 'lazy'; img.src = it.thumb; img.alt = it.jobTitle;
+      th.appendChild(img);
+      th.onclick = () => { mimg.src = it.thumb; modal.classList.add('open'); };
+    } else { th.textContent = 'Sin miniatura'; }
+    const bd = document.createElement('div'); bd.className = 'body';
+    const ttl = document.createElement('div'); ttl.className = 'title'; ttl.textContent = it.jobTitle;
+    const badge = document.createElement('span'); badge.className = 'badge ' + (it.status === 'printed' ? 'b-printed' : 'b-pending');
+    badge.textContent = it.status === 'printed' ? 'Impreso' : 'Pendiente';
+    const m1 = document.createElement('div'); m1.className = 'meta';
+    m1.textContent = [it.material, it.sizeText, it.copies + 'V', it.sqm ? it.sqm.toFixed(2) + ' m²' : ''].filter(Boolean).join(' · ');
+    const m2 = document.createElement('div'); m2.className = 'meta';
+    m2.textContent = [it.advisor && ('Asesor: ' + it.advisor), it.designer && ('Diseño: ' + it.designer), it.orderCode && ('#' + it.orderCode), it.date].filter(Boolean).join(' · ');
+    bd.append(badge, ttl, m1, m2);
+    card.append(th, bd);
+    grid.appendChild(card);
+  }
+}
+document.querySelectorAll('.btn[data-st]').forEach((b) => {
+  b.onclick = () => {
+    stFilter = b.dataset.st;
+    document.querySelectorAll('.btn[data-st]').forEach((x) => x.classList.toggle('active', x === b));
+    render();
+  };
+});
+q.addEventListener('input', render);
+mat.addEventListener('change', render);
+modal.addEventListener('click', () => modal.classList.remove('open'));
+window.__VC_REGISTRY_SUMMARIES = SUMMARIES;
+render();
+</script>
+</body>
+</html>`;
+}
+
+async function exportArtRegistry(payload = {}, { dialog, shell, parentWindow } = {}) {
+  const format = ['html', 'json', 'csv'].includes(String(payload?.format || '').toLowerCase())
+    ? String(payload.format).toLowerCase()
+    : 'html';
+  const includeThumbs = payload?.includeThumbs !== false;
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const ext = format;
+  const filterName = format === 'html'
+    ? 'Registro HTML Autocontenido (WebP)'
+    : format === 'json'
+      ? 'Registro JSON Portable (WebP)'
+      : 'Hoja CSV (Excel / Sheets)';
+  const defaultFileName = `VisualCorp-Registro-Artes-${dateStamp}.${ext}`;
+  const defaultPath = path.join(os.homedir() || '', 'Downloads', defaultFileName);
+
+  const saveRes = await dialog.showSaveDialog(parentWindow || undefined, {
+    title: `Exportar registro de Artes Finales (${ext.toUpperCase()})`,
+    defaultPath,
+    filters: [{ name: filterName, extensions: [ext] }],
+  });
+  if (saveRes.canceled || !saveRes.filePath) {
+    return { ok: false, canceled: true };
+  }
+
+  let content = '';
+  if (format === 'csv') {
+    content = buildArtRegistryCsv(items);
+  } else if (format === 'json') {
+    content = buildArtRegistryJson({
+      items,
+      title: payload?.title,
+      branchLabel: payload?.branchLabel,
+      deviceLabel: payload?.deviceLabel,
+      includeThumbs,
+      vaultSummaries: payload?.vaultSummaries,
+    });
+  } else {
+    content = buildStandaloneArtRegistryHtml({
+      items,
+      title: payload?.title,
+      subtitle: payload?.subtitle,
+      branchLabel: payload?.branchLabel,
+      deviceLabel: payload?.deviceLabel,
+      includeThumbs,
+      vaultSummaries: payload?.vaultSummaries,
+    });
+  }
+
+  await fs.promises.writeFile(saveRes.filePath, content, 'utf8');
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (shell && typeof shell.openPath === 'function' && format === 'html') {
+    void shell.openPath(saveRes.filePath).catch(() => {});
+  }
+  return {
+    ok: true,
+    filePath: saveRes.filePath,
+    format,
+    bytes,
+    itemCount: items.length,
+    includeThumbs,
+    message: `Registro ${format.toUpperCase()} guardado (${items.length} artes · ${(bytes / 1024).toFixed(1)} KB).`,
+  };
+}
+
 module.exports = {
   buildDailyReportHtml,
   exportDailyReport,
+  buildStandaloneArtRegistryHtml,
+  buildArtRegistryCsv,
+  buildArtRegistryJson,
+  exportArtRegistry,
   summarizeReportItems,
   estimateItemSqm,
 };

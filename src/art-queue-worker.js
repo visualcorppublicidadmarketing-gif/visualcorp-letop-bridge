@@ -756,7 +756,7 @@ function readWindowsFileOwner(filePath) {
 async function generateWebpThumbnail(
   sourcePath,
   outputWebpPath,
-  { maxWidth = 480, quality = 74, enableShellFallback = true } = {}
+  { maxWidth = 380, quality = 64, enableShellFallback = true } = {}
 ) {
   const ext = path.extname(String(sourcePath || '')).toLowerCase();
   const isRaster = RASTER_THUMB_EXTENSIONS.has(ext);
@@ -1176,23 +1176,41 @@ function createArtQueueService({
   let recentNotifications = [];
   let lastSyncError = '';
   let lastSnapshotSaveAt = 0;
+  let lastSyncedAt = '';
+  let lastDirReadable = false;
   let remoteRefreshBusy = false;
+  let persistedDailySummaries = {};
   const downloadingThumbKeys = new Set();
   const persistedSnapshotPath = cacheRootDir ? path.join(cacheRootDir, 'art-queue-snapshot.json') : '';
+  const persistedSummariesPath = cacheRootDir ? path.join(cacheRootDir, 'art-summaries.json') : '';
 
   function hydratePersistedSnapshot() {
     if (!persistedSnapshotPath) return;
     try {
+      if (persistedSummariesPath && fs.existsSync(persistedSummariesPath)) {
+        const sumRaw = fs.readFileSync(persistedSummariesPath, 'utf8');
+        const sumParsed = JSON.parse(sumRaw);
+        if (sumParsed && typeof sumParsed.summaries === 'object' && sumParsed.summaries !== null) {
+          persistedDailySummaries = { ...sumParsed.summaries };
+        }
+      }
+    } catch {
+      // Non-fatal summaries hydrate failure
+    }
+    try {
       if (!fs.existsSync(persistedSnapshotPath)) return;
       const raw = fs.readFileSync(persistedSnapshotPath, 'utf8');
       const parsed = JSON.parse(raw);
+      if (parsed?.savedAt && typeof parsed.savedAt === 'string') {
+        lastSyncedAt = parsed.savedAt;
+      }
       const rows = Array.isArray(parsed?.items) ? parsed.items : [];
-      const cutoff7dMs = Date.now() - 7 * 86400000;
+      const cutoff60dMs = Date.now() - 60 * 86400000;
       for (const item of rows) {
         if (!item || !item.fileKey) continue;
         if (item.status === 'printed') {
           const pMs = Date.parse(item.printedAt || item.mtimeAt || item.detectedAt || '');
-          if (Number.isFinite(pMs) && pMs < cutoff7dMs) continue;
+          if (Number.isFinite(pMs) && pMs < cutoff60dMs) continue;
         }
         const hit = item.localThumbPath && fs.existsSync(item.localThumbPath)
           ? { path: item.localThumbPath }
@@ -1215,19 +1233,50 @@ function createArtQueueService({
     lastSnapshotSaveAt = now;
     try {
       fs.mkdirSync(path.dirname(persistedSnapshotPath), { recursive: true });
-      const slimItems = items.slice(0, 260).map((it) => {
+      // Merge incoming items into existing vault so transient empty lists never erase history
+      const mergedMap = new Map();
+      for (const [k, existing] of localItemsByKey.entries()) {
+        if (k && existing) mergedMap.set(k, existing);
+      }
+      for (const it of Array.isArray(items) ? items : []) {
+        if (!it || !it.fileKey) continue;
+        const prev = mergedMap.get(it.fileKey) || {};
+        mergedMap.set(it.fileKey, { ...prev, ...it });
+      }
+      const mergedList = Array.from(mergedMap.values()).sort((a, b) => {
+        const aPending = a.status !== 'printed' && a.status !== 'archived' ? 0 : 1;
+        const bPending = b.status !== 'printed' && b.status !== 'archived' ? 0 : 1;
+        if (aPending !== bPending) return aPending - bPending;
+        const aMs = Date.parse(a.printedAt || a.detectedAt || a.mtimeAt || '') || 0;
+        const bMs = Date.parse(b.printedAt || b.detectedAt || b.mtimeAt || '') || 0;
+        return bMs - aMs;
+      });
+      const slimItems = mergedList.slice(0, 600).map((it) => {
         const copy = { ...it };
         delete copy.thumbDataUrl;
         delete copy.thumbUrl;
         return copy;
       });
+      const savedAt = new Date().toISOString();
+      lastSyncedAt = savedAt;
       const tmpPath = `${persistedSnapshotPath}.tmp`;
       fs.writeFileSync(
         tmpPath,
-        JSON.stringify({ version: 1, savedAt: new Date().toISOString(), items: slimItems }),
+        JSON.stringify({ version: 2, savedAt, items: slimItems }),
         'utf8'
       );
       fs.renameSync(tmpPath, persistedSnapshotPath);
+
+      persistedDailySummaries = buildDailySummaries(mergedList, persistedDailySummaries);
+      if (persistedSummariesPath) {
+        const sumTmp = `${persistedSummariesPath}.tmp`;
+        fs.writeFileSync(
+          sumTmp,
+          JSON.stringify({ version: 1, savedAt, summaries: persistedDailySummaries }),
+          'utf8'
+        );
+        fs.renameSync(sumTmp, persistedSummariesPath);
+      }
     } catch {
       // Non-fatal snapshot write failure
     }
@@ -1235,17 +1284,30 @@ function createArtQueueService({
 
   async function cacheRemoteThumbsLocally(items = []) {
     if (!cacheRootDir || typeof fetch !== 'function') return;
-    const candidates = (Array.isArray(items) ? items : []).filter(
-      (it) => it && it.fileKey && it.thumbUrl && !it.thumbDataUrl && !downloadingThumbKeys.has(it.fileKey)
-    );
+    const candidates = (Array.isArray(items) ? items : [])
+      .filter((it) => it && it.fileKey && it.thumbUrl && !it.localThumbPath && !downloadingThumbKeys.has(it.fileKey))
+      .sort((a, b) => {
+        const aPending = a.status !== 'printed' && a.status !== 'archived' ? 0 : 1;
+        const bPending = b.status !== 'printed' && b.status !== 'archived' ? 0 : 1;
+        if (aPending !== bPending) return aPending - bPending;
+        const aMs = Date.parse(a.printedAt || a.detectedAt || a.mtimeAt || '') || 0;
+        const bMs = Date.parse(b.printedAt || b.detectedAt || b.mtimeAt || '') || 0;
+        return bMs - aMs;
+      });
     let count = 0;
     for (const item of candidates) {
-      if (count >= 8) break;
+      if (count >= 24) break;
       const dateKey = item.queueDate || getLocalQueueDateKey();
       const targetDir = path.join(cacheRootDir, dateKey);
       const ext = path.extname(String(item.thumbPath || '')).toLowerCase() || '.webp';
       const outPath = path.join(targetDir, `${item.fileKey}${ext}`);
-      if (fs.existsSync(outPath)) continue;
+      if (fs.existsSync(outPath)) {
+        const existingLocal = localItemsByKey.get(item.fileKey);
+        if (existingLocal && !existingLocal.localThumbPath) {
+          existingLocal.localThumbPath = outPath;
+        }
+        continue;
+      }
       count += 1;
       downloadingThumbKeys.add(item.fileKey);
       try {
@@ -1311,7 +1373,8 @@ function createArtQueueService({
           .filter((item) => item.status !== 'printed' && item.status !== 'archived')
           .map((item) => item.fileKey)
       );
-      purgeOldDailyCache(cacheRootDir, todayKey, { retentionDays: 7, keepFileKeys: pendingKeys });
+      purgeOldDailyCache(cacheRootDir, todayKey, { retentionDays: 30, keepFileKeys: pendingKeys });
+      enforceThumbCacheBudget(cacheRootDir, { maxBytes: 80 * 1024 * 1024, keepFileKeys: pendingKeys });
       signedUrlCache.clear();
       lastPurgedDate = todayKey;
     }
@@ -1355,14 +1418,14 @@ function createArtQueueService({
         p_organization_id: organizationId,
         p_branch_id: branchId,
         p_keep_date: todayKey,
-        p_retention_days: 7,
+        p_retention_days: 60,
       });
       if (!error) {
         lastRemotePurgeDate = todayKey;
       }
       if (!error && Array.isArray(data?.deleted_thumb_paths) && data.deleted_thumb_paths.length) {
         await sb.storage.from('art-queue-thumbs').remove(data.deleted_thumb_paths);
-        appendLog('info', `Cola de Artes: depurados ${data.deleted_count} impresos antiguos (>7 días) y sus miniaturas.`);
+        appendLog('info', `Cola de Artes: depurados ${data.deleted_count} impresos antiguos (>60 días) y sus miniaturas.`);
       }
     } catch {
       // Non-fatal cleanup
@@ -1612,8 +1675,26 @@ function createArtQueueService({
       }
     }
 
-    // Any local item truly absent from root across >=2 readable scans (or moved into printed subfolder) -> mark as printed locally
-    if (dirReadable) {
+    // Any local item truly absent from root across >=3 readable scans (or moved into printed subfolder) -> mark as printed locally
+    // Drop Guard: if we had pending items and root suddenly returns 0 files with no subfolder matches, ignore transient SMB drop.
+    let previousPendingCount = 0;
+    let matchedSubfolderCount = 0;
+    for (const [, existing] of localItemsByKey.entries()) {
+      if (existing.status === 'printed' || existing.status === 'archived') continue;
+      previousPendingCount += 1;
+      const inSub = cachedPrintedSubfolderItems.some(
+        (pf) => pf.fileName.toLowerCase() === String(existing.fileName || '').toLowerCase()
+      );
+      if (inSub) matchedSubfolderCount += 1;
+    }
+    const suspiciousEmptyScan = isSuspiciousEmptyRootScan({
+      previousPendingCount,
+      rawFilesCount: rawFiles.length,
+      matchedSubfolderCount,
+    });
+    lastDirReadable = dirReadable && !suspiciousEmptyScan;
+
+    if (dirReadable && !suspiciousEmptyScan) {
       for (const [, existing] of localItemsByKey.entries()) {
         if (existing.status === 'printed' || existing.status === 'archived') continue;
         const stillInRaw = rawKeys.has(existing.fileKey) || rawNamesLower.has(String(existing.fileName || '').trim().toLowerCase());
@@ -1633,13 +1714,15 @@ function createArtQueueService({
         }
         const misses = (localMissingRootCount.get(existing.fileKey) || 0) + 1;
         localMissingRootCount.set(existing.fileKey, misses);
-        if (misses >= 2) {
+        if (misses >= 3) {
           localMissingRootCount.delete(existing.fileKey);
           existing.status = 'printed';
           existing.printedAt = existing.printedAt || new Date().toISOString();
           existing.printedFolder = existing.printedFolder || 'Impreso / Movido de raíz';
         }
       }
+    } else if (suspiciousEmptyScan) {
+      appendLog('warn', `Cola de Artes: lectura vacía momentánea protegida (${previousPendingCount} pendientes conservados).`);
     }
 
     return {
@@ -1650,6 +1733,7 @@ function createArtQueueService({
       rawNamesLower,
       shareKey,
       dirReadable,
+      suspiciousEmptyScan,
       todayKey,
     };
   }
@@ -1674,6 +1758,7 @@ function createArtQueueService({
     rawNamesLower = new Set(),
     shareKey = 'default',
     dirReadable = false,
+    suspiciousEmptyScan = false,
   } = {}) {
     const sb = getSupabaseClient?.();
     const { organizationId, branchId } = getDeviceIds?.() || {};
@@ -1825,8 +1910,8 @@ function createArtQueueService({
       }
     }
 
-    // Detect unprinted items that left the root -> mark printed only after 2 consecutive missing scans (or subfolder match) + notify
-    if (dirReadable) {
+    // Detect unprinted items that left the root -> mark printed only after 3 consecutive missing scans (or subfolder match) + notify
+    if (dirReadable && !suspiciousEmptyScan) {
       try {
         const { data: existingPending } = await sb
           .from('fleet_art_queue')
@@ -1845,7 +1930,7 @@ function createArtQueueService({
             rawNamesLower,
             printedSubfolderItems,
             missingRootScanCount,
-            threshold: 2,
+            threshold: 3,
             nowIso,
           });
           if (decision.action === 'mark_printed') {
@@ -2142,16 +2227,16 @@ function createArtQueueService({
     const { organizationId, branchId } = getDeviceIds?.() || {};
     if (!sb || !organizationId || !branchId) return null;
 
-    const cutoff7dIso = new Date(Date.now() - 7 * 86400000).toISOString();
+    const cutoff60dIso = new Date(Date.now() - 60 * 86400000).toISOString();
     const { data, error } = await sb
       .from('fleet_art_queue')
       .select('*')
       .eq('organization_id', organizationId)
       .eq('branch_id', branchId)
-      .or(`status.in.(pending,processing,ready,failed),and(status.eq.printed,printed_at.gte.${cutoff7dIso})`)
+      .or(`status.in.(pending,processing,ready,failed),and(status.eq.printed,printed_at.gte.${cutoff60dIso})`)
       .order('is_urgent', { ascending: false })
       .order('detected_at', { ascending: false })
-      .limit(300);
+      .limit(600);
 
     if (error || !Array.isArray(data)) return null;
 
@@ -2210,17 +2295,16 @@ function createArtQueueService({
 
       const thumbUrl = row.thumb_path ? (signedUrlCache.get(row.thumb_path)?.url || '') : '';
       const localMatch = localItemsByKey.get(row.file_key);
+      // Local-First thumbnails: read local WebP immediately so expired signed URLs never flicker
       let thumbDataUrl = '';
-      if (!thumbUrl) {
-        let localThumbHit = null;
-        if (localMatch?.localThumbPath && fs.existsSync(localMatch.localThumbPath)) {
-          localThumbHit = { path: localMatch.localThumbPath, contentType: 'image/webp' };
-        } else {
-          localThumbHit = findLocalThumbFile(cacheRootDir, row.file_key, row.queue_date || todayKey);
-        }
-        if (localThumbHit?.path) {
-          thumbDataUrl = await readLocalThumbDataUrl(localThumbHit.path, localThumbHit.contentType);
-        }
+      let localThumbHit = null;
+      if (localMatch?.localThumbPath && fs.existsSync(localMatch.localThumbPath)) {
+        localThumbHit = { path: localMatch.localThumbPath, contentType: 'image/webp' };
+      } else {
+        localThumbHit = findLocalThumbFile(cacheRootDir, row.file_key, row.queue_date || todayKey);
+      }
+      if (localThumbHit?.path) {
+        thumbDataUrl = await readLocalThumbDataUrl(localThumbHit.path, localThumbHit.contentType);
       }
 
       const aging = computeArtAging(row.detected_at, row.status, Boolean(row.is_urgent));
@@ -2288,7 +2372,7 @@ function createArtQueueService({
       fetchRemoteQueueItems(),
       refreshNotifications(),
     ]);
-    const cutoff7dMs = Date.now() - 7 * 86400000;
+    const cutoff60dMs = Date.now() - 60 * 86400000;
     const items =
       remoteItems !== null
         ? remoteItems
@@ -2297,7 +2381,7 @@ function createArtQueueService({
               .filter((item) => {
                 if (item.status !== 'printed') return item.status !== 'archived';
                 const pMs = Date.parse(item.printedAt || item.mtimeAt || item.detectedAt || '');
-                return !Number.isFinite(pMs) || pMs >= cutoff7dMs;
+                return !Number.isFinite(pMs) || pMs >= cutoff60dMs;
               })
               .map(async (item) => {
                 let thumbDataUrl = item.thumbDataUrl || '';
@@ -2335,6 +2419,12 @@ function createArtQueueService({
       workerThrottleReason = 'Protegiendo impresión activa en RIP';
     }
 
+    const sourceMode = lastDirReadable
+      ? 'live'
+      : remoteItems !== null
+        ? 'cloud-cache'
+        : 'offline-vault';
+
     return {
       ok: true,
       todayKey,
@@ -2352,6 +2442,9 @@ function createArtQueueService({
       activeWorkers: activeWorkersInfo,
       notifications: notifications || [],
       lastSyncError,
+      sourceMode,
+      lastSyncedAt,
+      vaultSummaries: persistedDailySummaries,
       items,
     };
   }
@@ -2921,6 +3014,10 @@ function createArtQueueService({
     }
   }
 
+  function getVaultSummaries() {
+    return { ...persistedDailySummaries };
+  }
+
   return {
     start,
     stop,
@@ -2932,6 +3029,7 @@ function createArtQueueService({
     deleteArtFile,
     markNotificationsRead,
     getSnapshot,
+    getVaultSummaries,
     refreshPcRoleMappings,
     getActiveFileKeys,
     clearMemoryThumbCache,
@@ -2986,6 +3084,114 @@ function evaluatePendingRootPresence({
   return { action: 'keep', stillPresent: false, misses };
 }
 
+function isSuspiciousEmptyRootScan({
+  previousPendingCount = 0,
+  rawFilesCount = 0,
+  matchedSubfolderCount = 0,
+} = {}) {
+  return Number(previousPendingCount) >= 2 && Number(rawFilesCount) === 0 && Number(matchedSubfolderCount) === 0;
+}
+
+function buildDailySummaries(items = [], existingSummaries = {}) {
+  const out = {};
+  if (existingSummaries && typeof existingSummaries === 'object') {
+    for (const [dateKey, entry] of Object.entries(existingSummaries)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && entry && typeof entry === 'object') {
+        out[dateKey] = {
+          ...entry,
+          byMaterial: entry.byMaterial && typeof entry.byMaterial === 'object' ? { ...entry.byMaterial } : {},
+        };
+      }
+    }
+  }
+  const byDate = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || item.status === 'archived') continue;
+    const rawDate = String(item.queueDate || (item.printedAt || item.detectedAt || '').slice(0, 10) || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) continue;
+    const bucket = byDate.get(rawDate) || {
+      total: 0,
+      pending: 0,
+      printed: 0,
+      copies: 0,
+      totalSqm: 0,
+      byMaterial: {},
+      updatedAt: new Date().toISOString(),
+    };
+    bucket.total += 1;
+    if (item.status === 'printed') bucket.printed += 1;
+    else bucket.pending += 1;
+    const copies = Math.max(1, Number(item.copies) || 1);
+    const sqm = Number(item.totalSqm || 0) > 0
+      ? Number(item.totalSqm)
+      : (Number(item.widthCm || 0) > 0 && Number(item.heightCm || 0) > 0
+          ? (Number(item.widthCm) * Number(item.heightCm) * copies) / 10000
+          : 0);
+    bucket.copies += copies;
+    bucket.totalSqm = Math.round((bucket.totalSqm + sqm) * 100) / 100;
+    const mat = String(item.materialCode || 'OTRO').trim().toUpperCase().slice(0, 12) || 'OTRO';
+    bucket.byMaterial[mat] = Math.round(((bucket.byMaterial[mat] || 0) + sqm) * 100) / 100;
+    byDate.set(rawDate, bucket);
+  }
+  for (const [dateKey, bucket] of byDate.entries()) {
+    out[dateKey] = bucket;
+  }
+  return out;
+}
+
+function enforceThumbCacheBudget(
+  cacheRootDir,
+  { maxBytes = 80 * 1024 * 1024, keepFileKeys = new Set() } = {}
+) {
+  const result = { totalBytesBefore: 0, totalBytesAfter: 0, removedFiles: 0, freedBytes: 0 };
+  if (!cacheRootDir || !fs.existsSync(cacheRootDir)) return result;
+  const keepSet = keepFileKeys instanceof Set ? keepFileKeys : new Set(keepFileKeys || []);
+  const budget = Math.max(0, Number(maxBytes) || 0);
+  const files = [];
+  const exts = new Set(['.webp', '.jpg', '.jpeg', '.png']);
+  try {
+    const entries = fs.readdirSync(cacheRootDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(entry.name)) continue;
+      const dirPath = path.join(cacheRootDir, entry.name);
+      const subEntries = fs.readdirSync(dirPath, { withFileTypes: true });
+      for (const f of subEntries) {
+        if (!f.isFile()) continue;
+        const ext = path.extname(f.name).toLowerCase();
+        if (!exts.has(ext)) continue;
+        const fullPath = path.join(dirPath, f.name);
+        try {
+          const st = fs.statSync(fullPath);
+          const stem = path.basename(f.name, ext);
+          files.push({ fullPath, stem, size: st.size, mtimeMs: st.mtimeMs });
+          result.totalBytesBefore += st.size;
+        } catch {
+          // Ignore unreadable file
+        }
+      }
+    }
+    result.totalBytesAfter = result.totalBytesBefore;
+    if (result.totalBytesBefore <= budget) return result;
+    // Evict oldest non-protected thumbnails first (LRU by mtimeMs)
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    for (const f of files) {
+      if (result.totalBytesAfter <= budget) break;
+      if (keepSet.has(f.stem)) continue;
+      try {
+        fs.unlinkSync(f.fullPath);
+        result.removedFiles += 1;
+        result.freedBytes += f.size;
+        result.totalBytesAfter -= f.size;
+      } catch {
+        // Ignore delete failure
+      }
+    }
+  } catch {
+    // Non-fatal LRU sweep failure
+  }
+  return result;
+}
+
 module.exports = {
   scanArtQueueRoot,
   scanArtQueueRootAsync,
@@ -2994,6 +3200,9 @@ module.exports = {
   ArtStabilityTracker,
   computeArtFileKey,
   evaluatePendingRootPresence,
+  isSuspiciousEmptyRootScan,
+  buildDailySummaries,
+  enforceThumbCacheBudget,
   purgeOldDailyCache,
   findLocalThumbFile,
   extractEmbeddedPreviewFromBuffer,
