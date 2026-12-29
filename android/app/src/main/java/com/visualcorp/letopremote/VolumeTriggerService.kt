@@ -5,11 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
@@ -24,12 +28,15 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.media.VolumeProviderCompat
 
 class VolumeTriggerService : Service() {
 
     private lateinit var configStore: ConfigStore
     private var voiceAnnouncer: VoiceAnnouncer? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var audioTrack: AudioTrack? = null
     private var mediaSession: MediaSessionCompat? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -38,22 +45,71 @@ class VolumeTriggerService : Service() {
     private val gestureLock = Any()
     private var pendingTapCount: Int = 0
     private var lastRawPressMs: Long = 0L
+    private var lastSource: String = ""
+    private var lastDirection: Int = 1
     private var cooldownUntilMs: Long = 0L
     private var lastDirectionLabel: String = "Volumen"
 
+    // Layer 3: OEM fallback (VOLUME_CHANGED_ACTION)
+    private var lastKnownStreamVolume: Int = -1
+    private var ignoreVolumeChangeUntilMs: Long = 0L
+    private var volumeReceiverRegistered = false
+
+    private val volumeChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_VOLUME_CHANGED) return
+            val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+            if (streamType != AudioManager.STREAM_MUSIC) return
+            val now = SystemClock.elapsedRealtime()
+            if (now < ignoreVolumeChangeUntilMs) return
+
+            val am = audioManager ?: return
+            val newVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, am.getStreamVolume(AudioManager.STREAM_MUSIC))
+            val prevVol = if (lastKnownStreamVolume >= 0) {
+                lastKnownStreamVolume
+            } else {
+                intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, newVol)
+            }
+            if (newVol == prevVol) return
+
+            val direction = if (newVol > prevVol) 1 else -1
+            // Only intercept & restore when the button matches the active filter (or during Test Mode)
+            val filter = configStore.volumeButtonFilter
+            val allowed = testModeEnabled || filter == "both" ||
+                (filter == "up" && direction > 0) ||
+                (filter == "down" && direction < 0)
+            if (!allowed) {
+                lastKnownStreamVolume = newVol
+                return
+            }
+
+            ignoreVolumeChangeUntilMs = now + RESTORE_SUPPRESS_MS
+            try {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, prevVol, 0)
+            } catch (_: Exception) {
+            }
+            lastKnownStreamVolume = prevVol
+            handleVolumePress(direction, "VolObserver")
+        }
+    }
+
     private val resolveGestureRunnable = Runnable {
         val count: Int
+        val direction: Int
         val directionLabel: String
+        val source: String
         synchronized(gestureLock) {
             count = pendingTapCount
+            direction = lastDirection
             directionLabel = lastDirectionLabel
+            source = lastSource
             pendingTapCount = 0
             if (count > 0) {
-                cooldownUntilMs = SystemClock.elapsedRealtime() + POST_ACTION_COOLDOWN_MS
+                cooldownUntilMs = SystemClock.elapsedRealtime() + configStore.volumeCooldownMs
             }
         }
         if (count > 0) {
-            executeGesture(count, directionLabel)
+            executeGesture(count, direction, directionLabel, source)
         }
     }
 
@@ -61,6 +117,8 @@ class VolumeTriggerService : Service() {
         super.onCreate()
         configStore = ConfigStore(applicationContext)
         voiceAnnouncer = VoiceAnnouncer(applicationContext, configStore)
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        activeInstance = this
         isRunning = true
 
         createNotificationChannel()
@@ -73,8 +131,10 @@ class VolumeTriggerService : Service() {
         )
 
         acquireWakeLock()
+        requestAudioFocus()
         startSilentAudioLoop()
         startMediaSession()
+        registerVolumeObserverFallback()
 
         emitStatus(
             getString(R.string.status_service_active, configStore.selectedPrinterName),
@@ -99,7 +159,16 @@ class VolumeTriggerService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (activeInstance === this) activeInstance = null
         mainHandler.removeCallbacksAndMessages(null)
+
+        if (volumeReceiverRegistered) {
+            try {
+                unregisterReceiver(volumeChangeReceiver)
+            } catch (_: Exception) {
+            }
+            volumeReceiverRegistered = false
+        }
 
         try {
             voiceAnnouncer?.shutdown()
@@ -124,6 +193,12 @@ class VolumeTriggerService : Service() {
         audioTrack = null
 
         try {
+            audioFocusRequest?.let { req -> audioManager?.abandonAudioFocusRequest(req) }
+        } catch (_: Exception) {
+        }
+        audioFocusRequest = null
+
+        try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
@@ -143,6 +218,25 @@ class VolumeTriggerService : Service() {
         ).apply {
             setReferenceCounted(false)
             acquire(12 * 60 * 60 * 1000L)
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attrs)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener { /* silent session tolerates transient loss */ }
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        } catch (_: Exception) {
+            audioFocusRequest = null
         }
     }
 
@@ -203,17 +297,26 @@ class VolumeTriggerService : Service() {
             50
         ) {
             override fun onAdjustVolume(direction: Int) {
-                if (direction == 0) {
-                    return
-                }
-                handleVolumePress(direction)
+                if (direction == 0) return
+                handleVolumePress(direction, "MediaSession")
             }
         }
 
         val session = MediaSessionCompat(this, "VisualCorpImpresorasVolumeSession").apply {
             setSessionActivity(pendingOpenApp)
+            @Suppress("DEPRECATION")
+            setFlags(
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
+            setCallback(object : MediaSessionCompat.Callback() {})
             setPlaybackState(
                 PlaybackStateCompat.Builder()
+                    .setActions(
+                        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                            PlaybackStateCompat.ACTION_PLAY or
+                            PlaybackStateCompat.ACTION_PAUSE
+                    )
                     .setState(PlaybackStateCompat.STATE_PLAYING, 0L, 1.0f)
                     .build()
             )
@@ -223,62 +326,120 @@ class VolumeTriggerService : Service() {
         mediaSession = session
     }
 
-    private fun handleVolumePress(direction: Int) {
+    private fun registerVolumeObserverFallback() {
+        val am = audioManager ?: return
+        try {
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val currentVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            // Keep volume 1 step off edges so OEM volume-delta broadcasts always fire
+            if (maxVol >= 3) {
+                val safeVol = currentVol.coerceIn(1, maxVol - 1)
+                if (safeVol != currentVol) {
+                    ignoreVolumeChangeUntilMs = SystemClock.elapsedRealtime() + RESTORE_SUPPRESS_MS
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, safeVol, 0)
+                }
+                lastKnownStreamVolume = safeVol
+            } else {
+                lastKnownStreamVolume = currentVol
+            }
+            val filter = IntentFilter(ACTION_VOLUME_CHANGED)
+            ContextCompat.registerReceiver(
+                this,
+                volumeChangeReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            volumeReceiverRegistered = true
+        } catch (_: Exception) {
+            volumeReceiverRegistered = false
+        }
+    }
+
+    private fun handleVolumePress(direction: Int, source: String) {
+        val filter = configStore.volumeButtonFilter
+        if (!testModeEnabled) {
+            if (filter == "up" && direction < 0) return
+            if (filter == "down" && direction > 0) return
+        }
+
         val now = SystemClock.elapsedRealtime()
         var triggerEmergencyImmediately = false
         var label = "Volumen"
+        var currentCount = 0
+        val tapWindowMs = configStore.volumeTapWindowMs
+        val cooldownMs = configStore.volumeCooldownMs
 
         synchronized(gestureLock) {
-            if (now < cooldownUntilMs) {
+            // Cross-layer deduplication: ignore echoes from a different engine within 120ms
+            if (source != lastSource && now - lastRawPressMs < CROSS_LAYER_DEDUPE_MS) {
+                return
+            }
+            if (!testModeEnabled && now < cooldownUntilMs) {
                 return
             }
             if (now - lastRawPressMs < HARDWARE_DEBOUNCE_MS) {
                 return
             }
             lastRawPressMs = now
-            label = if (direction > 0) "Volumen +" else "Volumen -"
+            lastSource = source
+            lastDirection = direction
+            label = if (direction > 0) "Vol +" else "Vol -"
             lastDirectionLabel = label
             pendingTapCount += 1
+            currentCount = pendingTapCount
 
             mainHandler.removeCallbacks(resolveGestureRunnable)
             if (pendingTapCount >= 3) {
                 pendingTapCount = 0
-                cooldownUntilMs = now + POST_ACTION_COOLDOWN_MS
+                if (!testModeEnabled) {
+                    cooldownUntilMs = now + cooldownMs
+                }
                 triggerEmergencyImmediately = true
             } else {
-                mainHandler.postDelayed(resolveGestureRunnable, MULTI_TAP_WINDOW_MS)
+                mainHandler.postDelayed(resolveGestureRunnable, tapWindowMs)
             }
         }
 
+        if (testModeEnabled) {
+            onTestEvent?.invoke(direction, currentCount, source, false)
+        }
+
         if (triggerEmergencyImmediately) {
-            executeGesture(3, label)
+            executeGesture(3, direction, label, source)
         }
     }
 
-    private fun executeGesture(tapCount: Int, directionLabel: String) {
-        val targetId = configStore.selectedPrinterId
+    private fun executeGesture(tapCount: Int, direction: Int, directionLabel: String, source: String) {
         val gestureNumber = tapCount.coerceIn(1, 3)
+
+        if (testModeEnabled) {
+            if (configStore.volumeVibrateEnabled) vibratePattern(vibrationFor(gestureNumber))
+            onTestEvent?.invoke(direction, gestureNumber, source, true)
+            return
+        }
+
+        val targetId = configStore.selectedPrinterId
         val binding = configStore.volumeGestureBinding(gestureNumber)
-        val prefix = "[$directionLabel · ${gestureNumber}x]"
+        val prefix = "[$directionLabel · ${gestureNumber}x · $source]"
 
         if (binding.action == ConfigStore.DOUBLE_TAP_NONE) {
-            vibratePattern(vibrationFor(gestureNumber))
+            if (configStore.volumeVibrateEnabled) vibratePattern(vibrationFor(gestureNumber))
             emitStatus("$prefix Gesto desactivado en Ajustes.", running = true)
             return
         }
         if (targetId.isBlank() || targetId.equals(ConfigStore.ALL_PRINTERS_ID, ignoreCase = true)) {
-            vibratePattern(VibrationMode.SINGLE)
+            if (configStore.volumeVibrateEnabled) vibratePattern(VibrationMode.SINGLE)
             emitStatus("$prefix Selecciona una impresora específica en la app.", running = true)
             return
         }
         val target = configStore.selectedPrinter()
         if (target == null || target.printerId != targetId) {
-            vibratePattern(VibrationMode.SINGLE)
+            if (configStore.volumeVibrateEnabled) vibratePattern(VibrationMode.SINGLE)
             emitStatus("$prefix La impresora seleccionada no está disponible en esta sucursal.", running = true)
             return
         }
         if (target.branchId.isNotBlank() && target.branchId != configStore.branchId) {
-            vibratePattern(VibrationMode.SINGLE)
+            if (configStore.volumeVibrateEnabled) vibratePattern(VibrationMode.SINGLE)
             emitStatus("$prefix La sucursal de destino no coincide con la autorización del teléfono.", running = true)
             return
         }
@@ -334,8 +495,8 @@ class VolumeTriggerService : Service() {
             }
         }
 
-        vibratePattern(vibrationFor(gestureNumber))
-        emitStatus("$prefix $displayAction → ${target.printerName}…", running = true)
+        if (configStore.volumeVibrateEnabled) vibratePattern(vibrationFor(gestureNumber))
+        emitStatus("$prefix $displayAction → ${target.printerName}", running = true)
         voiceAnnouncer?.speakIfEnabled("$displayAction en ${target.printerName}")
         SupabaseBroadcaster.sendCommand(
             configStore = configStore,
@@ -350,7 +511,7 @@ class VolumeTriggerService : Service() {
             sequenceId = sequenceId,
             sequenceLabel = sequenceLabel
         ) { ok, _, detail ->
-            val msg = if (ok) "$prefix $displayAction enviado a ${target.printerName}." else "$prefix $detail"
+            val msg = if (ok) "$prefix $displayAction enviado a ${target.printerName}" else "$prefix $detail"
             emitStatus(msg, running = isRunning)
         }
     }
@@ -360,6 +521,7 @@ class VolumeTriggerService : Service() {
         3 -> VibrationMode.TRIPLE
         else -> VibrationMode.SINGLE
     }
+
     private enum class VibrationMode {
         SINGLE,
         DOUBLE,
@@ -456,8 +618,12 @@ class VolumeTriggerService : Service() {
         private const val CHANNEL_ID = "letop_volume_trigger_channel"
         private const val NOTIFICATION_ID = 4102
         private const val HARDWARE_DEBOUNCE_MS = 90L
-        private const val MULTI_TAP_WINDOW_MS = 420L
-        private const val POST_ACTION_COOLDOWN_MS = 550L
+        private const val CROSS_LAYER_DEDUPE_MS = 120L
+        private const val RESTORE_SUPPRESS_MS = 220L
+        private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+        private const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
         private const val ACTION_STOP = "com.visualcorp.letopremote.ACTION_STOP_SERVICE"
         const val ACTION_REFRESH_NOTIFICATION = "com.visualcorp.letopremote.ACTION_REFRESH_NOTIFICATION"
 
@@ -468,5 +634,20 @@ class VolumeTriggerService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        var testModeEnabled: Boolean = false
+
+        @Volatile
+        var onTestEvent: ((direction: Int, tapCount: Int, source: String, resolved: Boolean) -> Unit)? = null
+
+        @Volatile
+        private var activeInstance: VolumeTriggerService? = null
+
+        fun dispatchExternalPress(direction: Int, source: String): Boolean {
+            val instance = activeInstance ?: return false
+            instance.handleVolumePress(direction, source)
+            return true
+        }
     }
 }

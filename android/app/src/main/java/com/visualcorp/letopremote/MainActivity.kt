@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -37,6 +38,7 @@ import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -277,6 +279,27 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnSingleTapAction: MaterialButton
     private lateinit var btnDoubleTapAction: MaterialButton
     private lateinit var btnTripleTapAction: MaterialButton
+    private lateinit var tvVolumeQuickSummary: TextView
+    private lateinit var btnOpenVolumeSettings: MaterialButton
+    private lateinit var btnToggleVolumeTest: MaterialButton
+    private lateinit var tvKeycapVolUp: TextView
+    private lateinit var tvKeycapVolDown: TextView
+    private lateinit var tvVolumeTestReadout: TextView
+    private lateinit var btnVolFilterBoth: MaterialButton
+    private lateinit var btnVolFilterUp: MaterialButton
+    private lateinit var btnVolFilterDown: MaterialButton
+    private lateinit var btnTapFast: MaterialButton
+    private lateinit var btnTapNormal: MaterialButton
+    private lateinit var btnTapComfort: MaterialButton
+    private lateinit var btnCooldownFast: MaterialButton
+    private lateinit var btnCooldownSafe: MaterialButton
+    private lateinit var btnCooldownPocket: MaterialButton
+    private lateinit var switchVolumeVibrate: SwitchMaterial
+    private lateinit var tvBatteryOptStatus: TextView
+    private lateinit var btnOpenBatterySettings: MaterialButton
+    private var localTestTapCount = 0
+    private var localTestLastMs = 0L
+    private val localTestResolveRunnable = Runnable { localTestTapCount = 0 }
     private lateinit var btnGoogleSignIn: MaterialButton
     private lateinit var btnSignOut: MaterialButton
     private lateinit var etSetupPayload: EditText
@@ -444,6 +467,22 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         if (configStore.isPaired()) {
             mainHandler.post(artPollRunnable)
         }
+        refreshBatteryOptStatus()
+        VolumeTriggerService.onTestEvent = { direction, tapCount, source, resolved ->
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed) {
+                    renderVolumeTestFeedback(direction, tapCount, source, resolved)
+                }
+            }
+        }
+    }
+
+    override fun onPause() {
+        if (VolumeTriggerService.testModeEnabled) {
+            VolumeTriggerService.testModeEnabled = false
+            refreshVolumeTestButtonUi()
+        }
+        super.onPause()
     }
 
     override fun onStop() {
@@ -458,6 +497,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     override fun onDestroy() {
+        VolumeTriggerService.testModeEnabled = false
+        VolumeTriggerService.onTestEvent = null
         LiveLocationState.listener = null
         unregisterNetworkCallback()
         mainHandler.removeCallbacksAndMessages(null)
@@ -631,6 +672,27 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnSingleTapAction = findViewById(R.id.btnSingleTapAction)
         btnDoubleTapAction = findViewById(R.id.btnDoubleTapAction)
         btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
+        tvVolumeQuickSummary = findViewById(R.id.tvVolumeQuickSummary)
+        btnOpenVolumeSettings = findViewById(R.id.btnOpenVolumeSettings)
+        btnToggleVolumeTest = findViewById(R.id.btnToggleVolumeTest)
+        tvKeycapVolUp = findViewById(R.id.tvKeycapVolUp)
+        tvKeycapVolDown = findViewById(R.id.tvKeycapVolDown)
+        tvVolumeTestReadout = findViewById(R.id.tvVolumeTestReadout)
+        btnVolFilterBoth = findViewById(R.id.btnVolFilterBoth)
+        btnVolFilterUp = findViewById(R.id.btnVolFilterUp)
+        btnVolFilterDown = findViewById(R.id.btnVolFilterDown)
+        btnTapFast = findViewById(R.id.btnTapFast)
+        btnTapNormal = findViewById(R.id.btnTapNormal)
+        btnTapComfort = findViewById(R.id.btnTapComfort)
+        btnCooldownFast = findViewById(R.id.btnCooldownFast)
+        btnCooldownSafe = findViewById(R.id.btnCooldownSafe)
+        btnCooldownPocket = findViewById(R.id.btnCooldownPocket)
+        switchVolumeVibrate = findViewById(R.id.switchVolumeVibrate)
+        tvBatteryOptStatus = findViewById(R.id.tvBatteryOptStatus)
+        btnOpenBatterySettings = findViewById(R.id.btnOpenBatterySettings)
+        switchVolumeVibrate.isChecked = configStore.volumeVibrateEnabled
+        refreshVolumeCustomizationUi()
+        refreshBatteryOptStatus()
         btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn)
         btnSignOut = findViewById(R.id.btnSignOut)
         etSetupPayload = findViewById(R.id.etSetupPayload)
@@ -938,6 +1000,63 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnSingleTapAction.setOnClickListener { showVolumeGesturePickerDialog(1) }
         btnDoubleTapAction.setOnClickListener { showVolumeGesturePickerDialog(2) }
         btnTripleTapAction.setOnClickListener { showVolumeGesturePickerDialog(3) }
+
+        btnOpenVolumeSettings.setOnClickListener {
+            selectTab(MainTab.AJUSTES)
+        }
+        btnToggleVolumeTest.setOnClickListener {
+            val next = !VolumeTriggerService.testModeEnabled
+            VolumeTriggerService.testModeEnabled = next
+            localTestTapCount = 0
+            refreshVolumeTestButtonUi()
+            tvVolumeTestReadout.text = if (next) {
+                "Activo: pulsa VOL + o VOL - ahora"
+            } else {
+                "Toca Probar y pulsa volumen"
+            }
+        }
+        btnVolFilterBoth.setOnClickListener {
+            configStore.volumeButtonFilter = "both"
+            refreshVolumeCustomizationUi()
+        }
+        btnVolFilterUp.setOnClickListener {
+            configStore.volumeButtonFilter = "up"
+            refreshVolumeCustomizationUi()
+        }
+        btnVolFilterDown.setOnClickListener {
+            configStore.volumeButtonFilter = "down"
+            refreshVolumeCustomizationUi()
+        }
+        btnTapFast.setOnClickListener {
+            configStore.volumeTapWindowMs = 320L
+            refreshVolumeCustomizationUi()
+        }
+        btnTapNormal.setOnClickListener {
+            configStore.volumeTapWindowMs = 420L
+            refreshVolumeCustomizationUi()
+        }
+        btnTapComfort.setOnClickListener {
+            configStore.volumeTapWindowMs = 600L
+            refreshVolumeCustomizationUi()
+        }
+        btnCooldownFast.setOnClickListener {
+            configStore.volumeCooldownMs = 550L
+            refreshVolumeCustomizationUi()
+        }
+        btnCooldownSafe.setOnClickListener {
+            configStore.volumeCooldownMs = 1200L
+            refreshVolumeCustomizationUi()
+        }
+        btnCooldownPocket.setOnClickListener {
+            configStore.volumeCooldownMs = 2000L
+            refreshVolumeCustomizationUi()
+        }
+        switchVolumeVibrate.setOnCheckedChangeListener { _, isChecked ->
+            configStore.volumeVibrateEnabled = isChecked
+        }
+        btnOpenBatterySettings.setOnClickListener {
+            openBatteryOptimizationSettings()
+        }
 
         btnGoogleSignIn.setOnClickListener { startGoogleSignIn() }
         btnMandoGoogleSignIn.setOnClickListener { startGoogleSignIn() }
@@ -1365,10 +1484,140 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             .show()
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if ((code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) &&
+            (VolumeTriggerService.isRunning || VolumeTriggerService.testModeEnabled)
+        ) {
+            val direction = if (code == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
+            val filter = configStore.volumeButtonFilter
+            val allowed = VolumeTriggerService.testModeEnabled || filter == "both" ||
+                (filter == "up" && direction > 0) ||
+                (filter == "down" && direction < 0)
+            if (!allowed) return super.dispatchKeyEvent(event)
+
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val handledByService = VolumeTriggerService.dispatchExternalPress(direction, "KeyEvent")
+                if (!handledByService && VolumeTriggerService.testModeEnabled) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - localTestLastMs > configStore.volumeTapWindowMs) localTestTapCount = 0
+                    localTestLastMs = now
+                    localTestTapCount = (localTestTapCount + 1).coerceAtMost(3)
+                    mainHandler.removeCallbacks(localTestResolveRunnable)
+                    mainHandler.postDelayed(localTestResolveRunnable, configStore.volumeTapWindowMs)
+                    renderVolumeTestFeedback(direction, localTestTapCount, "KeyEvent", localTestTapCount >= 3)
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun refreshVolumeTestButtonUi() {
+        val active = VolumeTriggerService.testModeEnabled
+        btnToggleVolumeTest.text = if (active) "Detener" else "Probar"
+        btnToggleVolumeTest.backgroundTintList = ColorStateList.valueOf(
+            if (active) ContextCompat.getColor(this, R.color.brand_blue) else Color.TRANSPARENT
+        )
+        btnToggleVolumeTest.setTextColor(
+            if (active) Color.WHITE else ContextCompat.getColor(this, R.color.text_primary)
+        )
+    }
+
+    private fun renderVolumeTestFeedback(direction: Int, tapCount: Int, source: String, resolved: Boolean) {
+        val cap = if (direction > 0) tvKeycapVolUp else tvKeycapVolDown
+        val label = if (direction > 0) "VOL +" else "VOL -"
+        cap.setBackgroundResource(R.drawable.bg_keycap_active)
+        cap.setTextColor(Color.WHITE)
+        cap.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                cap.setBackgroundResource(R.drawable.bg_keycap)
+                cap.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            }
+        }, 320L)
+        val suffix = if (resolved) " OK" else ""
+        tvVolumeTestReadout.text = "$label · ${tapCount}x$suffix ($source)"
+    }
+
+    private fun refreshVolumeCustomizationUi() {
+        if (!::btnVolFilterBoth.isInitialized) return
+        val filter = configStore.volumeButtonFilter
+        val windowMs = configStore.volumeTapWindowMs
+        val cooldownMs = configStore.volumeCooldownMs
+        val activeBg = ContextCompat.getColor(this, R.color.brand_blue)
+        val inactiveFg = ContextCompat.getColor(this, R.color.text_secondary)
+        val pairs = listOf(
+            btnVolFilterBoth to (filter == "both"),
+            btnVolFilterUp to (filter == "up"),
+            btnVolFilterDown to (filter == "down"),
+            btnTapFast to (windowMs <= 360L),
+            btnTapNormal to (windowMs in 361L..500L),
+            btnTapComfort to (windowMs > 500L),
+            btnCooldownFast to (cooldownMs <= 800L),
+            btnCooldownSafe to (cooldownMs in 801L..1600L),
+            btnCooldownPocket to (cooldownMs > 1600L)
+        )
+        for ((btn, active) in pairs) {
+            btn.backgroundTintList = ColorStateList.valueOf(if (active) activeBg else Color.TRANSPARENT)
+            btn.setTextColor(if (active) Color.WHITE else inactiveFg)
+        }
+        refreshGestureButtonLabels()
+    }
+
+    private fun refreshBatteryOptStatus() {
+        if (!::tvBatteryOptStatus.isInitialized) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val unrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        if (unrestricted) {
+            tvBatteryOptStatus.text = "Segundo plano libre (recomendado)"
+            tvBatteryOptStatus.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            btnOpenBatterySettings.text = "Listo"
+        } else {
+            tvBatteryOptStatus.text = "Restringido por batería — puede cerrarse"
+            tvBatteryOptStatus.setTextColor(ContextCompat.getColor(this, R.color.pill_amber_text))
+            btnOpenBatterySettings.text = "Ajustar"
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val appIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(appIntent)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun refreshGestureButtonLabels() {
         btnSingleTapAction.text = volumeGestureLabel(1)
         btnDoubleTapAction.text = volumeGestureLabel(2)
         btnTripleTapAction.text = volumeGestureLabel(3)
+        if (::tvVolumeQuickSummary.isInitialized) {
+            val btnTxt = when (configStore.volumeButtonFilter) {
+                "up" -> "Vol +"
+                "down" -> "Vol -"
+                else -> "Vol ±"
+            }
+            tvVolumeQuickSummary.text = "1x ${shortGestureAction(1)} · 2x ${shortGestureAction(2)} · $btnTxt"
+        }
+    }
+
+    private fun shortGestureAction(taps: Int): String {
+        return when (configStore.volumeGestureBinding(taps).action) {
+            ConfigStore.ACTION_PAUSE_RESUME -> "Pausa"
+            ConfigStore.ACTION_PLAY -> "Play"
+            ConfigStore.ACTION_CANCEL -> "Cancelar"
+            ConfigStore.ACTION_CAPTURE_SCREENSHOT -> "Captura"
+            ConfigStore.DOUBLE_TAP_FIRST_MACRO, ConfigStore.DOUBLE_TAP_CUSTOM_MACRO -> "Macro"
+            ConfigStore.DOUBLE_TAP_SEQUENCE -> "Rutina"
+            else -> "Off"
+        }
     }
 
     private fun volumeGestureLabel(taps: Int): String {
@@ -1385,7 +1634,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             ConfigStore.DOUBLE_TAP_NONE -> "Desactivado"
             else -> "Acción no disponible"
         }
-        return "${taps}x: $actionLabel ▾"
+        return actionLabel
     }
 
     override fun onConnectionStateChanged(state: RealtimeConnectionState, detail: String) {

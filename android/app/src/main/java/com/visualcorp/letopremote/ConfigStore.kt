@@ -674,7 +674,39 @@ class ConfigStore(context: Context) {
         private const val KEY_LAST_NOTIFIED_NOTIF_IDS = "last_notified_notif_ids"
         private const val KEY_LAST_SLA_ALERTED_IDS = "last_sla_alerted_ids"
         private const val KEY_LIVE_ROUTE_LABEL = "live_route_label"
+        private const val KEY_VOLUME_BUTTON_FILTER = "volume_button_filter"
+        private const val KEY_VOLUME_TAP_WINDOW_MS = "volume_tap_window_ms"
+        private const val KEY_VOLUME_COOLDOWN_MS = "volume_cooldown_ms"
+        private const val KEY_VOLUME_VIBRATE_ENABLED = "volume_vibrate_enabled"
     }
+
+    var volumeButtonFilter: String
+        get() = prefs.getString(KEY_VOLUME_BUTTON_FILTER, "both").orEmpty().ifBlank { "both" }
+        set(value) {
+            val clean = when (value) {
+                "up", "down", "both" -> value
+                else -> "both"
+            }
+            prefs.edit().putString(KEY_VOLUME_BUTTON_FILTER, clean).apply()
+        }
+
+    var volumeTapWindowMs: Long
+        get() = prefs.getLong(KEY_VOLUME_TAP_WINDOW_MS, 420L).coerceIn(260L, 900L)
+        set(value) {
+            prefs.edit().putLong(KEY_VOLUME_TAP_WINDOW_MS, value.coerceIn(260L, 900L)).apply()
+        }
+
+    var volumeCooldownMs: Long
+        get() = prefs.getLong(KEY_VOLUME_COOLDOWN_MS, 550L).coerceIn(300L, 4000L)
+        set(value) {
+            prefs.edit().putLong(KEY_VOLUME_COOLDOWN_MS, value.coerceIn(300L, 4000L)).apply()
+        }
+
+    var volumeVibrateEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOLUME_VIBRATE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_VOLUME_VIBRATE_ENABLED, value).apply()
+        }
 
     var themeMode: String
         get() = prefs.getString(KEY_THEME_MODE, "dark").orEmpty().ifBlank { "dark" }
