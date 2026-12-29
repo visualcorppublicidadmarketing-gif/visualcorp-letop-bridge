@@ -2748,6 +2748,15 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp" />
 
+                    <TextView
+                        android:id="@+id/tvUpdateStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Actualizaciones automáticas activas"
+                        android:textColor="@color/brand_cyan_soft"
+                        android:textSize="12sp" />
+
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switchAutoUpdate"
                         android:layout_width="match_parent"

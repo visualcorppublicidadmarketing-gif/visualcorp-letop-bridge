@@ -24,6 +24,12 @@ data class UpdateInfo(
 
 object AppUpdater {
 
+    private const val REPO_WEB_LATEST_URL =
+        "https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases/latest"
+    private const val LATEST_YML_URL =
+        "https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases/latest/download/latest.yml"
+    private const val RELEASE_DOWNLOAD_BASE =
+        "https://github.com/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases/download"
     private const val LATEST_RELEASE_API =
         "https://api.github.com/repos/visualcorppublicidadmarketing-gif/visualcorp-letop-bridge/releases/latest"
     private const val PREFERRED_APK_NAME = "visualcorp-letop-remote.apk"
@@ -126,6 +132,34 @@ object AppUpdater {
     fun checkForUpdateSync(context: Context): Pair<UpdateInfo?, String?> {
         val appContext = context.applicationContext
         val installed = getInstalledVersion(appContext)
+
+        // Nivel 1: Redirección web de GitHub Releases (sin límite de API 60/h)
+        checkLatestViaWebRedirect(installed)?.let { (ver, apkUrl) ->
+            return if (isNewerVersion(ver, installed)) {
+                UpdateInfo(
+                    latestVersion = ver,
+                    downloadUrl = apkUrl,
+                    releaseNotes = "Nueva versión disponible de Visual Corp Control (v$ver)."
+                ) to null
+            } else {
+                null to null
+            }
+        }
+
+        // Nivel 2: latest.yml publicado en Releases (sin límite de API 60/h)
+        checkLatestViaLatestYml(installed)?.let { (ver, apkUrl) ->
+            return if (isNewerVersion(ver, installed)) {
+                UpdateInfo(
+                    latestVersion = ver,
+                    downloadUrl = apkUrl,
+                    releaseNotes = "Nueva versión disponible de Visual Corp Control (v$ver)."
+                ) to null
+            } else {
+                null to null
+            }
+        }
+
+        // Nivel 3: GitHub REST API (último respaldo)
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
@@ -188,6 +222,57 @@ object AppUpdater {
             null to "Error al buscar actualizaciones: ${ex.message ?: ex.javaClass.simpleName}"
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun checkLatestViaWebRedirect(installed: String): Pair<String, String>? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(REPO_WEB_LATEST_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = false
+                connectTimeout = 7000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", "VisualCorpControl/$installed")
+            }
+            val code = conn.responseCode
+            if (code !in 300..399) return null
+            val location = conn.getHeaderField("Location").orEmpty().trim()
+            val marker = "/releases/tag/"
+            val idx = location.indexOf(marker)
+            if (idx < 0) return null
+            val tag = location.substring(idx + marker.length).substringBefore('?').substringBefore('#').trim()
+            val cleanVer = tag.removePrefix("v").removePrefix("V")
+            if (cleanVer.isBlank() || !cleanVer.any { it.isDigit() }) return null
+            val apkUrl = "$RELEASE_DOWNLOAD_BASE/$tag/$PREFERRED_APK_NAME"
+            cleanVer to apkUrl
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun checkLatestViaLatestYml(installed: String): Pair<String, String>? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = openFollowingRedirects(LATEST_YML_URL, 5)
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val line = text.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("version:") }
+                ?: return null
+            val cleanVer = line.removePrefix("version:").trim().trim('\'', '"').removePrefix("v").removePrefix("V")
+            if (cleanVer.isBlank() || !cleanVer.any { it.isDigit() }) return null
+            val tag = if (cleanVer.startsWith("v")) cleanVer else "v$cleanVer"
+            val apkUrl = "$RELEASE_DOWNLOAD_BASE/$tag/$PREFERRED_APK_NAME"
+            cleanVer to apkUrl
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -348,9 +433,9 @@ object AppUpdater {
         var redirects = 0
         while (true) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 connectTimeout = 15000
-                readTimeout = 20000
+                readTimeout = 25000
                 setRequestProperty("User-Agent", "VisualCorpControlUpdater")
             }
             val status = conn.responseCode

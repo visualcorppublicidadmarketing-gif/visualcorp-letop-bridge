@@ -320,6 +320,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var etWebUrl: EditText
     private lateinit var btnOpenWeb: MaterialButton
     private lateinit var tvAppVersion: TextView
+    private lateinit var tvUpdateStatus: TextView
     private lateinit var bannerAppUpdate: LinearLayout
     private lateinit var tvBannerUpdateText: TextView
     private lateinit var btnBannerInstallNow: MaterialButton
@@ -738,6 +739,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         etWebUrl = findViewById(R.id.etWebUrl)
         btnOpenWeb = findViewById(R.id.btnOpenWeb)
         tvAppVersion = findViewById(R.id.tvAppVersion)
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         bannerAppUpdate = findViewById(R.id.bannerAppUpdate)
         tvBannerUpdateText = findViewById(R.id.tvBannerUpdateText)
         btnBannerInstallNow = findViewById(R.id.btnBannerInstallNow)
@@ -3105,9 +3107,19 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         bannerAppUpdate.visibility = View.VISIBLE
     }
 
+    private fun setUpdateFeedback(text: String, showSnackbar: Boolean = false) {
+        setStatus(text)
+        if (::tvUpdateStatus.isInitialized) {
+            tvUpdateStatus.text = text
+        }
+        if (showSnackbar && ::bottomNavBar.isInitialized) {
+            Snackbar.make(bottomNavBar, text, Snackbar.LENGTH_SHORT).show()
+        }
+    }
+
     private fun checkForUpdates(silent: Boolean) {
         if (!silent) {
-            setStatus("Buscando actualizaciones en GitHub Releases…")
+            setUpdateFeedback("Buscando actualizaciones…")
         }
         btnCheckUpdate.isEnabled = false
         AppUpdater.checkForUpdate(this) { info, error ->
@@ -3127,27 +3139,32 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                         tvBannerUpdateText.text = "v${info.latestVersion} lista para instalar"
                         bannerAppUpdate.visibility = View.VISIBLE
                     }
-                    setStatus("v${info.latestVersion} lista para instalar en 1 toque.")
+                    setUpdateFeedback("v${info.latestVersion} lista para instalar en 1 toque.", showSnackbar = !silent)
                 } else if (configStore.autoUpdateEnabled) {
-                    setStatus("Descargando v${info.latestVersion} en segundo plano…")
+                    setUpdateFeedback("Descargando v${info.latestVersion} en segundo plano…", showSnackbar = !silent)
                     AppUpdater.downloadApkSilentlyAsync(this, info) { file ->
-                        if (isFinishing || isDestroyed || file == null) return@downloadApkSilentlyAsync
-                        btnInstallUpdate.text = "Instalar v${info.latestVersion} (lista)"
-                        if (bannerDismissedVersion != info.latestVersion) {
-                            tvBannerUpdateText.text = "v${info.latestVersion} lista para instalar"
-                            bannerAppUpdate.visibility = View.VISIBLE
+                        if (isFinishing || isDestroyed) return@downloadApkSilentlyAsync
+                        if (file != null) {
+                            btnInstallUpdate.text = "Instalar v${info.latestVersion} (lista)"
+                            if (bannerDismissedVersion != info.latestVersion) {
+                                tvBannerUpdateText.text = "v${info.latestVersion} lista para instalar"
+                                bannerAppUpdate.visibility = View.VISIBLE
+                            }
+                            setUpdateFeedback("v${info.latestVersion} descargada y verificada. Toca Actualizar.")
+                        } else {
+                            setUpdateFeedback("v${info.latestVersion} disponible. Toca Descargar e instalar.")
                         }
-                        setStatus("v${info.latestVersion} descargada y verificada. Toca Actualizar.")
                     }
                 } else {
-                    setStatus("Nueva versión disponible: v${info.latestVersion}. Ve a Ajustes para instalar.")
+                    setUpdateFeedback("Nueva versión disponible: v${info.latestVersion}.", showSnackbar = !silent)
                 }
             } else {
                 availableUpdate = null
                 btnInstallUpdate.visibility = View.GONE
                 bannerAppUpdate.visibility = View.GONE
                 if (!silent) {
-                    setStatus(error ?: "Ya tienes la última versión instalada (v${AppUpdater.getInstalledVersion(this)}).")
+                    val msg = error ?: "Ya tienes la última versión instalada (v${AppUpdater.getInstalledVersion(this)})."
+                    setUpdateFeedback(msg, showSnackbar = true)
                 }
             }
         }
@@ -3206,7 +3223,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnCheckUpdate.isEnabled = false
         progressUpdate.visibility = View.VISIBLE
         progressUpdate.progress = 0
-        setStatus("Descargando v${update.latestVersion} (0%)…")
+        setUpdateFeedback("Descargando v${update.latestVersion} (0%)…")
 
         AppUpdater.downloadAndInstall(
             context = this,
@@ -3215,7 +3232,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             onProgress = { pct ->
                 if (isFinishing || isDestroyed) return@downloadAndInstall
                 progressUpdate.progress = pct
-                setStatus(
+                setUpdateFeedback(
                     if (pct < 100) {
                         "Descargando actualización v${update.latestVersion} ($pct%)…"
                     } else {
@@ -3235,7 +3252,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 btnInstallUpdate.isEnabled = true
                 btnCheckUpdate.isEnabled = true
                 progressUpdate.visibility = View.GONE
-                setStatus(err)
+                setUpdateFeedback(err, showSnackbar = true)
             }
         )
     }
