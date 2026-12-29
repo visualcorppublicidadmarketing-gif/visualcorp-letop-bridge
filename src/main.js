@@ -131,6 +131,7 @@ const {
   scanArtQueueRoot,
   ArtStabilityTracker,
   computeArtFileKey,
+  detectNewPendingArtsForPrinter,
   purgeOldDailyCache,
   generateWebpThumbnail,
   autoDetectArtQueueDir,
@@ -888,6 +889,9 @@ const DEFAULT_CONFIG = {
   pcUsageRole: 'general',
   ripModuleEnabled: false,
   pcUsageNotes: '',
+  notifyNewPrintArts: null,
+  artCacheMaxMb: 80,
+  artCacheRetentionDays: 30,
   autoSwitchProfile: false,
   loadedRoll: {
     mediaName: '',
@@ -1363,6 +1367,7 @@ module.exports = {
   scanArtQueueRoot,
   ArtStabilityTracker,
   computeArtFileKey,
+  detectNewPendingArtsForPrinter,
   purgeOldDailyCache,
   generateWebpThumbnail,
   MODULE_CATALOG,
@@ -1374,6 +1379,9 @@ function bootstrap() {
   let tray = null;
   let trayIcon = null;
   let designerWidgetController = null;
+  let knownPendingArtKeys = new Set();
+  let knownPendingInitialized = false;
+  let lastNewPrintNotifyAt = 0;
   let isQuitting = false;
 
   let config = structuredCloneSafe(DEFAULT_CONFIG);
@@ -10859,6 +10867,20 @@ function bootstrap() {
             partial.pcUsageNotes !== undefined ? String(partial.pcUsageNotes || '').trim().slice(0, 500) : config.pcUsageNotes,
           autoSwitchProfile:
             partial.autoSwitchProfile !== undefined ? Boolean(partial.autoSwitchProfile) : config.autoSwitchProfile,
+          notifyNewPrintArts:
+            partial.notifyNewPrintArts === null
+              ? null
+              : partial.notifyNewPrintArts !== undefined
+                ? Boolean(partial.notifyNewPrintArts)
+                : config.notifyNewPrintArts,
+          artCacheMaxMb:
+            partial.artCacheMaxMb !== undefined
+              ? Math.max(20, Math.min(500, Math.round(Number(partial.artCacheMaxMb) || 80)))
+              : config.artCacheMaxMb,
+          artCacheRetentionDays:
+            partial.artCacheRetentionDays !== undefined
+              ? Math.max(7, Math.min(180, Math.round(Number(partial.artCacheRetentionDays) || 30)))
+              : config.artCacheRetentionDays,
           artQueueEnabled:
             partial.artQueueEnabled !== undefined ? Boolean(partial.artQueueEnabled) : config.artQueueEnabled,
           artQueueWorkerEnabled:
@@ -14357,11 +14379,19 @@ function bootstrap() {
     ipcMain.handle('bridge:art-cache-inspect', async () => {
       try {
         const activeKeys = artQueueService?.getActiveFileKeys ? artQueueService.getActiveFileKeys() : new Set();
-        return await inspectThumbCache({
+        const stats = await inspectThumbCache({
           cacheRootDir: getArtCacheRootDir(),
           activeFileKeys: activeKeys,
           maxAgeDays: 3,
         });
+        const summaries = artQueueService?.getVaultSummaries ? artQueueService.getVaultSummaries() : {};
+        return {
+          ...stats,
+          maxBudgetMb: Math.max(20, Math.min(500, Math.round(Number(config.artCacheMaxMb) || 80))),
+          retentionDays: Math.max(7, Math.min(180, Math.round(Number(config.artCacheRetentionDays) || 30))),
+          summaryDaysCount: Object.keys(summaries || {}).length,
+          snapshotItemCount: activeKeys.size,
+        };
       } catch (error) {
         return { ok: false, message: error.message };
       }
@@ -17466,9 +17496,61 @@ function bootstrap() {
       cacheRootDir: path.join(app.getPath('userData'), 'art-cache'),
       appendLog,
       onQueueUpdated: (snap) => {
+        const enriched = typeof enrichSnapshotWithPrnMatches === 'function' ? enrichSnapshotWithPrnMatches(snap) : snap;
         if (mainWindow && !mainWindow.isDestroyed()) {
-          const enriched = typeof enrichSnapshotWithPrnMatches === 'function' ? enrichSnapshotWithPrnMatches(snap) : snap;
           mainWindow.webContents.send('bridge:art-queue-updated', enriched);
+        }
+        try {
+          designerWidgetController?.notifyReturnedArtsChanged?.();
+        } catch {
+          // Non-fatal widget notification
+        }
+        const detection = detectNewPendingArtsForPrinter({
+          previousKeys: knownPendingArtKeys,
+          items: enriched?.items || [],
+          initialized: knownPendingInitialized,
+        });
+        knownPendingArtKeys = detection.nextKeys;
+        knownPendingInitialized = detection.initialized;
+        const shouldNotifyPrinter = config.notifyNewPrintArts === true
+          || (config.notifyNewPrintArts === null && isPrinterStationRole(sanitizeUsageRole(config.pcUsageRole)));
+        if (shouldNotifyPrinter && detection.newItems.length > 0 && Date.now() - lastNewPrintNotifyAt >= 12000) {
+          lastNewPrintNotifyAt = Date.now();
+          const summaryList = detection.newItems.slice(0, 5).map((it) => ({
+            fileKey: it.fileKey || '',
+            jobTitle: it.jobTitle || it.fileName || 'Nuevo arte',
+            materialCode: it.materialCode || '',
+            totalSqm: it.totalSqm || null,
+          }));
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('bridge:new-print-arts-alert', {
+              count: detection.newItems.length,
+              items: summaryList,
+            });
+          }
+          if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+            try {
+              const first = summaryList[0];
+              const title = detection.newItems.length === 1
+                ? '🖨 Nuevo arte por imprimir'
+                : `🖨 ${detection.newItems.length} nuevos artes por imprimir`;
+              const body = detection.newItems.length === 1
+                ? [first.jobTitle, first.materialCode, first.totalSqm ? `${first.totalSqm} m²` : ''].filter(Boolean).join(' · ')
+                : summaryList.slice(0, 3).map((x) => x.jobTitle).join(', ');
+              const toast = new Notification({ title, body, silent: false });
+              toast.on('click', () => {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                  if (mainWindow.isMinimized()) mainWindow.restore();
+                  mainWindow.show();
+                  mainWindow.focus();
+                  mainWindow.webContents.send('bridge:focus-art-queue', { fileKey: first.fileKey });
+                }
+              });
+              toast.show();
+            } catch {
+              // Ignore native Windows notification errors
+            }
+          }
         }
       },
       onArtNotifications: (notifications = []) => {
@@ -17565,6 +17647,26 @@ function bootstrap() {
       getSupabaseClient: () => supabaseClient,
       getOrganizationId: () => config.organizationId,
       isAdminUser: () => isSuperadminEmail(config.googleEmail) || ['owner', 'admin', 'manager'].includes(String(config.userRole || '').toLowerCase()),
+      getArtQueueSnapshot: async () => (artQueueService?.getSnapshot ? artQueueService.getSnapshot() : { items: [] }),
+      updateArtReview: async (payload) => (artQueueService?.updateArtReview ? artQueueService.updateArtReview(payload) : { ok: false, message: 'Cola de Artes no disponible.' }),
+      openArtFile: async (payload) => {
+        const base = String(config.artQueueDirPath || '').trim();
+        const fileName = String(payload?.fileName || '').trim();
+        const sub = String(payload?.printedFolder || '').trim();
+        if (!base || !fileName) return { ok: false, message: 'Archivo no disponible en esta PC.' };
+        const fullPath = sub ? path.join(base, sub, fileName) : path.join(base, fileName);
+        shell.showItemInFolder(fullPath);
+        return { ok: true, fullPath };
+      },
+      focusMainArtQueue: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+          mainWindow.webContents.send('bridge:focus-art-queue', {});
+        }
+        return { ok: true };
+      },
       openExternal: (url) => {
         try {
           void shell.openExternal(url);
@@ -17609,6 +17711,18 @@ function bootstrap() {
     ));
     ipcMain.handle('widget:open-sheet', async (_event, jobId) => (
       designerWidgetController ? designerWidgetController.openJobSheet(jobId) : { ok: false }
+    ));
+    ipcMain.handle('widget:list-returned-arts', async () => (
+      designerWidgetController ? designerWidgetController.listReturnedArts() : { ok: false, items: [] }
+    ));
+    ipcMain.handle('widget:mark-art-fixed', async (_event, payload) => (
+      designerWidgetController ? designerWidgetController.markArtFixed(payload || {}) : { ok: false }
+    ));
+    ipcMain.handle('widget:open-art-location', async (_event, payload) => (
+      designerWidgetController ? designerWidgetController.openArtLocation(payload || {}) : { ok: false }
+    ));
+    ipcMain.handle('widget:focus-art-queue', async () => (
+      designerWidgetController ? designerWidgetController.focusArtQueue() : { ok: false }
     ));
     designerWidgetController.init();
     createWindow();

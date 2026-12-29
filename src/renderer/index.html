@@ -51,7 +51,7 @@
           <div class="brand-sub-row">
             <span id="sidebarPrinterName" class="brand-sub">Control</span>
             <button id="editPcIdentityBtn" type="button" class="sidebar-edit-pc-btn" title="Cambiar nombre de PC y operador" aria-label="Cambiar nombre de PC y operador">✎</button>
-            <span id="versionPill" class="pill pill-mono">v2.53.0</span>
+            <span id="versionPill" class="pill pill-mono">v2.54.0</span>
           </div>
           <div id="sidebarAssignedPersonBadge" class="sidebar-person-chip hidden" role="status"></div>
           <button id="openCommandPaletteBtn" type="button" class="sidebar-cmdk-btn" title="Abrir Paleta de Comandos Rápidos (Ctrl+K)">
@@ -3851,12 +3851,74 @@
             </details>
           </div>
 
+          <!-- Salud del Espacio (Bóveda WebP Offline) y Notificaciones de Impresión -->
+          <div id="settingsStorageHealthCard" class="glass-card" data-settings-section="system">
+            <div class="card-head">
+              <div>
+                <h2>Salud del Espacio (Bóveda WebP) y Notificaciones</h2>
+                <p id="storageHealthSummaryText" class="card-desc">Midiendo uso local de miniaturas WebP e historial offline…</p>
+              </div>
+              <div class="header-actions export-toolbar-group">
+                <button id="settingsStorageRefreshBtn" type="button" class="btn btn-ghost btn-sm">Medir ahora</button>
+                <button id="settingsStorageCleanBtn" type="button" class="btn btn-danger-outline btn-sm">Depurar caché antiguo</button>
+              </div>
+            </div>
+            <div class="storage-health-bar-track" aria-hidden="true">
+              <div id="storageHealthBarFill" class="storage-health-bar-fill" style="width: 0%;"></div>
+            </div>
+            <div class="storage-health-grid">
+              <div class="storage-health-kpi">
+                <span>Espacio usado</span>
+                <strong id="storageHealthSizeVal">—</strong>
+              </div>
+              <div class="storage-health-kpi">
+                <span>Miniaturas WebP</span>
+                <strong id="storageHealthThumbsVal">—</strong>
+              </div>
+              <div class="storage-health-kpi">
+                <span>Días con resumen</span>
+                <strong id="storageHealthDaysVal">—</strong>
+              </div>
+              <div class="storage-health-kpi">
+                <span>Artes en bóveda</span>
+                <strong id="storageHealthArtsVal">—</strong>
+              </div>
+            </div>
+            <div class="form-row-wrap" style="margin-top: 12px;">
+              <div class="field-grow">
+                <label for="settingsArtCacheMaxMbSelect" class="field-label">Límite máximo de caché WebP local</label>
+                <select id="settingsArtCacheMaxMbSelect" class="input select-input input-compact">
+                  <option value="40">Ultra ligero · 40 MB</option>
+                  <option value="80">Equilibrado · 80 MB (recomendado)</option>
+                  <option value="150">Amplio · 150 MB</option>
+                  <option value="300">Extendido · 300 MB</option>
+                </select>
+              </div>
+              <div class="field-grow">
+                <label for="settingsArtCacheRetentionSelect" class="field-label">Retención de miniaturas en disco</label>
+                <select id="settingsArtCacheRetentionSelect" class="input select-input input-compact">
+                  <option value="15">15 días</option>
+                  <option value="30">30 días (recomendado)</option>
+                  <option value="60">60 días (igual que la nube)</option>
+                  <option value="90">90 días</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggles-stack" style="margin-top: 10px;">
+              <label class="toggle-row" for="settingsNotifyNewPrintArtsToggle">
+                <input id="settingsNotifyNewPrintArtsToggle" type="checkbox" class="toggle-input" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label"><strong>Notificar nuevos trabajos por imprimir en esta PC</strong> (activo por defecto en PCs de impresión)</span>
+              </label>
+            </div>
+          </div>
+
           <!-- System & Updates -->
           <div class="glass-card" data-settings-section="system">
             <div class="card-head">
               <div>
                 <h2>Sistema y auto-actualización</h2>
-                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.53.0</span> · GitHub Releases</p>
+                <p class="card-desc">Visual Corp Control <span id="settingsVersionLabel">v2.54.0</span> · GitHub Releases</p>
               </div>
               <div class="header-actions">
                 <button id="checkUpdatesBtn" type="button" class="btn btn-ghost btn-sm">Buscar actualizaciones</button>
@@ -4019,7 +4081,7 @@
                   height="40"
                 />
                 <div>
-                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.53.0</span></h2>
+                  <h2>Visual Corp Control <span id="aboutVersionLabel" class="pill pill-mono">v2.54.0</span></h2>
                   <p class="card-desc">Centro de control Windows · Impresoras, Cola de Artes, Estudio TIFF, Mejorador IA y Red Visual Corp</p>
                 </div>
               </div>
@@ -4288,6 +4350,31 @@
               <button id="artReviewAddNoteBtn" type="button" class="btn btn-cyan btn-sm">Agregar nota</button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcuts Help Modal -->
+    <div id="shortcutsHelpModalOverlay" class="modal-overlay modal-overlay-top hidden" role="dialog" aria-modal="true" aria-labelledby="shortcutsHelpModalTitle">
+      <div class="modal-card glass-card">
+        <div class="card-head">
+          <div>
+            <h2 id="shortcutsHelpModalTitle">Atajos rápidos de teclado</h2>
+            <p class="card-desc">Navega más rápido por Cola de Artes y toda la aplicación</p>
+          </div>
+          <button id="shortcutsHelpCloseBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Cerrar">Cerrar</button>
+        </div>
+        <div class="shortcuts-help-grid">
+          <div class="shortcut-row"><kbd>Ctrl + K</kbd><span>Paleta de comandos rápidos</span></div>
+          <div class="shortcut-row"><kbd>Ctrl + B</kbd><span>Mostrar / ocultar barra lateral</span></div>
+          <div class="shortcut-row"><kbd>Alt + T</kbd><span>Alternar modo oscuro / claro</span></div>
+          <div class="shortcut-row"><kbd>J / K</kbd><span>Mover selección en Cola de Artes</span></div>
+          <div class="shortcut-row"><kbd>Espacio / Enter</kbd><span>Vista previa del arte seleccionado</span></div>
+          <div class="shortcut-row"><kbd>A</kbd><span>Aprobar / quitar aprobación (1 toque)</span></div>
+          <div class="shortcut-row"><kbd>N</kbd><span>Abrir revisión y notas rápidas</span></div>
+          <div class="shortcut-row"><kbd>/</kbd><span>Buscar en Cola de Artes</span></div>
+          <div class="shortcut-row"><kbd>?</kbd><span>Mostrar / ocultar esta guía</span></div>
+          <div class="shortcut-row"><kbd>Esc</kbd><span>Cerrar ventana o modal abierto</span></div>
         </div>
       </div>
     </div>

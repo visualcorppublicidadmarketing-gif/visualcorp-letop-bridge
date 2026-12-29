@@ -1368,13 +1368,16 @@ function createArtQueueService({
   function ensureTodayCacheDir() {
     const todayKey = getLocalQueueDateKey();
     if (lastPurgedDate !== todayKey) {
+      const cfg = getConfig?.() || {};
+      const retentionDays = Math.max(7, Math.min(180, Math.round(Number(cfg.artCacheRetentionDays) || 30)));
+      const maxMb = Math.max(20, Math.min(500, Math.round(Number(cfg.artCacheMaxMb) || 80)));
       const pendingKeys = new Set(
         Array.from(localItemsByKey.values())
           .filter((item) => item.status !== 'printed' && item.status !== 'archived')
           .map((item) => item.fileKey)
       );
-      purgeOldDailyCache(cacheRootDir, todayKey, { retentionDays: 30, keepFileKeys: pendingKeys });
-      enforceThumbCacheBudget(cacheRootDir, { maxBytes: 80 * 1024 * 1024, keepFileKeys: pendingKeys });
+      purgeOldDailyCache(cacheRootDir, todayKey, { retentionDays, keepFileKeys: pendingKeys });
+      enforceThumbCacheBudget(cacheRootDir, { maxBytes: maxMb * 1024 * 1024, keepFileKeys: pendingKeys });
       signedUrlCache.clear();
       lastPurgedDate = todayKey;
     }
@@ -3284,6 +3287,26 @@ function enforceThumbCacheBudget(
   return result;
 }
 
+function detectNewPendingArtsForPrinter({
+  previousKeys = new Set(),
+  items = [],
+  initialized = false,
+} = {}) {
+  const prev = previousKeys instanceof Set ? previousKeys : new Set(previousKeys || []);
+  const nextKeys = new Set();
+  const newItems = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || item.status === 'printed' || item.status === 'archived') continue;
+    const key = String(item.fileKey || item.id || '').trim();
+    if (!key) continue;
+    nextKeys.add(key);
+    if (initialized && !prev.has(key)) {
+      newItems.push(item);
+    }
+  }
+  return { nextKeys, newItems, initialized: true };
+}
+
 module.exports = {
   scanArtQueueRoot,
   scanArtQueueRootAsync,
@@ -3293,6 +3316,7 @@ module.exports = {
   computeArtFileKey,
   evaluatePendingRootPresence,
   isSuspiciousEmptyRootScan,
+  detectNewPendingArtsForPrinter,
   buildDailySummaries,
   enforceThumbCacheBudget,
   purgeOldDailyCache,

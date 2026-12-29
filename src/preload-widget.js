@@ -17,5 +17,10 @@ contextBridge.exposeInMainWorld('designerWidget', {
   copyTiffName: (text) => ipcRenderer.invoke('widget:copy-tiff', String(text || '')),
   pasteClipboardImage: (payload) => ipcRenderer.invoke('widget:paste-image', payload),
   openJobSheet: (jobId) => ipcRenderer.invoke('widget:open-sheet', String(jobId || '')),
+  listReturnedArts: () => ipcRenderer.invoke('widget:list-returned-arts'),
+  markArtFixed: (payload) => ipcRenderer.invoke('widget:mark-art-fixed', payload),
+  openArtLocation: (payload) => ipcRenderer.invoke('widget:open-art-location', payload),
+  focusArtQueue: () => ipcRenderer.invoke('widget:focus-art-queue'),
   onStateUpdate: (callback) => subscribe('widget:state-updated', callback),
+  onReturnedArtsUpdated: (callback) => subscribe('widget:returned-arts-updated', callback),
 });

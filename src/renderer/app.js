@@ -13909,6 +13909,220 @@
       });
     }
 
+    if (typeof window.letopBridge?.onFocusArtQueue === 'function') {
+      window.letopBridge.onFocusArtQueue(() => {
+        setActiveView('art-queue');
+        if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap, { force: true });
+      });
+    }
+
+    if (typeof window.letopBridge?.onNewPrintArtsAlert === 'function') {
+      window.letopBridge.onNewPrintArtsAlert((payload) => {
+        const count = Number(payload?.count || 0);
+        if (count > 0) {
+          const firstTitle = payload?.items?.[0]?.jobTitle || '';
+          showToast(
+            count === 1
+              ? `🖨 Nuevo arte por imprimir: ${firstTitle}`
+              : `🖨 ${count} nuevos artes por imprimir en Cola`,
+            'info'
+          );
+          try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) {
+              const ctx = new Ctx();
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.value = 660;
+              gain.gain.value = 0.04;
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start();
+              osc.stop(ctx.currentTime + 0.14);
+            }
+          } catch {
+            // Non-fatal audio chime error
+          }
+        }
+      });
+    }
+
+    // Salud del Espacio (Bóveda WebP Offline) y Notificaciones de impresión
+    async function refreshStorageHealthPanel() {
+      const summaryEl = document.getElementById('storageHealthSummaryText');
+      if (!summaryEl || !window.letopBridge?.inspectArtThumbCache) return;
+      try {
+        const info = await window.letopBridge.inspectArtThumbCache();
+        const usedBytes = Number(info?.totalBytes || 0);
+        const maxMb = Number(info?.maxBudgetMb || 80);
+        const retentionDays = Number(info?.retentionDays || 30);
+        const usedMb = usedBytes / (1024 * 1024);
+        const pct = Math.min(100, Math.max(2, Math.round((usedMb / Math.max(1, maxMb)) * 100)));
+        const fill = document.getElementById('storageHealthBarFill');
+        if (fill) {
+          fill.style.width = `${usedBytes > 0 ? pct : 0}%`;
+          fill.classList.toggle('is-warn', pct >= 70 && pct < 90);
+          fill.classList.toggle('is-danger', pct >= 90);
+        }
+        const sizeVal = document.getElementById('storageHealthSizeVal');
+        if (sizeVal) sizeVal.textContent = `${usedMb.toFixed(1)} / ${maxMb} MB`;
+        const thumbsVal = document.getElementById('storageHealthThumbsVal');
+        if (thumbsVal) thumbsVal.textContent = String(info?.totalFiles ?? 0);
+        const daysVal = document.getElementById('storageHealthDaysVal');
+        if (daysVal) daysVal.textContent = String(info?.summaryDaysCount ?? 0);
+        const artsVal = document.getElementById('storageHealthArtsVal');
+        if (artsVal) artsVal.textContent = String(info?.snapshotItemCount ?? 0);
+        summaryEl.textContent = `Uso actual ${usedMb.toFixed(1)} MB de ${maxMb} MB (${usedBytes > 0 ? pct : 0}%) · Retención local ${retentionDays} días · Nube 60 días (sin TIFF pesados).`;
+        const maxSel = document.getElementById('settingsArtCacheMaxMbSelect');
+        if (maxSel && maxSel.value !== String(maxMb)) maxSel.value = String(maxMb);
+        const retSel = document.getElementById('settingsArtCacheRetentionSelect');
+        if (retSel && retSel.value !== String(retentionDays)) retSel.value = String(retentionDays);
+        const notifyChk = document.getElementById('settingsNotifyNewPrintArtsToggle');
+        if (notifyChk && appState?.config) {
+          const explicit = appState.config.notifyNewPrintArts;
+          const autoPrinter = ['printer', 'impresor', 'rip', 'plotters'].some((r) => String(appState.config.pcUsageRole || '').toLowerCase().includes(r));
+          notifyChk.checked = explicit === true || (explicit === null && autoPrinter);
+        }
+      } catch {
+        summaryEl.textContent = 'No se pudo medir el espacio local de miniaturas.';
+      }
+    }
+
+    document.getElementById('settingsStorageRefreshBtn')?.addEventListener('click', () => {
+      void refreshStorageHealthPanel();
+    });
+    document.getElementById('settingsStorageCleanBtn')?.addEventListener('click', async () => {
+      if (!window.letopBridge?.cleanArtThumbCache) return;
+      const retDays = Number(document.getElementById('settingsArtCacheRetentionSelect')?.value || 30);
+      const res = await window.letopBridge.cleanArtThumbCache({ mode: 'orphaned', maxAgeDays: retDays });
+      if (res?.ok) {
+        showToast(`Caché depurado: ${res.removedFiles || 0} archivos liberados.`, 'success');
+      } else {
+        showToast(res?.message || 'No se pudo limpiar la caché.', 'error');
+      }
+      await refreshStorageHealthPanel();
+    });
+    document.getElementById('settingsArtCacheMaxMbSelect')?.addEventListener('change', async (ev) => {
+      const nextMb = Number(ev.target?.value || 80);
+      await window.letopBridge?.saveConfig?.({ artCacheMaxMb: nextMb });
+      showToast(`Límite de bóveda WebP: ${nextMb} MB.`, 'success');
+      void refreshStorageHealthPanel();
+    });
+    document.getElementById('settingsArtCacheRetentionSelect')?.addEventListener('change', async (ev) => {
+      const nextDays = Number(ev.target?.value || 30);
+      await window.letopBridge?.saveConfig?.({ artCacheRetentionDays: nextDays });
+      showToast(`Retención local ajustada a ${nextDays} días.`, 'success');
+      void refreshStorageHealthPanel();
+    });
+    document.getElementById('settingsNotifyNewPrintArtsToggle')?.addEventListener('change', async (ev) => {
+      const enabled = Boolean(ev.target?.checked);
+      await window.letopBridge?.saveConfig?.({ notifyNewPrintArts: enabled });
+      showToast(enabled ? 'Notificaciones de impresión activadas.' : 'Notificaciones de impresión desactivadas.', 'info');
+    });
+    document.querySelector('#appSidebar .nav-item[data-view="settings"]')?.addEventListener('click', () => {
+      setTimeout(() => void refreshStorageHealthPanel(), 80);
+    });
+
+    // Atajos rápidos mejorados en Cola de Artes y guía (?)
+    let focusedArtCardIndex = -1;
+    function getArtQueueCardsInDom() {
+      return Array.from(document.querySelectorAll('#artQueueGrid .art-card'));
+    }
+    function setFocusedArtCard(nextIdx) {
+      const cards = getArtQueueCardsInDom();
+      cards.forEach((c) => c.classList.remove('is-kbd-focused'));
+      if (!cards.length) {
+        focusedArtCardIndex = -1;
+        return null;
+      }
+      const clamped = ((nextIdx % cards.length) + cards.length) % cards.length;
+      focusedArtCardIndex = clamped;
+      const target = cards[clamped];
+      target.classList.add('is-kbd-focused');
+      target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return target;
+    }
+    function toggleShortcutsHelpModal(forceState) {
+      const el = document.getElementById('shortcutsHelpModalOverlay');
+      if (!el) return;
+      const nextHidden = typeof forceState === 'boolean' ? !forceState : !el.classList.contains('hidden');
+      el.classList.toggle('hidden', nextHidden);
+    }
+    document.getElementById('shortcutsHelpCloseBtn')?.addEventListener('click', () => toggleShortcutsHelpModal(false));
+    document.getElementById('shortcutsHelpModalOverlay')?.addEventListener('click', (ev) => {
+      if (ev.target?.id === 'shortcutsHelpModalOverlay') toggleShortcutsHelpModal(false);
+    });
+    window.addEventListener('keydown', (ev) => {
+      const tag = String(ev.target?.tagName || '').toLowerCase();
+      const isEditable = Boolean(ev.target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select');
+      if (ev.key === 'Escape') {
+        const shortcutsEl = document.getElementById('shortcutsHelpModalOverlay');
+        if (shortcutsEl && !shortcutsEl.classList.contains('hidden')) {
+          toggleShortcutsHelpModal(false);
+          return;
+        }
+        const reviewEl = document.getElementById('artReviewModalOverlay');
+        if (reviewEl && !reviewEl.classList.contains('hidden')) {
+          reviewEl.classList.add('hidden');
+          return;
+        }
+        if (els.artPreviewModalOverlay && !els.artPreviewModalOverlay.classList.contains('hidden')) {
+          closeArtPreviewModal();
+          return;
+        }
+      }
+      if (isEditable || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === '?') {
+        ev.preventDefault();
+        toggleShortcutsHelpModal();
+        return;
+      }
+      const artPaneActive = document.getElementById('view-art-queue')?.classList.contains('active');
+      if (!artPaneActive) return;
+      if (ev.key === '/') {
+        ev.preventDefault();
+        els.artQueueSearchInput?.focus();
+        return;
+      }
+      const k = ev.key.toLowerCase();
+      if (k === 'j') {
+        ev.preventDefault();
+        setFocusedArtCard(focusedArtCardIndex + 1);
+      } else if (k === 'k') {
+        ev.preventDefault();
+        setFocusedArtCard(focusedArtCardIndex <= 0 ? getArtQueueCardsInDom().length - 1 : focusedArtCardIndex - 1);
+      } else if (ev.key === ' ' || ev.key === 'Enter') {
+        const item = focusedArtCardIndex >= 0 ? latestFilteredArtItems?.[focusedArtCardIndex] : null;
+        if (item) {
+          ev.preventDefault();
+          openArtPreviewModal(item);
+        }
+      } else if (k === 'a') {
+        const item = focusedArtCardIndex >= 0 ? latestFilteredArtItems?.[focusedArtCardIndex] : null;
+        if (item && item.status !== 'printed') {
+          ev.preventDefault();
+          const rev = window.vcArtQueuePro?.getArtReviewState ? window.vcArtQueuePro.getArtReviewState(item) : { status: 'none' };
+          const nextStatus = rev.status === 'approved' ? 'none' : 'approved';
+          void window.letopBridge?.updateArtReview?.({
+            id: item.id || '',
+            fileKey: item.fileKey || '',
+            action: 'status',
+            status: nextStatus,
+          }).then((res) => {
+            if (res?.ok) showToast(nextStatus === 'approved' ? 'Arte aprobado (atajo A).' : 'Aprobación removida.', 'success');
+          });
+        }
+      } else if (k === 'n') {
+        const card = focusedArtCardIndex >= 0 ? getArtQueueCardsInDom()[focusedArtCardIndex] : null;
+        const notesBtn = card?.querySelector('button[title*="notas"]');
+        if (notesBtn) {
+          ev.preventDefault();
+          notesBtn.click();
+        }
+      }
+    });
+
     els.remoteScriptExecModeSelect?.addEventListener('change', () => {
       const mode = els.remoteScriptExecModeSelect?.value || 'immediate';
       els.remoteScriptScheduleWrap?.classList.toggle('hidden', mode !== 'scheduled');

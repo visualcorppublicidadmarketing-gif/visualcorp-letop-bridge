@@ -21,6 +21,7 @@
         </div>
         <div class="dw-header-actions">
           <button id="scopeBtn" type="button" class="dw-mini-btn" title="Alternar entre ver todos los diseños o solo mi grupo">Todos</button>
+          <button id="openArtQueueBtn" type="button" class="dw-mini-btn" title="Abrir Cola de Artes en la ventana principal">Cola</button>
           <button id="refreshBtn" type="button" class="dw-icon-btn" title="Actualizar lista" aria-label="Actualizar lista">↻</button>
           <button id="pinBtn" type="button" class="dw-icon-btn" title="Fijar en pantalla" aria-pressed="false" aria-label="Fijar widget">📌</button>
           <button id="settingsBtn" type="button" class="dw-icon-btn" title="Configurar posición y grupos" aria-expanded="false" aria-label="Configurar widget">⚙</button>
@@ -60,7 +61,15 @@
 
       <div id="statusToast" class="dw-toast hidden" role="status"></div>
 
+      <div class="dw-search-bar">
+        <input id="widgetSearchInput" type="search" placeholder="Filtrar diseños o devueltos…" aria-label="Filtrar trabajos del widget" />
+      </div>
+
       <main class="dw-body">
+        <section id="returnedSection" class="dw-returned hidden" aria-label="Artes devueltos por taller">
+          <div id="returnedSummary" class="dw-returned-head">↩ Devueltos por Taller (0)</div>
+          <div id="returnedList" class="dw-task-list"></div>
+        </section>
         <div id="pendingList" class="dw-task-list"></div>
         <details id="completedSection" class="dw-completed hidden">
           <summary id="completedSummary">Completados (0)</summary>

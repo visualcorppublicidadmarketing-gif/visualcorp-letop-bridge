@@ -19,6 +19,10 @@ function createDesignerWidgetController({
   getSupabaseClient,
   getOrganizationId,
   isAdminUser,
+  getArtQueueSnapshot,
+  updateArtReview,
+  openArtFile,
+  focusMainArtQueue,
   openExternal,
   clipboard,
   screen,
@@ -402,6 +406,87 @@ function createDesignerWidgetController({
     return { ok: true, url };
   }
 
+  async function listReturnedArts() {
+    if (typeof getArtQueueSnapshot !== 'function') return { ok: true, items: [] };
+    try {
+      const snap = await getArtQueueSnapshot();
+      const cfg = currentWidgetConfig();
+      const all = Array.isArray(snap?.items) ? snap.items : [];
+      const rejected = all
+        .filter((it) => it && it.status !== 'printed' && it.status !== 'archived' && it.tiffMeta?.review?.status === 'rejected')
+        .map((it) => {
+          const rev = it.tiffMeta?.review || {};
+          return {
+            id: it.id || '',
+            fileKey: it.fileKey || '',
+            fileName: it.fileName || '',
+            jobTitle: it.jobTitle || it.fileName || 'Arte devuelto',
+            reason: rev.reason || 'Revisar con taller',
+            updatedBy: rev.updatedBy || 'Taller',
+            updatedAt: rev.updatedAt || '',
+            notes: Array.isArray(rev.notes) ? rev.notes.slice(-3) : [],
+            materialCode: it.materialCode || '',
+            widthCm: it.widthCm || null,
+            heightCm: it.heightCm || null,
+            printedFolder: it.printedFolder || '',
+            advisorName: it.advisorName || '',
+            assignedDesigner: it.designerName || '',
+          };
+        });
+      const filtered = effectiveShowAll(cfg)
+        ? rejected
+        : filterJobsForDesigner(rejected, {
+            activeDesigner: cfg.activeDesigner,
+            groups: cfg.groups,
+          });
+      return { ok: true, items: filtered };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Error al cargar artes devueltos.', items: [] };
+    }
+  }
+
+  async function markArtFixed({ id = '', fileKey = '' } = {}) {
+    if (typeof updateArtReview !== 'function') return { ok: false, error: 'Función no disponible.' };
+    try {
+      const author = currentWidgetConfig().activeDesigner || 'Diseño';
+      const clearRes = await updateArtReview({
+        id,
+        fileKey,
+        action: 'status',
+        status: 'none',
+        author,
+      });
+      if (!clearRes?.ok) return { ok: false, error: clearRes?.message || 'No se pudo actualizar.' };
+      await updateArtReview({
+        id,
+        fileKey,
+        action: 'add_note',
+        noteText: '✓ Corregido desde Widget de Diseño',
+        author,
+      });
+      notifyReturnedArtsChanged();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Error marcando como corregido.' };
+    }
+  }
+
+  function openArtLocation(payload = {}) {
+    if (typeof openArtFile !== 'function') return { ok: false, error: 'No disponible.' };
+    return openArtFile(payload);
+  }
+
+  function focusArtQueue() {
+    if (typeof focusMainArtQueue === 'function') return focusMainArtQueue();
+    return { ok: false };
+  }
+
+  function notifyReturnedArtsChanged() {
+    if (widgetWin && !widgetWin.isDestroyed()) {
+      widgetWin.webContents.send('widget:returned-arts-updated', { at: Date.now() });
+    }
+  }
+
   function init() {
     if (currentWidgetConfig().enabled) {
       show({ expand: false });
@@ -432,6 +517,11 @@ function createDesignerWidgetController({
     copyTiffName,
     pasteClipboardImage,
     openJobSheet,
+    listReturnedArts,
+    markArtFixed,
+    openArtLocation,
+    focusArtQueue,
+    notifyReturnedArtsChanged,
     destroy,
   };
 }

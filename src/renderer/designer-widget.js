@@ -5,8 +5,14 @@
 
   const root = document.getElementById('widgetRoot');
   const peek = document.getElementById('widgetPeek');
+  const peekDot = document.getElementById('peekDot');
   const pendingCount = document.getElementById('pendingCount');
   const scopeBtn = document.getElementById('scopeBtn');
+  const openArtQueueBtn = document.getElementById('openArtQueueBtn');
+  const widgetSearchInput = document.getElementById('widgetSearchInput');
+  const returnedSection = document.getElementById('returnedSection');
+  const returnedSummary = document.getElementById('returnedSummary');
+  const returnedList = document.getElementById('returnedList');
   const refreshBtn = document.getElementById('refreshBtn');
   const pinBtn = document.getElementById('pinBtn');
   const settingsBtn = document.getElementById('settingsBtn');
@@ -40,6 +46,8 @@
   };
   let draftGroups = [];
   let jobs = [];
+  let returnedArts = [];
+  let searchQuery = '';
   let toastTimer = null;
   let pastedCountByJob = new Map();
 
@@ -207,10 +215,86 @@
     return card;
   }
 
+  function renderReturnedArts() {
+    if (!returnedSection || !returnedList || !returnedSummary) return;
+    const term = searchQuery.trim().toLowerCase();
+    const visible = returnedArts.filter((item) => {
+      if (!term) return true;
+      const hay = [item.jobTitle, item.fileName, item.reason, item.materialCode, item.advisorName, ...(item.notes || []).map((n) => n.text)].join(' ').toLowerCase();
+      return hay.includes(term);
+    });
+    peekDot?.classList.toggle('has-returned', returnedArts.length > 0);
+    returnedSummary.textContent = `↩ Devueltos por Taller (${visible.length})`;
+    returnedSection.classList.toggle('hidden', visible.length === 0);
+    returnedList.innerHTML = '';
+
+    for (const item of visible) {
+      const card = document.createElement('article');
+      card.className = 'dw-returned-card';
+
+      const title = document.createElement('div');
+      title.className = 'dw-returned-title';
+      title.textContent = item.jobTitle || item.fileName;
+
+      const reason = document.createElement('div');
+      reason.className = 'dw-returned-reason';
+      reason.textContent = `Motivo: ${item.reason || 'Revisar con taller'}${item.updatedBy ? ` · ${item.updatedBy}` : ''}`;
+
+      card.append(title, reason);
+
+      if (Array.isArray(item.notes) && item.notes.length > 0) {
+        const last = item.notes[item.notes.length - 1];
+        const noteEl = document.createElement('div');
+        noteEl.className = 'dw-returned-note';
+        noteEl.textContent = `💬 ${last.text}`;
+        card.appendChild(noteEl);
+      }
+
+      const acts = document.createElement('div');
+      acts.className = 'dw-returned-actions';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'dw-mini-btn';
+      openBtn.textContent = '📂 Abrir';
+      openBtn.addEventListener('click', async () => {
+        const res = await api.openArtLocation?.({
+          fileName: item.fileName,
+          printedFolder: item.printedFolder || '',
+        });
+        if (res?.ok === false && res?.error) showToast(res.error);
+      });
+
+      const fixedBtn = document.createElement('button');
+      fixedBtn.type = 'button';
+      fixedBtn.className = 'dw-mini-btn';
+      fixedBtn.textContent = '✓ Corregido';
+      fixedBtn.addEventListener('click', async () => {
+        const res = await api.markArtFixed?.({ id: item.id, fileKey: item.fileKey });
+        if (res?.ok) {
+          showToast('Marcado como corregido');
+          await refreshReturnedArts();
+        } else if (res?.error) {
+          showToast(res.error);
+        }
+      });
+
+      acts.append(openBtn, fixedBtn);
+      card.appendChild(acts);
+      returnedList.appendChild(card);
+    }
+  }
+
   function renderJobs() {
-    const pending = jobs.filter((j) => !j.completed);
-    const completed = jobs.filter((j) => j.completed);
-    pendingCount.textContent = String(pending.length);
+    const term = searchQuery.trim().toLowerCase();
+    const visibleJobs = jobs.filter((j) => {
+      if (!term) return true;
+      const hay = [j.title, j.batchName, j.customer, j.advisorName, j.materialCode, j.code].join(' ').toLowerCase();
+      return hay.includes(term);
+    });
+    const pending = visibleJobs.filter((j) => !j.completed);
+    const completed = visibleJobs.filter((j) => j.completed);
+    pendingCount.textContent = String(pending.length + returnedArts.length);
     pendingList.innerHTML = '';
     completedList.innerHTML = '';
 
@@ -219,16 +303,26 @@
 
     completedSummary.textContent = `Completados (${completed.length})`;
     completedSection.classList.toggle('hidden', completed.length === 0);
-    emptyState.classList.toggle('hidden', pending.length > 0 || completed.length > 0);
+    emptyState.classList.toggle('hidden', pending.length > 0 || completed.length > 0 || returnedArts.length > 0);
+  }
+
+  async function refreshReturnedArts() {
+    if (typeof api.listReturnedArts !== 'function') return;
+    const res = await api.listReturnedArts();
+    if (res?.ok) {
+      returnedArts = Array.isArray(res.items) ? res.items : [];
+      renderReturnedArts();
+      renderJobs();
+    }
   }
 
   async function refreshJobs() {
-    const res = await api.listJobs();
-    if (res?.ok) {
-      jobs = Array.isArray(res.jobs) ? res.jobs : [];
+    const [jobsRes] = await Promise.all([api.listJobs(), refreshReturnedArts()]);
+    if (jobsRes?.ok) {
+      jobs = Array.isArray(jobsRes.jobs) ? jobsRes.jobs : [];
       renderJobs();
-    } else if (res?.error) {
-      showToast(res.error);
+    } else if (jobsRes?.error) {
+      showToast(jobsRes.error);
     }
   }
 
@@ -238,6 +332,14 @@
     const nextScope = state.showAll ? 'group' : 'all';
     await api.saveConfig({ scopeMode: nextScope });
     await refreshJobs();
+  });
+  openArtQueueBtn?.addEventListener('click', () => {
+    void api.focusArtQueue?.();
+  });
+  widgetSearchInput?.addEventListener('input', () => {
+    searchQuery = widgetSearchInput.value || '';
+    renderReturnedArts();
+    renderJobs();
   });
   refreshBtn?.addEventListener('click', () => void refreshJobs());
   hideBtn?.addEventListener('click', () => void api.hideWidget());
@@ -273,6 +375,10 @@
 
   api.onStateUpdate((nextState) => {
     applyStateView(nextState);
+  });
+
+  api.onReturnedArtsUpdated?.(() => {
+    void refreshReturnedArts();
   });
 
   void (async () => {

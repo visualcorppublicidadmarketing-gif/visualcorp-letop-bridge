@@ -94,7 +94,7 @@ test('v2.53.0 wiring across worker, main, preload, index.html, app.js, and style
   assert.ok(worker.includes('async function updateArtReview('), 'worker debe exponer updateArtReview');
   assert.ok(main.includes("ipcMain.handle('bridge:update-art-review'"), 'main debe registrar bridge:update-art-review');
   assert.ok(preload.includes('updateArtReview'), 'preload debe exponer updateArtReview');
-  assert.ok(html.includes('v2.53.0'), 'index.html debe reflejar v2.53.0');
+  assert.match(html, /v2\.5[3-9]\.\d+/, 'index.html debe reflejar v2.53.0 o superior');
   assert.ok(html.includes('Impresos 60d'), 'Debe actualizar etiqueta a Impresos 60d');
   assert.ok(html.includes('id="artReviewModalOverlay"'), 'Debe incluir modal de revisión y notas');
   assert.ok(html.includes('data-quick-chip="sla"'), 'Debe incluir filtro rápido Riesgo SLA');
