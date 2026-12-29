@@ -13,8 +13,11 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -33,8 +36,10 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -45,13 +50,22 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.ImageViewCompat
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.switchmaterial.SwitchMaterial
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,21 +126,31 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var tabAjustes: ScrollView
 
     // Barra inferior
+    private lateinit var topHeaderBar: LinearLayout
+    private lateinit var bottomNavBar: LinearLayout
     private lateinit var navTabMando: LinearLayout
     private lateinit var navTabVista: LinearLayout
     private lateinit var navTabTaller: LinearLayout
     private lateinit var navTabFlota: LinearLayout
     private lateinit var navTabAjustes: LinearLayout
-    private lateinit var tvNavMandoIcon: TextView
+    private lateinit var ivNavMandoIcon: ImageView
     private lateinit var tvNavMandoLabel: TextView
-    private lateinit var tvNavVistaIcon: TextView
+    private lateinit var ivNavVistaIcon: ImageView
     private lateinit var tvNavVistaLabel: TextView
-    private lateinit var tvNavTallerIcon: TextView
+    private lateinit var ivNavTallerIcon: ImageView
     private lateinit var tvNavTallerLabel: TextView
-    private lateinit var tvNavFlotaIcon: TextView
+    private lateinit var ivNavFlotaIcon: ImageView
     private lateinit var tvNavFlotaLabel: TextView
-    private lateinit var tvNavAjustesIcon: TextView
+    private lateinit var ivNavAjustesIcon: ImageView
     private lateinit var tvNavAjustesLabel: TextView
+
+    // Ubicación en vivo (Mando)
+    private lateinit var tvLiveLocationStatus: TextView
+    private lateinit var etRouteLabel: EditText
+    private lateinit var btnToggleLiveLocation: MaterialButton
+    private lateinit var btnGpsCheckin: MaterialButton
+    private lateinit var tvLiveLocationCoords: TextView
+    private var pendingCheckinAfterPerm = false
 
     // Pestaña 1: Mando
     private lateinit var cardWatchdogAlert: LinearLayout
@@ -216,7 +240,11 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnArtGroupMode: MaterialButton
     private lateinit var etArtSearch: EditText
     private lateinit var tvArtQueueEmpty: TextView
+    private lateinit var llArtQueueSkeleton: LinearLayout
+    private lateinit var rvArtQueue: RecyclerView
     private lateinit var llArtQueueContainer: LinearLayout
+    private lateinit var artQueueAdapter: ArtQueueAdapter
+    private var skeletonAnimRunning = false
 
     private var artItems: List<ArtQueueItem> = emptyList()
     private var artNotifications: List<ArtNotificationItem> = emptyList()
@@ -242,6 +270,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var etOperatorName: EditText
     private lateinit var btnSaveOperator: MaterialButton
     private lateinit var switchTtsEnabled: SwitchMaterial
+    private lateinit var switchBgNotifications: SwitchMaterial
+    private lateinit var btnThemeDark: MaterialButton
+    private lateinit var btnThemeLight: MaterialButton
+    private lateinit var btnThemeSystem: MaterialButton
     private lateinit var btnSingleTapAction: MaterialButton
     private lateinit var btnDoubleTapAction: MaterialButton
     private lateinit var btnTripleTapAction: MaterialButton
@@ -316,6 +348,24 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
     }
 
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            if (pendingCheckinAfterPerm) {
+                pendingCheckinAfterPerm = false
+                showGpsCheckinDialog()
+            } else {
+                startLiveLocationTracking()
+            }
+        } else {
+            pendingCheckinAfterPerm = false
+            setStatus("Permiso de ubicación denegado. No se puede compartir ruta en vivo.")
+        }
+    }
+
     private val serviceStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != VolumeTriggerService.ACTION_STATUS_UPDATE) {
@@ -333,18 +383,29 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        configStore = ConfigStore(applicationContext)
+        applySavedThemeMode(configStore.themeMode)
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
 
-        configStore = ConfigStore(applicationContext)
         ArtQueueClient.initDiskCache(applicationContext)
         voiceAnnouncer = VoiceAnnouncer(applicationContext, configStore)
         realtimeClient = RealtimePresenceClient(configStore, this)
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
         createAlertNotificationChannel()
+        NotificationChannels.ensureAll(this)
+        if (configStore.bgNotificationsEnabled) {
+            ArtBackgroundWorker.schedule(this)
+        }
         bindViews()
+        applyEdgeToEdgeInsets()
+        setupArtQueueRecycler()
         setupListeners()
+        refreshThemeButtonsUi()
+        refreshLiveLocationUi()
+        LiveLocationState.listener = { mainHandler.post { if (!isFinishing && !isDestroyed) refreshLiveLocationUi() } }
         selectTab(MainTab.MANDO)
 
         // Mostrar impresoras cacheadas mientras conecta el WebSocket
@@ -397,6 +458,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     override fun onDestroy() {
+        LiveLocationState.listener = null
         unregisterNetworkCallback()
         mainHandler.removeCallbacksAndMessages(null)
         screenshotDecodeGeneration.incrementAndGet()
@@ -452,16 +514,25 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         navTabTaller = findViewById(R.id.navTabTaller)
         navTabFlota = findViewById(R.id.navTabFlota)
         navTabAjustes = findViewById(R.id.navTabAjustes)
-        tvNavMandoIcon = findViewById(R.id.tvNavMandoIcon)
+        topHeaderBar = findViewById(R.id.topHeaderBar)
+        bottomNavBar = findViewById(R.id.bottomNavBar)
+        ivNavMandoIcon = findViewById(R.id.ivNavMandoIcon)
         tvNavMandoLabel = findViewById(R.id.tvNavMandoLabel)
-        tvNavVistaIcon = findViewById(R.id.tvNavVistaIcon)
+        ivNavVistaIcon = findViewById(R.id.ivNavVistaIcon)
         tvNavVistaLabel = findViewById(R.id.tvNavVistaLabel)
-        tvNavTallerIcon = findViewById(R.id.tvNavTallerIcon)
+        ivNavTallerIcon = findViewById(R.id.ivNavTallerIcon)
         tvNavTallerLabel = findViewById(R.id.tvNavTallerLabel)
-        tvNavFlotaIcon = findViewById(R.id.tvNavFlotaIcon)
+        ivNavFlotaIcon = findViewById(R.id.ivNavFlotaIcon)
         tvNavFlotaLabel = findViewById(R.id.tvNavFlotaLabel)
-        tvNavAjustesIcon = findViewById(R.id.tvNavAjustesIcon)
+        ivNavAjustesIcon = findViewById(R.id.ivNavAjustesIcon)
         tvNavAjustesLabel = findViewById(R.id.tvNavAjustesLabel)
+
+        tvLiveLocationStatus = findViewById(R.id.tvLiveLocationStatus)
+        etRouteLabel = findViewById(R.id.etRouteLabel)
+        btnToggleLiveLocation = findViewById(R.id.btnToggleLiveLocation)
+        btnGpsCheckin = findViewById(R.id.btnGpsCheckin)
+        tvLiveLocationCoords = findViewById(R.id.tvLiveLocationCoords)
+        etRouteLabel.setText(configStore.liveRouteLabel)
 
         cardWatchdogAlert = findViewById(R.id.cardWatchdogAlert)
         tvWatchdogTitle = findViewById(R.id.tvWatchdogTitle)
@@ -545,11 +616,18 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnArtGroupMode = findViewById(R.id.btnArtGroupMode)
         etArtSearch = findViewById(R.id.etArtSearch)
         tvArtQueueEmpty = findViewById(R.id.tvArtQueueEmpty)
+        llArtQueueSkeleton = findViewById(R.id.llArtQueueSkeleton)
+        rvArtQueue = findViewById(R.id.rvArtQueue)
         llArtQueueContainer = findViewById(R.id.llArtQueueContainer)
 
         etOperatorName = findViewById(R.id.etOperatorName)
         btnSaveOperator = findViewById(R.id.btnSaveOperator)
         switchTtsEnabled = findViewById(R.id.switchTtsEnabled)
+        switchBgNotifications = findViewById(R.id.switchBgNotifications)
+        btnThemeDark = findViewById(R.id.btnThemeDark)
+        btnThemeLight = findViewById(R.id.btnThemeLight)
+        btnThemeSystem = findViewById(R.id.btnThemeSystem)
+        switchBgNotifications.isChecked = configStore.bgNotificationsEnabled
         btnSingleTapAction = findViewById(R.id.btnSingleTapAction)
         btnDoubleTapAction = findViewById(R.id.btnDoubleTapAction)
         btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
@@ -580,6 +658,49 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         navTabTaller.setOnClickListener { selectTab(MainTab.TALLER) }
         navTabFlota.setOnClickListener { selectTab(MainTab.FLOTA) }
         navTabAjustes.setOnClickListener { selectTab(MainTab.AJUSTES) }
+
+        // Ubicación en vivo (Mando)
+        btnToggleLiveLocation.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (LiveLocationService.hasLocationPermission(this)) {
+                if (LiveLocationState.isRunning) {
+                    stopLiveLocationTracking()
+                } else {
+                    startLiveLocationTracking()
+                }
+            } else {
+                pendingCheckinAfterPerm = false
+                locationPermissionLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                )
+            }
+        }
+        btnGpsCheckin.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (LiveLocationService.hasLocationPermission(this)) {
+                showGpsCheckinDialog()
+            } else {
+                pendingCheckinAfterPerm = true
+                locationPermissionLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                )
+            }
+        }
+
+        // Alertas en segundo plano y tema (Ajustes)
+        switchBgNotifications.setOnCheckedChangeListener { _, isChecked ->
+            configStore.bgNotificationsEnabled = isChecked
+            if (isChecked) {
+                ArtBackgroundWorker.schedule(this)
+                Snackbar.make(bottomNavBar, "Alertas en segundo plano activadas.", Snackbar.LENGTH_SHORT).show()
+            } else {
+                ArtBackgroundWorker.cancel(this)
+                Snackbar.make(bottomNavBar, "Alertas en segundo plano pausadas.", Snackbar.LENGTH_SHORT).show()
+            }
+        }
+        btnThemeDark.setOnClickListener { switchAppTheme("dark") }
+        btnThemeLight.setOnClickListener { switchAppTheme("light") }
+        btnThemeSystem.setOnClickListener { switchAppTheme("system") }
 
         // Pestaña 1: Mando
         cardActivePrinterSelector.setOnClickListener { showQuickPrinterPickerDialog() }
@@ -917,19 +1038,174 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
     }
 
+    private fun applySavedThemeMode(mode: String) {
+        val target = when (mode) {
+            "light" -> AppCompatDelegate.MODE_NIGHT_NO
+            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            else -> AppCompatDelegate.MODE_NIGHT_YES
+        }
+        if (AppCompatDelegate.getDefaultNightMode() != target) {
+            AppCompatDelegate.setDefaultNightMode(target)
+        }
+    }
+
+    private fun switchAppTheme(mode: String) {
+        if (configStore.themeMode == mode) return
+        configStore.themeMode = mode
+        refreshThemeButtonsUi()
+        applySavedThemeMode(mode)
+    }
+
+    private fun refreshThemeButtonsUi() {
+        if (!::btnThemeDark.isInitialized) return
+        val mode = configStore.themeMode
+        val activeBg = ContextCompat.getColor(this, R.color.brand_blue)
+        val activeFg = Color.WHITE
+        val inactiveBg = Color.TRANSPARENT
+        val inactiveFg = ContextCompat.getColor(this, R.color.text_secondary)
+        val map = listOf(
+            btnThemeDark to (mode == "dark"),
+            btnThemeLight to (mode == "light"),
+            btnThemeSystem to (mode == "system")
+        )
+        for ((btn, active) in map) {
+            btn.backgroundTintList = ColorStateList.valueOf(if (active) activeBg else inactiveBg)
+            btn.setTextColor(if (active) activeFg else inactiveFg)
+        }
+    }
+
+    private fun applyEdgeToEdgeInsets() {
+        val dp = resources.displayMetrics.density
+        val baseTop = (14 * dp).toInt()
+        val baseBottom = (10 * dp).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(topHeaderBar) { v, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(v.paddingLeft, baseTop + sys.top, v.paddingRight, v.paddingBottom)
+            insets
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(bottomNavBar) { v, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val lp = v.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                lp.bottomMargin = baseBottom + sys.bottom
+                v.layoutParams = lp
+            }
+            insets
+        }
+    }
+
+    private fun startLiveLocationTracking() {
+        val label = etRouteLabel.text?.toString().orEmpty().trim()
+        configStore.liveRouteLabel = label
+        val intent = Intent(this, LiveLocationService::class.java).apply {
+            action = LiveLocationService.ACTION_START
+            putExtra(LiveLocationService.EXTRA_ROUTE_LABEL, label)
+        }
+        ContextCompat.startForegroundService(this, intent)
+        Snackbar.make(bottomNavBar, "Ubicación en vivo activada.", Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun stopLiveLocationTracking() {
+        val intent = Intent(this, LiveLocationService::class.java).apply {
+            action = LiveLocationService.ACTION_STOP
+        }
+        startService(intent)
+        Snackbar.make(bottomNavBar, "Ruta en vivo detenida.", Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun showGpsCheckinDialog() {
+        val input = EditText(this).apply {
+            hint = "Nota (ej: Rótulo instalado / Pedido entregado)"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (18 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Check-in con GPS")
+            .setMessage("Se enviarán tus coordenadas actuales a Torre de Control.")
+            .setView(wrap)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Enviar Check-in") { _, _ ->
+                val note = input.text?.toString().orEmpty().trim().ifBlank { "Llegada registrada" }
+                val label = etRouteLabel.text?.toString().orEmpty().trim()
+                configStore.liveRouteLabel = label
+                val intent = Intent(this, LiveLocationService::class.java).apply {
+                    action = LiveLocationService.ACTION_CHECKIN
+                    putExtra(LiveLocationService.EXTRA_CHECKIN_NOTE, note)
+                    putExtra(LiveLocationService.EXTRA_ROUTE_LABEL, label)
+                }
+                startService(intent)
+                Snackbar.make(bottomNavBar, "Check-in GPS enviado: $note", Snackbar.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun refreshLiveLocationUi() {
+        if (!::tvLiveLocationStatus.isInitialized) return
+        val running = LiveLocationState.isRunning
+        if (running) {
+            tvLiveLocationStatus.text = "En ruta"
+            tvLiveLocationStatus.setBackgroundResource(R.drawable.bg_pill_connected)
+            tvLiveLocationStatus.setTextColor(ContextCompat.getColor(this, R.color.pill_connected_text))
+            btnToggleLiveLocation.text = "Detener ruta"
+            btnToggleLiveLocation.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brand_red))
+        } else {
+            tvLiveLocationStatus.text = "Inactiva"
+            tvLiveLocationStatus.setBackgroundResource(R.drawable.bg_pill_neutral)
+            tvLiveLocationStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            btnToggleLiveLocation.text = "Iniciar ruta"
+            btnToggleLiveLocation.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brand_blue))
+        }
+        val lat = LiveLocationState.lastLat
+        val lng = LiveLocationState.lastLng
+        tvLiveLocationCoords.text = if (lat != null && lng != null) {
+            val spd = LiveLocationState.lastSpeedKmh?.let { "${Math.round(it)} km/h" } ?: "0 km/h"
+            val acc = LiveLocationState.lastAccuracyM?.let { "±${Math.round(it)} m" } ?: ""
+            "GPS: ${String.format(Locale.US, "%.5f", lat)}, ${String.format(Locale.US, "%.5f", lng)} · $spd $acc · ${LiveLocationState.lastUpdatedLabel}".trim()
+        } else {
+            "Solo transmite mientras tengas activa la ruta. Torre de Control ve tu avance en tiempo real."
+        }
+    }
+
     private fun selectTab(tab: MainTab) {
+        val changed = currentTab != tab
         currentTab = tab
+        if (changed) {
+            bottomNavBar.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        val targetView: View = when (tab) {
+            MainTab.MANDO -> tabMando
+            MainTab.VISTA -> tabVista
+            MainTab.TALLER -> swipeTaller
+            MainTab.FLOTA -> swipeFlota
+            MainTab.AJUSTES -> tabAjustes
+        }
         tabMando.visibility = if (tab == MainTab.MANDO) View.VISIBLE else View.GONE
         tabVista.visibility = if (tab == MainTab.VISTA) View.VISIBLE else View.GONE
         swipeTaller.visibility = if (tab == MainTab.TALLER) View.VISIBLE else View.GONE
         swipeFlota.visibility = if (tab == MainTab.FLOTA) View.VISIBLE else View.GONE
         tabAjustes.visibility = if (tab == MainTab.AJUSTES) View.VISIBLE else View.GONE
+        if (changed) {
+            targetView.alpha = 0f
+            targetView.translationY = 18f * resources.displayMetrics.density
+            targetView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(190L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
 
-        updateNavItemStyle(navTabMando, tvNavMandoIcon, tvNavMandoLabel, tab == MainTab.MANDO)
-        updateNavItemStyle(navTabVista, tvNavVistaIcon, tvNavVistaLabel, tab == MainTab.VISTA)
-        updateNavItemStyle(navTabTaller, tvNavTallerIcon, tvNavTallerLabel, tab == MainTab.TALLER)
-        updateNavItemStyle(navTabFlota, tvNavFlotaIcon, tvNavFlotaLabel, tab == MainTab.FLOTA)
-        updateNavItemStyle(navTabAjustes, tvNavAjustesIcon, tvNavAjustesLabel, tab == MainTab.AJUSTES)
+        updateNavItemStyle(navTabMando, ivNavMandoIcon, tvNavMandoLabel, tab == MainTab.MANDO)
+        updateNavItemStyle(navTabVista, ivNavVistaIcon, tvNavVistaLabel, tab == MainTab.VISTA)
+        updateNavItemStyle(navTabTaller, ivNavTallerIcon, tvNavTallerLabel, tab == MainTab.TALLER)
+        updateNavItemStyle(navTabFlota, ivNavFlotaIcon, tvNavFlotaLabel, tab == MainTab.FLOTA)
+        updateNavItemStyle(navTabAjustes, ivNavAjustesIcon, tvNavAjustesLabel, tab == MainTab.AJUSTES)
         if (tab == MainTab.TALLER && configStore.isPaired()) {
             refreshArtQueueAndNotifications()
         } else if (tab == MainTab.FLOTA && configStore.isPaired()) {
@@ -939,18 +1215,20 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
     private fun updateNavItemStyle(
         container: LinearLayout,
-        icon: TextView,
+        icon: ImageView,
         label: TextView,
         selected: Boolean
     ) {
         if (selected) {
             container.setBackgroundResource(R.drawable.bg_nav_item_active)
-            icon.setTextColor(ContextCompat.getColor(this, R.color.brand_cyan_soft))
+            ImageViewCompat.setImageTintList(icon, ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brand_cyan_soft)))
             label.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            icon.animate().scaleX(1.12f).scaleY(1.12f).setDuration(160L).start()
         } else {
             container.background = null
-            icon.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            ImageViewCompat.setImageTintList(icon, ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary)))
             label.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            icon.animate().scaleX(1.0f).scaleY(1.0f).setDuration(140L).start()
         }
     }
 
@@ -2351,6 +2629,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getStringExtra("open_tab") == "taller") {
+            intent.removeExtra("open_tab")
+            selectTab(MainTab.TALLER)
+        }
         val data = intent?.data ?: return
         val scheme = data.scheme.orEmpty().lowercase(Locale.ROOT)
         if (scheme == "vc-lan") {
@@ -2551,19 +2833,127 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         )
     }
 
+    private fun setArtSkeletonVisible(show: Boolean) {
+        if (!::llArtQueueSkeleton.isInitialized) return
+        llArtQueueSkeleton.visibility = if (show) View.VISIBLE else View.GONE
+        if (show && !skeletonAnimRunning) {
+            skeletonAnimRunning = true
+            llArtQueueSkeleton.animate().alpha(0.45f).setDuration(600L).withEndAction {
+                if (skeletonAnimRunning && llArtQueueSkeleton.visibility == View.VISIBLE) {
+                    llArtQueueSkeleton.animate().alpha(1f).setDuration(600L).withEndAction {
+                        skeletonAnimRunning = false
+                        if (llArtQueueSkeleton.visibility == View.VISIBLE) setArtSkeletonVisible(true)
+                    }.start()
+                } else {
+                    skeletonAnimRunning = false
+                }
+            }.start()
+        } else if (!show) {
+            skeletonAnimRunning = false
+            llArtQueueSkeleton.animate().cancel()
+            llArtQueueSkeleton.alpha = 1f
+        }
+    }
+
+    private fun setupArtQueueRecycler() {
+        artQueueAdapter = ArtQueueAdapter(
+            configStore = configStore,
+            onClickItem = { showArtZoomDialog(it) },
+            onApproveItem = { approveArtQuick(it) },
+            onReturnItem = { showArtReviewRejectDialog(it) }
+        )
+        rvArtQueue.layoutManager = LinearLayoutManager(this)
+        rvArtQueue.adapter = artQueueAdapter
+
+        val greenBg = ColorDrawable(ContextCompat.getColor(this, R.color.brand_green))
+        val amberBg = ColorDrawable(ContextCompat.getColor(this, R.color.brand_amber))
+        val checkIcon = ContextCompat.getDrawable(this, R.drawable.ic_check_circle)
+        val undoIcon = ContextCompat.getDrawable(this, R.drawable.ic_undo_return)
+
+        val touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT) {
+            override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {
+                val pos = viewHolder.bindingAdapterPosition
+                return if (artQueueAdapter.getItemAtForSwipe(pos) != null) super.getSwipeDirs(recyclerView, viewHolder) else 0
+            }
+
+            override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean = false
+
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
+                val pos = viewHolder.bindingAdapterPosition
+                val item = artQueueAdapter.getItemAtForSwipe(pos)
+                artQueueAdapter.notifyItemChanged(pos)
+                if (item == null) return
+                if (direction == ItemTouchHelper.RIGHT) {
+                    viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    approveArtQuick(item)
+                } else if (direction == ItemTouchHelper.LEFT) {
+                    viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    showArtReviewRejectDialog(item)
+                }
+            }
+
+            override fun onChildDraw(
+                c: Canvas,
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                dX: Float,
+                dY: Float,
+                actionState: Int,
+                isCurrentlyActive: Boolean
+            ) {
+                val v = viewHolder.itemView
+                val iconMargin = (20 * resources.displayMetrics.density).toInt()
+                val iconSize = (24 * resources.displayMetrics.density).toInt()
+                val iconTop = v.top + (v.height - iconSize) / 2
+                if (dX > 0) {
+                    greenBg.setBounds(v.left, v.top, (v.left + dX).toInt(), v.bottom)
+                    greenBg.draw(c)
+                    checkIcon?.setTint(Color.WHITE)
+                    checkIcon?.setBounds(v.left + iconMargin, iconTop, v.left + iconMargin + iconSize, iconTop + iconSize)
+                    checkIcon?.draw(c)
+                } else if (dX < 0) {
+                    amberBg.setBounds((v.right + dX).toInt(), v.top, v.right, v.bottom)
+                    amberBg.draw(c)
+                    undoIcon?.setTint(Color.WHITE)
+                    undoIcon?.setBounds(v.right - iconMargin - iconSize, iconTop, v.right - iconMargin, iconTop + iconSize)
+                    undoIcon?.draw(c)
+                }
+                super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
+            }
+        })
+        touchHelper.attachToRecyclerView(rvArtQueue)
+    }
+
+    private fun approveArtQuick(item: ArtQueueItem) {
+        val nextStatus = if (item.reviewStatus == "approved") "none" else "approved"
+        val author = configStore.operatorName.ifBlank { "Móvil" }
+        ArtQueueClient.updateArtReview(configStore, item, "status", status = nextStatus, author = author) { ok, updated, err ->
+            if (ok && updated != null) {
+                replaceArtItemLocally(updated)
+                val msg = if (nextStatus == "approved") "Arte aprobado: ${item.jobTitle.ifBlank { item.fileName }}" else "Aprobación removida"
+                Snackbar.make(bottomNavBar, msg, Snackbar.LENGTH_SHORT).show()
+            } else {
+                Snackbar.make(bottomNavBar, "Error al aprobar: $err", Snackbar.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun refreshArtQueueAndNotifications() {
         if (!configStore.isPaired()) {
             val offlineItems = ArtQueueClient.loadCachedVault()
             swipeTaller.isRefreshing = false
+            setArtSkeletonVisible(false)
             if (offlineItems.isNotEmpty()) {
                 artItems = offlineItems
                 renderArtQueueUi()
             }
             return
         }
+        if (artItems.isEmpty()) setArtSkeletonVisible(true)
         ArtQueueClient.fetchArtQueue(configStore) { ok, list, err ->
             if (isFinishing || isDestroyed) return@fetchArtQueue
             swipeTaller.isRefreshing = false
+            setArtSkeletonVisible(false)
             if (ok) {
                 artItems = list
                 renderArtQueueUi()
@@ -3014,10 +3404,13 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             if (topMats.isNotBlank()) append(" · $topMats")
         }
 
-        llArtQueueContainer.removeAllViews()
         if (filtered.isEmpty()) {
             tvArtQueueEmpty.visibility = View.VISIBLE
             tvArtQueueEmpty.text = "No hay artes que coincidan con el filtro actual."
+            artQueueAdapter.submitList(emptyList())
+            rvArtQueue.visibility = View.GONE
+            llArtQueueContainer.removeAllViews()
+            llArtQueueContainer.visibility = View.GONE
             return
         }
         tvArtQueueEmpty.visibility = View.GONE
@@ -3037,26 +3430,44 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 }
             }.toList()
             "date" -> filtered.groupBy { (if (it.isPrinted()) it.printedAt else it.queueDate).take(10).ifBlank { "Hoy" } }.toList()
-            else -> listOf("" to filtered.take(100))
+            else -> listOf("" to filtered.take(150))
         }
 
-        val dp = resources.displayMetrics.density
-        for ((gTitle, gItems) in groups) {
-            if (gTitle.isNotBlank()) {
-                val hdr = TextView(this).apply {
-                    text = "$gTitle (${gItems.size})"
-                    setTextColor(cyan)
-                    textSize = 13f
-                    setTypeface(null, Typeface.BOLD)
-                    setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+        if (artViewMode == "table") {
+            rvArtQueue.visibility = View.GONE
+            llArtQueueContainer.visibility = View.VISIBLE
+            llArtQueueContainer.removeAllViews()
+            val dp = resources.displayMetrics.density
+            for ((gTitle, gItems) in groups) {
+                if (gTitle.isNotBlank()) {
+                    val hdr = TextView(this).apply {
+                        text = "$gTitle (${gItems.size})"
+                        setTextColor(cyan)
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+                    }
+                    llArtQueueContainer.addView(hdr)
                 }
-                llArtQueueContainer.addView(hdr)
+                renderArtTableAndroid(gItems, dp)
             }
-            when (artViewMode) {
-                "table" -> renderArtTableAndroid(gItems, dp)
-                "icons" -> renderArtIconsAndroid(gItems, dp)
-                else -> renderArtCardsAndroid(gItems, dp)
+        } else {
+            llArtQueueContainer.removeAllViews()
+            llArtQueueContainer.visibility = View.GONE
+            rvArtQueue.visibility = View.VISIBLE
+            val rows = ArrayList<ArtQueueRow>(filtered.size + groups.size)
+            for ((gTitle, gItems) in groups) {
+                if (gTitle.isNotBlank()) rows.add(ArtQueueRow.Header(gTitle, gItems.size))
+                if (artViewMode == "icons") {
+                    gItems.chunked(2).forEach { pair ->
+                        rows.add(ArtQueueRow.IconPair(pair[0], pair.getOrNull(1)))
+                    }
+                } else {
+                    gItems.forEach { rows.add(ArtQueueRow.ItemCard(it)) }
+                }
             }
+            artQueueAdapter.viewMode = artViewMode
+            artQueueAdapter.submitList(rows)
         }
     }
 
@@ -3254,12 +3665,19 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             setPadding(24, 24, 24, 24)
             setBackgroundColor(Color.parseColor("#0B0F1A"))
         }
-        val iv = ImageView(this).apply {
+        val iv = ZoomableImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (300 * resources.displayMetrics.density).toInt()
+                (320 * resources.displayMetrics.density).toInt()
             )
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.parseColor("#070B14"))
+        }
+        val zoomHint = TextView(this).apply {
+            text = "Pellizca para hacer zoom (1x–4x) · Doble toque"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(0, 6, 0, 4)
         }
         bindArtThumb(iv, item)
         val sla = item.deliverySla()
@@ -3334,6 +3752,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         actionRow.addView(noteBtn)
 
         container.addView(iv)
+        container.addView(zoomHint)
         container.addView(info)
         container.addView(actionRow)
         scroll.addView(container)

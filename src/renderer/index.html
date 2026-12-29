@@ -707,15 +707,7 @@
               <select id="artQueueDesignerFilter" class="input select-input input-compact" aria-label="Filtrar por diseñador">
                 <option value="">Todos los diseñadores</option>
               </select>
-              <label class="toggle-inline">
-                <input id="artQueueOnlyTodayCheckbox" type="checkbox" />
-                <span>Solo hoy</span>
-              </label>
-              <label class="toggle-inline" title="Mostrar únicamente artes con advertencias de Preflight (RGB, DPI bajo o sin medida)">
-                <input id="artQueuePreflightOnlyToggle" type="checkbox" />
-                <span>Solo alertas Preflight</span>
-              </label>
-              <span id="artQueuePreflightSummary" class="pill pill-neutral">Preflight: 0 OK · 0 alertas</span>
+              <span id="artQueuePreflightSummary" class="pill pill-neutral art-preflight-summary">Preflight: 0 OK · 0 alertas</span>
             </div>
 
             <div id="artBatchDock" class="art-batch-dock hidden" role="region" aria-label="Acciones por lote seleccionado">
@@ -1528,6 +1520,22 @@
             </div>
             <div id="fleetVideoWallGrid" class="fleet-videowall-grid">
               <div class="empty-box">Pulsa «Iniciar Mosaico» o «Capturar ahora» para ver las pantallas de las PCs en línea en tiempo real.</div>
+            </div>
+          </div>
+
+          <!-- Ubicación en vivo — Instaladores y Entregas (Android) -->
+          <div id="liveFieldLocationsCard" class="glass-card">
+            <div class="card-head">
+              <div>
+                <h2>Ubicación en vivo — Instaladores y Entregas</h2>
+                <p class="card-desc">Posición GPS reportada desde la app Android cuando un instalador o repartidor inicia su ruta o hace check-in</p>
+              </div>
+              <div class="header-actions export-toolbar-group">
+                <span id="liveFieldLocationsCountPill" class="pill pill-neutral">0 en ruta</span>
+              </div>
+            </div>
+            <div id="liveFieldLocationsList" class="live-locations-grid">
+              <div class="empty-box">Sin equipos en ruta en este momento. Activa «Iniciar ruta en vivo» desde la app Android para ver su posición aquí.</div>
             </div>
           </div>
 

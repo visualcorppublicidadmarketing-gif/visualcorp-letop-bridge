@@ -85,8 +85,6 @@
     artQueueMaterialFilter: document.getElementById('artQueueMaterialFilter'),
     artQueueAdvisorFilter: document.getElementById('artQueueAdvisorFilter'),
     artQueueDesignerFilter: document.getElementById('artQueueDesignerFilter'),
-    artQueueOnlyTodayCheckbox: document.getElementById('artQueueOnlyTodayCheckbox'),
-    artQueuePreflightOnlyToggle: document.getElementById('artQueuePreflightOnlyToggle'),
     artQueuePreflightSummary: document.getElementById('artQueuePreflightSummary'),
     artQueueGrid: document.getElementById('artQueueGrid'),
     artExplorerPane: document.getElementById('artExplorerPane'),
@@ -196,6 +194,8 @@
     fleetVideoWallRefreshBtn: document.getElementById('fleetVideoWallRefreshBtn'),
     fleetVideoWallToggleBtn: document.getElementById('fleetVideoWallToggleBtn'),
     fleetVideoWallGrid: document.getElementById('fleetVideoWallGrid'),
+    liveFieldLocationsCountPill: document.getElementById('liveFieldLocationsCountPill'),
+    liveFieldLocationsList: document.getElementById('liveFieldLocationsList'),
     fleetWarningsPanel: document.getElementById('fleetWarningsPanel'),
     fleetWarningsTitle: document.getElementById('fleetWarningsTitle'),
     fleetWarningsList: document.getElementById('fleetWarningsList'),
@@ -8025,6 +8025,8 @@
   }
 
   const selectedArtKeys = new Set();
+  let artQuickChipTodayOnly = false;
+  let artQuickChipPreflightOnly = false;
   let artQuickChipLargeOnly = false;
   let artQuickChipFinishOnly = false;
   let artQuickChipSlaOnly = false;
@@ -10220,8 +10222,8 @@
     const advVal = String(els.artQueueAdvisorFilter?.value || '').trim();
     const desVal = String(els.artQueueDesignerFilter?.value || '').trim();
     const urgVal = String(els.artQueueUrgencyFilter?.value || 'all');
-    const todayVal = els.artQueueOnlyTodayCheckbox?.checked ? '1' : '0';
-    const preflightOnlyVal = els.artQueuePreflightOnlyToggle?.checked ? '1' : '0';
+    const todayVal = artQuickChipTodayOnly ? '1' : '0';
+    const preflightOnlyVal = artQuickChipPreflightOnly ? '1' : '0';
     const sortVal = String(els.artQueueSortSelect?.value || 'priority');
     const groupVal = String(els.artQueueGroupSelect?.value || 'none');
     const nextFilterSig = [
@@ -10374,8 +10376,8 @@
     const advFilter = String(els.artQueueAdvisorFilter?.value || '').trim();
     const desFilter = String(els.artQueueDesignerFilter?.value || '').trim();
     const urgFilter = String(els.artQueueUrgencyFilter?.value || 'all');
-    const onlyToday = Boolean(els.artQueueOnlyTodayCheckbox?.checked);
-    const preflightOnly = Boolean(els.artQueuePreflightOnlyToggle?.checked);
+    const onlyToday = artQuickChipTodayOnly;
+    const preflightOnly = artQuickChipPreflightOnly;
     const sortBy = String(els.artQueueSortSelect?.value || 'priority');
     const groupBy = String(els.artQueueGroupSelect?.value || 'none');
 
@@ -11123,6 +11125,97 @@
     }
     if (els.fleetTowerPrintersPill) {
       els.fleetTowerPrintersPill.textContent = `${printers.length} impresoras`;
+    }
+
+    // 0. Ubicación en vivo de equipos Android (instaladores y entregas)
+    const liveLocations = Array.isArray(res.liveLocations) ? res.liveLocations : [];
+    const activeLocCount = liveLocations.filter((l) => l.active).length;
+    if (els.liveFieldLocationsCountPill) {
+      els.liveFieldLocationsCountPill.textContent = activeLocCount > 0
+        ? `${activeLocCount} en ruta`
+        : (liveLocations.length > 0 ? `${liveLocations.length} reciente(s)` : '0 en ruta');
+      els.liveFieldLocationsCountPill.className = activeLocCount > 0 ? 'pill pill-success' : 'pill pill-neutral';
+    }
+    if (els.liveFieldLocationsList) {
+      if (!liveLocations.length) {
+        const emptyLoc = document.createElement('div');
+        emptyLoc.className = 'empty-box';
+        emptyLoc.textContent = 'Sin equipos en ruta en este momento. Activa «Iniciar ruta en vivo» desde la app Android para ver su posición aquí.';
+        els.liveFieldLocationsList.replaceChildren(emptyLoc);
+      } else {
+        const lFrag = document.createDocumentFragment();
+        const fmtRel = (iso) => {
+          const ts = iso ? Date.parse(iso) : 0;
+          if (!ts) return '—';
+          const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+          if (sec < 60) return `hace ${sec}s`;
+          const min = Math.round(sec / 60);
+          if (min < 60) return `hace ${min} min`;
+          const hrs = Math.round(min / 60);
+          return `hace ${hrs} h`;
+        };
+        for (const loc of liveLocations) {
+          const card = document.createElement('article');
+          card.className = `live-location-card${loc.active ? ' is-active' : ''}`;
+
+          const top = document.createElement('div');
+          top.className = 'live-location-head';
+          const titleWrap = document.createElement('div');
+          const name = document.createElement('strong');
+          name.textContent = loc.displayName || 'Equipo móvil';
+          titleWrap.appendChild(name);
+          if (loc.routeLabel) {
+            const sub = document.createElement('div');
+            sub.className = 'live-location-route';
+            sub.textContent = loc.routeLabel;
+            titleWrap.appendChild(sub);
+          }
+          const badge = document.createElement('span');
+          badge.className = loc.active ? 'pill pill-success' : 'pill pill-neutral';
+          badge.textContent = loc.active ? 'En ruta' : 'Última pos.';
+          top.append(titleWrap, badge);
+
+          const meta = document.createElement('div');
+          meta.className = 'live-location-meta';
+          const metaParts = [
+            fmtRel(loc.updatedAt),
+            loc.speedKmh != null ? `${Math.round(loc.speedKmh)} km/h` : null,
+            loc.batteryPct != null ? `Bat ${Math.round(loc.batteryPct)}%` : null,
+            loc.accuracyM != null ? `±${Math.round(loc.accuracyM)} m` : null,
+          ].filter(Boolean);
+          meta.textContent = metaParts.join(' · ');
+
+          card.append(top, meta);
+          if (loc.lastCheckinNote) {
+            const ci = document.createElement('div');
+            ci.className = 'live-location-checkin';
+            ci.textContent = `Check-in: ${loc.lastCheckinNote}${loc.lastCheckinAt ? ` (${fmtRel(loc.lastCheckinAt)})` : ''}`;
+            card.appendChild(ci);
+          }
+
+          const actions = document.createElement('div');
+          actions.className = 'live-location-actions';
+          const coords = document.createElement('span');
+          coords.className = 'live-location-coords';
+          coords.textContent = `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
+          const mapBtn = document.createElement('button');
+          mapBtn.type = 'button';
+          mapBtn.className = 'btn btn-cyan btn-sm';
+          mapBtn.textContent = 'Abrir en Google Maps';
+          mapBtn.addEventListener('click', () => {
+            const url = `https://www.google.com/maps?q=${encodeURIComponent(`${loc.lat},${loc.lng}`)}`;
+            if (window.letopBridge?.openExternal) {
+              void window.letopBridge.openExternal(url);
+            } else {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            }
+          });
+          actions.append(coords, mapBtn);
+          card.appendChild(actions);
+          lFrag.appendChild(card);
+        }
+        els.liveFieldLocationsList.replaceChildren(lFrag);
+      }
     }
 
     if (!selectedFleetTargetId || !printers.some((p) => p.targetId === selectedFleetTargetId)) {
@@ -13071,10 +13164,10 @@
       const mode = chip.dataset.quickChip;
       if (mode === 'urgent' && els.artQueueUrgencyFilter) {
         els.artQueueUrgencyFilter.value = els.artQueueUrgencyFilter.value === 'urgent' ? 'all' : 'urgent';
-      } else if (mode === 'preflight' && els.artQueuePreflightOnlyToggle) {
-        els.artQueuePreflightOnlyToggle.checked = !els.artQueuePreflightOnlyToggle.checked;
-      } else if (mode === 'today' && els.artQueueOnlyTodayCheckbox) {
-        els.artQueueOnlyTodayCheckbox.checked = !els.artQueueOnlyTodayCheckbox.checked;
+      } else if (mode === 'preflight') {
+        artQuickChipPreflightOnly = !artQuickChipPreflightOnly;
+      } else if (mode === 'today') {
+        artQuickChipTodayOnly = !artQuickChipTodayOnly;
       } else if (mode === 'large') {
         artQuickChipLargeOnly = !artQuickChipLargeOnly;
       } else if (mode === 'finish') {
@@ -13093,8 +13186,8 @@
         if (els.artQueueMaterialFilter) els.artQueueMaterialFilter.value = '';
         if (els.artQueueAdvisorFilter) els.artQueueAdvisorFilter.value = '';
         if (els.artQueueDesignerFilter) els.artQueueDesignerFilter.value = '';
-        if (els.artQueueOnlyTodayCheckbox) els.artQueueOnlyTodayCheckbox.checked = false;
-        if (els.artQueuePreflightOnlyToggle) els.artQueuePreflightOnlyToggle.checked = false;
+        artQuickChipTodayOnly = false;
+        artQuickChipPreflightOnly = false;
         artQuickChipLargeOnly = false;
         artQuickChipFinishOnly = false;
         artQuickChipSlaOnly = false;
@@ -13314,8 +13407,6 @@
       els.artQueueMaterialFilter,
       els.artQueueAdvisorFilter,
       els.artQueueDesignerFilter,
-      els.artQueueOnlyTodayCheckbox,
-      els.artQueuePreflightOnlyToggle,
     ]) {
       ctrl?.addEventListener('change', () => {
         if (latestArtQueueSnap) renderArtQueueView(latestArtQueueSnap);

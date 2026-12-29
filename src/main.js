@@ -14617,7 +14617,39 @@ function bootstrap() {
           || String(a.deviceId || '').localeCompare(String(b.deviceId || ''))
         ));
 
-        return { ok: true, nodes, printers, warnings, totalNodes: nodes.length };
+        const liveLocations = [];
+        for (const dev of devices) {
+          const tel = telemetryByDevice.get(dev.id);
+          const loc = tel?.health_summary?.live_location;
+          if (!loc || typeof loc !== 'object') continue;
+          const lat = Number(loc.lat);
+          const lng = Number(loc.lng);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          const locTs = loc.updated_at ? Date.parse(loc.updated_at) : (tel.updated_at ? Date.parse(tel.updated_at) : 0);
+          const active = Boolean(loc.active);
+          if (!active && (!locTs || now - locTs > 12 * 60 * 60_000)) continue;
+          liveLocations.push({
+            deviceId: dev.id,
+            displayName: loc.operator_name || dev.assigned_person || dev.display_name || tel.hostname || 'Equipo móvil',
+            deviceLabel: dev.display_name || tel.hostname || '',
+            routeLabel: String(loc.route_label || '').trim(),
+            active,
+            lat,
+            lng,
+            accuracyM: Number.isFinite(Number(loc.accuracy_m)) ? Number(loc.accuracy_m) : null,
+            speedKmh: Number.isFinite(Number(loc.speed_kmh)) ? Number(loc.speed_kmh) : null,
+            batteryPct: Number.isFinite(Number(loc.battery_pct)) ? Number(loc.battery_pct) : null,
+            lastCheckinNote: String(loc.last_checkin_note || '').trim(),
+            lastCheckinAt: loc.last_checkin_at || null,
+            updatedAt: loc.updated_at || tel.updated_at || null,
+          });
+        }
+        liveLocations.sort((a, b) => (
+          Number(b.active) - Number(a.active)
+          || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+        ));
+
+        return { ok: true, nodes, printers, warnings, liveLocations, totalNodes: nodes.length };
       } catch (error) {
         return { ok: false, message: error.message, nodes: [], printers: [], warnings: [] };
       }

@@ -8,6 +8,7 @@
 
     <!-- Cabecera fija compacta -->
     <LinearLayout
+        android:id="@+id/topHeaderBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -445,6 +446,112 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- Ubicación en vivo (Instaladores y Entregas) -->
+                <LinearLayout
+                    android:id="@+id/cardLiveLocation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_glass_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:layout_marginEnd="8dp"
+                            android:contentDescription="Ubicación en vivo"
+                            android:src="@drawable/ic_gps_live"
+                            app:tint="@color/brand_cyan_soft" />
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Ubicación en vivo (Ruta / Instalación)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvLiveLocationStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_pill_neutral"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:text="Inactiva"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/etRouteLabel"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_input_field"
+                        android:hint="Ej: Instalación rótulo cliente / Entrega pedido #124"
+                        android:importantForAutofill="no"
+                        android:inputType="textCapSentences"
+                        android:paddingHorizontal="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
+                        android:textSize="12.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnToggleLiveLocation"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:text="Iniciar ruta"
+                            android:textAllCaps="false"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/brand_blue"
+                            app:cornerRadius="12dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnGpsCheckin"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:text="Check-in GPS"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:cornerRadius="12dp"
+                            app:strokeColor="@color/bg_card_border_cyan" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvLiveLocationCoords"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Solo transmite mientras tengas activa la ruta. Torre de Control ve tu avance en tiempo real."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
@@ -946,12 +1053,47 @@
                         android:textSize="12sp"
                         android:visibility="gone" />
 
+                    <!-- Skeleton Shimmer de carga -->
+                    <LinearLayout
+                        android:id="@+id/llArtQueueSkeleton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="76dp"
+                            android:layout_marginBottom="8dp"
+                            android:background="@drawable/bg_input_field" />
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="76dp"
+                            android:layout_marginBottom="8dp"
+                            android:background="@drawable/bg_input_field" />
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="76dp"
+                            android:background="@drawable/bg_input_field" />
+                    </LinearLayout>
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rvArtQueue"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:nestedScrollingEnabled="false" />
+
                     <LinearLayout
                         android:id="@+id/llArtQueueContainer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:orientation="vertical" />
+                        android:orientation="vertical"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <!-- Lista completa de PCs/impresoras -->
@@ -1589,6 +1731,76 @@
                         app:thumbTint="@color/text_primary"
                         app:trackTint="@color/brand_magenta" />
 
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchBgNotifications"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="48dp"
+                        android:text="Alertas en segundo plano (SLA, nuevos y devueltos)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:thumbTint="@color/text_primary"
+                        app:trackTint="@color/brand_blue" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Apariencia (Modo Claro / Oscuro)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnThemeDark"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Oscuro"
+                            android:textAllCaps="false"
+                            android:textSize="11.5sp"
+                            app:cornerRadius="10dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnThemeLight"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginHorizontal="4dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Claro"
+                            android:textAllCaps="false"
+                            android:textSize="11.5sp"
+                            app:cornerRadius="10dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnThemeSystem"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Sistema"
+                            android:textAllCaps="false"
+                            android:textSize="11.5sp"
+                            app:cornerRadius="10dp" />
+                    </LinearLayout>
+
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -2036,7 +2248,7 @@
         <LinearLayout
             android:id="@+id/navTabMando"
             android:layout_width="0dp"
-            android:layout_height="52dp"
+            android:layout_height="54dp"
             android:layout_weight="1"
             android:background="@drawable/bg_nav_item_active"
             android:clickable="true"
@@ -2044,19 +2256,19 @@
             android:gravity="center"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvNavMandoIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="◎"
-                android:textColor="@color/brand_cyan_soft"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivNavMandoIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@string/nav_mando"
+                android:src="@drawable/ic_nav_mando"
+                app:tint="@color/brand_cyan_soft" />
 
             <TextView
                 android:id="@+id/tvNavMandoLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="@string/nav_mando"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp"
@@ -2066,26 +2278,26 @@
         <LinearLayout
             android:id="@+id/navTabVista"
             android:layout_width="0dp"
-            android:layout_height="52dp"
+            android:layout_height="54dp"
             android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvNavVistaIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="▣"
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivNavVistaIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@string/nav_vista"
+                android:src="@drawable/ic_nav_vista"
+                app:tint="@color/text_secondary" />
 
             <TextView
                 android:id="@+id/tvNavVistaLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="@string/nav_vista"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp"
@@ -2095,26 +2307,26 @@
         <LinearLayout
             android:id="@+id/navTabTaller"
             android:layout_width="0dp"
-            android:layout_height="52dp"
+            android:layout_height="54dp"
             android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvNavTallerIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="▤"
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivNavTallerIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@string/nav_taller"
+                android:src="@drawable/ic_nav_taller"
+                app:tint="@color/text_secondary" />
 
             <TextView
                 android:id="@+id/tvNavTallerLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="@string/nav_taller"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp"
@@ -2124,26 +2336,26 @@
         <LinearLayout
             android:id="@+id/navTabFlota"
             android:layout_width="0dp"
-            android:layout_height="52dp"
+            android:layout_height="54dp"
             android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvNavFlotaIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="⌘"
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivNavFlotaIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@string/nav_flota"
+                android:src="@drawable/ic_nav_flota"
+                app:tint="@color/text_secondary" />
 
             <TextView
                 android:id="@+id/tvNavFlotaLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="@string/nav_flota"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp"
@@ -2153,26 +2365,26 @@
         <LinearLayout
             android:id="@+id/navTabAjustes"
             android:layout_width="0dp"
-            android:layout_height="52dp"
+            android:layout_height="54dp"
             android:layout_weight="1"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvNavAjustesIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="⚙"
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivNavAjustesIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@string/nav_ajustes"
+                android:src="@drawable/ic_nav_ajustes"
+                app:tint="@color/text_secondary" />
 
             <TextView
                 android:id="@+id/tvNavAjustesLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="@string/nav_ajustes"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp"

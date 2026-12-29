@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.VisualCorpLetopRemote" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Theme.VisualCorpLetopRemote" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/brand_blue</item>
         <item name="colorSecondary">@color/brand_magenta</item>
-        <item name="android:statusBarColor">@color/bg_deep</item>
-        <item name="android:navigationBarColor">@color/bg_deep</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowBackground">@color/bg_deep</item>
+        <item name="android:windowLightStatusBar">@bool/is_light_theme</item>
+        <item name="android:windowLightNavigationBar">@bool/is_light_theme</item>
     </style>
 </resources>

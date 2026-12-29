@@ -668,5 +668,53 @@ class ConfigStore(context: Context) {
         private const val KEY_LAN_TOKEN = "lan_token_enc"
         private const val KEY_AUTH_MODE = "auth_mode"
         private const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier_enc"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_BG_NOTIFS_ENABLED = "bg_notifications_enabled"
+        private const val KEY_LAST_NOTIFIED_ART_IDS = "last_notified_art_ids"
+        private const val KEY_LAST_NOTIFIED_NOTIF_IDS = "last_notified_notif_ids"
+        private const val KEY_LAST_SLA_ALERTED_IDS = "last_sla_alerted_ids"
+        private const val KEY_LIVE_ROUTE_LABEL = "live_route_label"
     }
+
+    var themeMode: String
+        get() = prefs.getString(KEY_THEME_MODE, "dark").orEmpty().ifBlank { "dark" }
+        set(value) {
+            val clean = when (value) {
+                "light", "dark", "system" -> value
+                else -> "dark"
+            }
+            prefs.edit().putString(KEY_THEME_MODE, clean).apply()
+        }
+
+    var bgNotificationsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BG_NOTIFS_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BG_NOTIFS_ENABLED, value).apply()
+        }
+
+    var liveRouteLabel: String
+        get() = prefs.getString(KEY_LIVE_ROUTE_LABEL, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_LIVE_ROUTE_LABEL, value.trim().take(120)).apply()
+        }
+
+    private fun readIdSet(key: String): MutableSet<String> {
+        val raw = prefs.getString(key, "").orEmpty()
+        if (raw.isBlank()) return LinkedHashSet()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+    }
+
+    private fun writeIdSet(key: String, ids: Set<String>, maxSize: Int = 200) {
+        val trimmed = ids.toList().takeLast(maxSize)
+        prefs.edit().putString(key, trimmed.joinToString(",")).apply()
+    }
+
+    fun getLastNotifiedArtIds(): MutableSet<String> = readIdSet(KEY_LAST_NOTIFIED_ART_IDS)
+    fun saveLastNotifiedArtIds(ids: Set<String>) = writeIdSet(KEY_LAST_NOTIFIED_ART_IDS, ids)
+
+    fun getLastNotifiedNotifIds(): MutableSet<String> = readIdSet(KEY_LAST_NOTIFIED_NOTIF_IDS)
+    fun saveLastNotifiedNotifIds(ids: Set<String>) = writeIdSet(KEY_LAST_NOTIFIED_NOTIF_IDS, ids)
+
+    fun getLastSlaAlertedIds(): MutableSet<String> = readIdSet(KEY_LAST_SLA_ALERTED_IDS)
+    fun saveLastSlaAlertedIds(ids: Set<String>) = writeIdSet(KEY_LAST_SLA_ALERTED_IDS, ids)
 }

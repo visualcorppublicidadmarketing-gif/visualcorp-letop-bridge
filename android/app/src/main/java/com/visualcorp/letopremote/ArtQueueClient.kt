@@ -313,7 +313,7 @@ object ArtQueueClient {
         return null
     }
 
-    private fun parseArtQueueArray(arr: JSONArray): List<ArtQueueItem> {
+    internal fun parseArtQueueArray(arr: JSONArray): List<ArtQueueItem> {
         val list = ArrayList<ArtQueueItem>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -613,6 +613,62 @@ object ArtQueueClient {
             } catch (e: Exception) {
                 mainHandler.post { onDone(false, null, e.message ?: "Sin red") }
             }
+        }
+    }
+
+    internal fun approveArtByIdSync(configStore: ConfigStore, artId: String, author: String): Boolean {
+        if (!configStore.isPaired() || artId.isBlank()) return false
+        if (!ensureFreshToken(configStore)) return false
+        val urlBase = configStore.supabaseUrl
+        val anonKey = configStore.supabaseKey
+        val token = configStore.accessToken
+        val getUrl = "$urlBase/rest/v1/fleet_art_queue?select=id,tiff_meta&id=eq.$artId&limit=1"
+        val getReq = Request.Builder()
+            .url(getUrl)
+            .get()
+            .header("apikey", anonKey)
+            .header("Authorization", "Bearer $token")
+            .build()
+        val metaObj = try {
+            client.newCall(getReq).execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                val first = arr.optJSONObject(0) ?: return false
+                first.optJSONObject("tiff_meta") ?: JSONObject()
+            }
+        } catch (_: Exception) {
+            return false
+        }
+        val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date())
+        val existingRev = metaObj.optJSONObject("review") ?: JSONObject()
+        val nextRev = JSONObject().apply {
+            put("status", "approved")
+            put("reason", "")
+            put("updatedBy", author.ifBlank { "Móvil" })
+            put("updatedAt", nowIso)
+            put("notes", existingRev.optJSONArray("notes") ?: JSONArray())
+        }
+        metaObj.put("review", nextRev)
+
+        val patchUrl = "$urlBase/rest/v1/fleet_art_queue?id=eq.$artId"
+        val body = JSONObject().apply {
+            put("tiff_meta", metaObj)
+            put("updated_at", nowIso)
+        }.toString()
+        val patchReq = Request.Builder()
+            .url(patchUrl)
+            .patch(body.toRequestBody(jsonMediaType))
+            .header("apikey", anonKey)
+            .header("Authorization", "Bearer $token")
+            .header("Prefer", "return=minimal")
+            .header("Content-Type", "application/json")
+            .build()
+        return try {
+            client.newCall(patchReq).execute().use { resp -> resp.isSuccessful }
+        } catch (_: Exception) {
+            false
         }
     }
 
