@@ -245,8 +245,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var llArtQueueSkeleton: LinearLayout
     private lateinit var rvArtQueue: RecyclerView
     private lateinit var llArtQueueContainer: LinearLayout
+    private lateinit var llArtLoadMoreBar: LinearLayout
+    private lateinit var btnArtLoadMore: MaterialButton
+    private lateinit var btnArtShowAll: MaterialButton
     private lateinit var artQueueAdapter: ArtQueueAdapter
     private var skeletonAnimRunning = false
+    private var artVisibleLimit: Int = 60
 
     private var artItems: List<ArtQueueItem> = emptyList()
     private var artNotifications: List<ArtNotificationItem> = emptyList()
@@ -686,6 +690,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         llArtQueueSkeleton = findViewById(R.id.llArtQueueSkeleton)
         rvArtQueue = findViewById(R.id.rvArtQueue)
         llArtQueueContainer = findViewById(R.id.llArtQueueContainer)
+        llArtLoadMoreBar = findViewById(R.id.llArtLoadMoreBar)
+        btnArtLoadMore = findViewById(R.id.btnArtLoadMore)
+        btnArtShowAll = findViewById(R.id.btnArtShowAll)
 
         etOperatorName = findViewById(R.id.etOperatorName)
         btnSaveOperator = findViewById(R.id.btnSaveOperator)
@@ -908,9 +915,11 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnSignOut.setOnClickListener {
             confirmAndSignOut()
         }
-        btnArtScopePending.setOnClickListener { artScopeMode = "pending"; renderArtQueueUi() }
-        btnArtScopePrinted.setOnClickListener { artScopeMode = "printed"; renderArtQueueUi() }
-        btnArtScopeAll.setOnClickListener { artScopeMode = "all"; renderArtQueueUi() }
+        btnArtScopePending.setOnClickListener { artScopeMode = "pending"; artVisibleLimit = 60; renderArtQueueUi() }
+        btnArtScopePrinted.setOnClickListener { artScopeMode = "printed"; artVisibleLimit = 60; renderArtQueueUi() }
+        btnArtScopeAll.setOnClickListener { artScopeMode = "all"; artVisibleLimit = 60; renderArtQueueUi() }
+        btnArtLoadMore.setOnClickListener { artVisibleLimit += 60; renderArtQueueUi() }
+        btnArtShowAll.setOnClickListener { artVisibleLimit = Int.MAX_VALUE; renderArtQueueUi() }
         btnArtViewCards.setOnClickListener { artViewMode = "cards"; renderArtQueueUi() }
         btnArtViewTable.setOnClickListener { artViewMode = "table"; renderArtQueueUi() }
         btnArtViewIcons.setOnClickListener { artViewMode = "icons"; renderArtQueueUi() }
@@ -3822,9 +3831,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             "rejected" -> " · [Devueltos]"
             else -> ""
         }
+        val visibleItems = filtered.take(artVisibleLimit)
+        val remainingCount = (filtered.size - visibleItems.size).coerceAtLeast(0)
+        val showingText = if (remainingCount > 0) " (viendo ${visibleItems.size} de ${filtered.size})" else ""
         tvArtQueueSummary.text = buildString {
             append("${offlineBadge}${pendingAll.size} pend ($urgentCount urg/SLA) · ${printedAll.size} impr 60d$filterLbl")
-            append("\n${filtered.size} en vista · ${totalCopies}V · ${String.format(Locale.US, "%.2f", totalSqm)} m²")
+            append("\n${filtered.size} en vista$showingText · ${totalCopies}V · ${String.format(Locale.US, "%.2f", totalSqm)} m²")
             if (topMats.isNotBlank()) append(" · $topMats")
         }
 
@@ -3835,14 +3847,23 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             rvArtQueue.visibility = View.GONE
             llArtQueueContainer.removeAllViews()
             llArtQueueContainer.visibility = View.GONE
+            llArtLoadMoreBar.visibility = View.GONE
             return
         }
         tvArtQueueEmpty.visibility = View.GONE
 
+        if (remainingCount > 0) {
+            llArtLoadMoreBar.visibility = View.VISIBLE
+            btnArtLoadMore.text = "Mostrar +${minOf(60, remainingCount)} (quedan $remainingCount)"
+            btnArtShowAll.text = "Ver todos (${filtered.size})"
+        } else {
+            llArtLoadMoreBar.visibility = View.GONE
+        }
+
         val groups: List<Pair<String, List<ArtQueueItem>>> = when (artGroupMode) {
-            "material" -> filtered.groupBy { it.materialLabel.ifBlank { "Sin especificar" } }.toList()
-            "advisor" -> filtered.groupBy { it.advisorName.ifBlank { "Sin asesor" } }.toList()
-            "urgency" -> filtered.groupBy {
+            "material" -> visibleItems.groupBy { it.materialLabel.ifBlank { "Sin especificar" } }.toList()
+            "advisor" -> visibleItems.groupBy { it.advisorName.ifBlank { "Sin asesor" } }.toList()
+            "urgency" -> visibleItems.groupBy {
                 when {
                     it.isPrinted() -> "Impresos (60d)"
                     it.deliverySla()?.level == "overdue" -> "SLA Atrasado"
@@ -3853,8 +3874,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     else -> "Cola normal"
                 }
             }.toList()
-            "date" -> filtered.groupBy { (if (it.isPrinted()) it.printedAt else it.queueDate).take(10).ifBlank { "Hoy" } }.toList()
-            else -> listOf("" to filtered.take(150))
+            "date" -> visibleItems.groupBy { (if (it.isPrinted()) it.printedAt else it.queueDate).take(10).ifBlank { "Hoy" } }.toList()
+            else -> listOf("" to visibleItems)
         }
 
         if (artViewMode == "table") {
@@ -3879,7 +3900,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             llArtQueueContainer.removeAllViews()
             llArtQueueContainer.visibility = View.GONE
             rvArtQueue.visibility = View.VISIBLE
-            val rows = ArrayList<ArtQueueRow>(filtered.size + groups.size)
+            val rows = ArrayList<ArtQueueRow>(visibleItems.size + groups.size)
             for ((gTitle, gItems) in groups) {
                 if (gTitle.isNotBlank()) rows.add(ArtQueueRow.Header(gTitle, gItems.size))
                 if (artViewMode == "icons") {
@@ -3891,7 +3912,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 }
             }
             artQueueAdapter.viewMode = artViewMode
-            artQueueAdapter.submitList(rows)
+            artQueueAdapter.submitList(rows) {
+                rvArtQueue.requestLayout()
+            }
         }
     }
 

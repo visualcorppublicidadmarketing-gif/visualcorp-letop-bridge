@@ -313,6 +313,12 @@ object ArtQueueClient {
         return null
     }
 
+    private fun JSONObject.optCleanString(key: String, default: String = ""): String {
+        if (isNull(key)) return default
+        val raw = optString(key, default)
+        return if (raw.equals("null", ignoreCase = true)) default else raw
+    }
+
     internal fun parseArtQueueArray(arr: JSONArray): List<ArtQueueItem> {
         val list = ArrayList<ArtQueueItem>(arr.length())
         for (i in 0 until arr.length()) {
@@ -322,7 +328,7 @@ object ArtQueueClient {
             if (fArr != null) {
                 for (j in 0 until fArr.length()) {
                     val s = fArr.optString(j, "").trim()
-                    if (s.isNotEmpty()) finishes.add(s)
+                    if (s.isNotEmpty() && !s.equals("null", ignoreCase = true)) finishes.add(s)
                 }
             }
             val preWarnings = mutableListOf<String>()
@@ -330,64 +336,64 @@ object ArtQueueClient {
             if (wArr != null) {
                 for (j in 0 until wArr.length()) {
                     val s = wArr.optString(j, "").trim()
-                    if (s.isNotEmpty()) preWarnings.add(s)
+                    if (s.isNotEmpty() && !s.equals("null", ignoreCase = true)) preWarnings.add(s)
                 }
             }
             val metaObj = o.optJSONObject("tiff_meta")
             val revObj = metaObj?.optJSONObject("review")
-            val revStatusRaw = revObj?.optString("status", "none").orEmpty()
+            val revStatusRaw = revObj?.optCleanString("status", "none").orEmpty()
             val revStatus = if (revStatusRaw == "approved" || revStatusRaw == "rejected") revStatusRaw else "none"
-            val revReason = revObj?.optString("reason", "").orEmpty().trim()
-            val revBy = revObj?.optString("updatedBy", "").orEmpty().trim()
+            val revReason = revObj?.optCleanString("reason", "").orEmpty().trim()
+            val revBy = revObj?.optCleanString("updatedBy", "").orEmpty().trim()
             val revNotes = mutableListOf<ArtNoteItem>()
             val nArr = revObj?.optJSONArray("notes")
             if (nArr != null) {
                 for (j in 0 until nArr.length()) {
                     val no = nArr.optJSONObject(j) ?: continue
-                    val txt = no.optString("text", "").trim()
+                    val txt = no.optCleanString("text", "").trim()
                     if (txt.isEmpty()) continue
                     revNotes.add(
                         ArtNoteItem(
-                            id = no.optString("id", "n-$j"),
+                            id = no.optCleanString("id", "n-$j"),
                             text = txt,
-                            author = no.optString("author", "Equipo"),
-                            at = no.optString("at", ""),
+                            author = no.optCleanString("author", "Equipo"),
+                            at = no.optCleanString("at", ""),
                         )
                     )
                 }
             }
             list.add(
                 ArtQueueItem(
-                    id = o.optString("id", ""),
-                    queueDate = o.optString("queue_date", ""),
-                    fileKey = o.optString("file_key", ""),
-                    fileName = o.optString("file_name", ""),
-                    fileExt = o.optString("file_ext", ""),
+                    id = o.optCleanString("id", ""),
+                    queueDate = o.optCleanString("queue_date", ""),
+                    fileKey = o.optCleanString("file_key", ""),
+                    fileName = o.optCleanString("file_name", ""),
+                    fileExt = o.optCleanString("file_ext", ""),
                     fileSizeBytes = o.optLong("file_size_bytes", 0L),
-                    detectedAt = o.optString("detected_at", ""),
-                    printedAt = o.optString("printed_at", ""),
-                    printedFolder = o.optString("printed_folder", ""),
-                    materialCode = o.optString("material_code", ""),
-                    materialLabel = o.optString("material_label", ""),
-                    jobTitle = o.optString("job_title", ""),
+                    detectedAt = o.optCleanString("detected_at", ""),
+                    printedAt = o.optCleanString("printed_at", ""),
+                    printedFolder = o.optCleanString("printed_folder", ""),
+                    materialCode = o.optCleanString("material_code", ""),
+                    materialLabel = o.optCleanString("material_label", ""),
+                    jobTitle = o.optCleanString("job_title", ""),
                     widthCm = if (o.isNull("width_cm")) null else o.optDouble("width_cm"),
                     heightCm = if (o.isNull("height_cm")) null else o.optDouble("height_cm"),
                     copies = o.optInt("copies", 1).coerceAtLeast(1),
                     totalSqm = if (o.isNull("total_sqm")) null else o.optDouble("total_sqm"),
-                    advisorName = o.optString("advisor_name", ""),
-                    designerName = o.optString("designer_name", ""),
-                    sourceHostname = o.optString("source_hostname", ""),
+                    advisorName = o.optCleanString("advisor_name", ""),
+                    designerName = o.optCleanString("designer_name", ""),
+                    sourceHostname = o.optCleanString("source_hostname", ""),
                     isUrgent = o.optBoolean("is_urgent", false),
-                    deliveryTimeText = o.optString("delivery_time_text", ""),
+                    deliveryTimeText = o.optCleanString("delivery_time_text", ""),
                     finishTags = finishes,
-                    status = o.optString("status", "pending"),
-                    thumbPath = o.optString("thumb_path", ""),
-                    workerHostname = o.optString("worker_hostname", ""),
-                    lastError = o.optString("last_error", ""),
-                    orderCode = o.optString("order_code", ""),
-                    customerName = o.optString("customer_name", ""),
-                    customerPhone = o.optString("customer_phone", ""),
-                    paymentStatus = o.optString("payment_status", ""),
+                    status = o.optCleanString("status", "pending").ifBlank { "pending" },
+                    thumbPath = o.optCleanString("thumb_path", ""),
+                    workerHostname = o.optCleanString("worker_hostname", ""),
+                    lastError = o.optCleanString("last_error", ""),
+                    orderCode = o.optCleanString("order_code", ""),
+                    customerName = o.optCleanString("customer_name", ""),
+                    customerPhone = o.optCleanString("customer_phone", ""),
+                    paymentStatus = o.optCleanString("payment_status", ""),
                     saleBalance = if (o.isNull("sale_balance")) null else o.optDouble("sale_balance"),
                     preflightWarnings = preWarnings,
                     reviewStatus = revStatus,
@@ -453,50 +459,83 @@ object ArtQueueClient {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             val cutoffIso = cutoffSdf.format(Date(System.currentTimeMillis() - RETENTION_60D_MS))
-            val orFilter = "(status.in.(pending,processing,ready,failed),and(status.eq.printed,printed_at.gte.$cutoffIso))"
+            val selectCols = "id,queue_date,file_key,file_name,file_ext,file_size_bytes,detected_at,printed_at,printed_folder,material_code,material_label,job_title,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,source_hostname,is_urgent,delivery_time_text,finish_tags,status,thumb_path,worker_hostname,last_error,order_code,customer_name,customer_phone,payment_status,sale_balance,preflight_warnings,tiff_meta"
 
-            val httpUrl = "$urlBase/rest/v1/fleet_art_queue".toHttpUrlOrNull()?.newBuilder()
-                ?.addQueryParameter(
-                    "select",
-                    "id,queue_date,file_key,file_name,file_ext,file_size_bytes,detected_at,printed_at,printed_folder,material_code,material_label,job_title,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,source_hostname,is_urgent,delivery_time_text,finish_tags,status,thumb_path,worker_hostname,last_error,order_code,customer_name,customer_phone,payment_status,sale_balance,preflight_warnings,tiff_meta"
-                )
-                ?.addQueryParameter("organization_id", "eq.$orgId")
-                ?.addQueryParameter("branch_id", "eq.$branchId")
-                ?.addQueryParameter("or", orFilter)
-                ?.addQueryParameter("order", "is_urgent.desc,detected_at.desc")
-                ?.addQueryParameter("limit", "400")
-                ?.build()
-
-            if (httpUrl == null) {
-                mainHandler.post { onResult(false, emptyList(), "URL de Supabase inválida.") }
-                return@execute
+            fun fetchRows(filterByBranch: Boolean, isPrintedQuery: Boolean): Pair<Int, JSONArray?> {
+                val builder = "$urlBase/rest/v1/fleet_art_queue".toHttpUrlOrNull()?.newBuilder()
+                    ?.addQueryParameter("select", selectCols)
+                    ?.addQueryParameter("organization_id", "eq.$orgId")
+                if (filterByBranch && branchId.isNotBlank()) {
+                    builder?.addQueryParameter("branch_id", "eq.$branchId")
+                }
+                if (isPrintedQuery) {
+                    builder?.addQueryParameter("status", "eq.printed")
+                    builder?.addQueryParameter("or", "(printed_at.gte.$cutoffIso,printed_at.is.null)")
+                    builder?.addQueryParameter("order", "printed_at.desc.nullslast,detected_at.desc")
+                    builder?.addQueryParameter("limit", "1000")
+                } else {
+                    builder?.addQueryParameter("status", "in.(pending,processing,ready,failed)")
+                    builder?.addQueryParameter("order", "is_urgent.desc,detected_at.desc")
+                    builder?.addQueryParameter("limit", "500")
+                }
+                val httpUrl = builder?.build() ?: return 0 to null
+                val req = Request.Builder()
+                    .url(httpUrl)
+                    .get()
+                    .header("apikey", anonKey)
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                return client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) resp.code to null
+                    else resp.code to JSONArray(body)
+                }
             }
 
-            val req = Request.Builder()
-                .url(httpUrl)
-                .get()
-                .header("apikey", anonKey)
-                .header("Authorization", "Bearer $token")
-                .build()
-
             try {
-                client.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val cached = loadCachedVault()
-                        lastLoadWasOffline = cached.isNotEmpty()
-                        mainHandler.post {
-                            if (cached.isNotEmpty()) onResult(true, cached, "Modo Bóveda Offline (HTTP ${resp.code})")
-                            else onResult(false, emptyList(), "Error HTTP ${resp.code}")
-                        }
-                        return@execute
+                // Separate queries guarantee pending items are never pushed out by printed history
+                var (codeP, pendingArr) = fetchRows(filterByBranch = true, isPrintedQuery = false)
+                var (codeR, printedArr) = fetchRows(filterByBranch = true, isPrintedQuery = true)
+
+                val branchFailed = pendingArr == null && printedArr == null
+                if (branchFailed) {
+                    val cached = loadCachedVault()
+                    lastLoadWasOffline = cached.isNotEmpty()
+                    val errCode = if (codeP != 200) codeP else codeR
+                    mainHandler.post {
+                        if (cached.isNotEmpty()) onResult(true, cached, "Modo Bóveda Offline (HTTP $errCode)")
+                        else onResult(false, emptyList(), "Error HTTP $errCode")
                     }
-                    val arr = JSONArray(body)
-                    val list = parseArtQueueArray(arr)
-                    saveVaultJson(body)
-                    lastLoadWasOffline = false
-                    mainHandler.post { onResult(true, list, "") }
+                    return@execute
                 }
+
+                // Match web CloudArtQueuePanel: if Google Staff sees 0 rows in branch, query org-wide
+                val initialTotal = (pendingArr?.length() ?: 0) + (printedArr?.length() ?: 0)
+                if (initialTotal == 0 && configStore.isGoogleStaffMode()) {
+                    val (_, orgPending) = fetchRows(filterByBranch = false, isPrintedQuery = false)
+                    val (_, orgPrinted) = fetchRows(filterByBranch = false, isPrintedQuery = true)
+                    if (orgPending != null) pendingArr = orgPending
+                    if (orgPrinted != null) printedArr = orgPrinted
+                }
+
+                val mergedJson = JSONArray()
+                val seenKeys = HashSet<String>()
+                fun appendUnique(src: JSONArray?) {
+                    if (src == null) return
+                    for (i in 0 until src.length()) {
+                        val o = src.optJSONObject(i) ?: continue
+                        val key = o.optCleanString("id").ifBlank { o.optCleanString("file_key") }
+                        if (key.isNotBlank() && !seenKeys.add(key)) continue
+                        mergedJson.put(o)
+                    }
+                }
+                appendUnique(pendingArr)
+                appendUnique(printedArr)
+
+                val list = parseArtQueueArray(mergedJson)
+                saveVaultJson(mergedJson.toString())
+                lastLoadWasOffline = false
+                mainHandler.post { onResult(true, list, "") }
             } catch (e: Exception) {
                 val cached = loadCachedVault()
                 lastLoadWasOffline = cached.isNotEmpty()

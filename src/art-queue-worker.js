@@ -1606,7 +1606,7 @@ function createArtQueueService({
     if (dirReadable && (forceSubfolderScan || nowMs - lastSubfolderScanAt >= 120000)) {
       cachedPrintedSubfolderItems =
         (await withSmbTimeout(
-          scanPrintedSubfoldersAsync(dirPath, { maxAgeDays: 7, maxItems: 120, nowMs }),
+          scanPrintedSubfoldersAsync(dirPath, { maxAgeDays: 14, maxItems: 250, nowMs }),
           12000,
           cachedPrintedSubfolderItems
         )) || [];
@@ -1862,14 +1862,18 @@ function createArtQueueService({
 
     if (printedItems.length) {
       try {
-        const { error: printedUpsertErr } = await sb
-          .from('fleet_art_queue')
-          .upsert(printedItems.slice(0, 80).map((i) => toRow(i, 'printed')), {
-            onConflict: 'organization_id,branch_id,queue_date,file_key',
-            ignoreDuplicates: true,
-          });
-        if (printedUpsertErr) {
-          appendLog('warn', `Historial impresos Cola de Artes: ${printedUpsertErr.message}`);
+        const chunkSize = 100;
+        for (let i = 0; i < printedItems.length; i += chunkSize) {
+          const chunk = printedItems.slice(i, i + chunkSize).map((it) => toRow(it, 'printed'));
+          const { error: printedUpsertErr } = await sb
+            .from('fleet_art_queue')
+            .upsert(chunk, {
+              onConflict: 'organization_id,branch_id,queue_date,file_key',
+              ignoreDuplicates: true,
+            });
+          if (printedUpsertErr) {
+            appendLog('warn', `Historial impresos Cola de Artes: ${printedUpsertErr.message}`);
+          }
         }
       } catch (err) {
         appendLog('warn', `Historial impresos Cola de Artes: ${err?.message || err}`);
