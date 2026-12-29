@@ -315,6 +315,11 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var etWebUrl: EditText
     private lateinit var btnOpenWeb: MaterialButton
     private lateinit var tvAppVersion: TextView
+    private lateinit var bannerAppUpdate: LinearLayout
+    private lateinit var tvBannerUpdateText: TextView
+    private lateinit var btnBannerInstallNow: MaterialButton
+    private lateinit var btnBannerDismiss: MaterialButton
+    private lateinit var switchAutoUpdate: SwitchMaterial
     private lateinit var btnCheckUpdate: MaterialButton
     private lateinit var btnInstallUpdate: MaterialButton
     private lateinit var progressUpdate: ProgressBar
@@ -323,6 +328,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private var suppressSwitchEvents = false
     private var suppressTtsSwitchEvents = false
     private var availableUpdate: UpdateInfo? = null
+    private var pendingInstallUpdate: UpdateInfo? = null
+    private var bannerDismissedVersion: String = ""
     private var updateDownloading = false
 
     private var realtimeState: RealtimeConnectionState = RealtimeConnectionState.DISCONNECTED
@@ -422,6 +429,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         if (configStore.bgNotificationsEnabled) {
             ArtBackgroundWorker.schedule(this)
         }
+        if (configStore.autoUpdateEnabled) {
+            AppUpdateWorker.schedule(this)
+        }
         bindViews()
         applyEdgeToEdgeInsets()
         setupArtQueueRecycler()
@@ -439,6 +449,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         requestNotificationsPermissionIfNeeded()
 
         tvAppVersion.text = getString(R.string.app_version_label, AppUpdater.getInstalledVersion(this))
+        showCachedReadyUpdateIfAny()
         handleIncomingIntent(intent)
         checkForUpdates(silent = true)
     }
@@ -474,6 +485,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     renderVolumeTestFeedback(direction, tapCount, source, resolved)
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pending = pendingInstallUpdate
+        if (pending != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+            pendingInstallUpdate = null
+            installAvailableUpdate(pending)
         }
     }
 
@@ -708,6 +728,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         etWebUrl = findViewById(R.id.etWebUrl)
         btnOpenWeb = findViewById(R.id.btnOpenWeb)
         tvAppVersion = findViewById(R.id.tvAppVersion)
+        bannerAppUpdate = findViewById(R.id.bannerAppUpdate)
+        tvBannerUpdateText = findViewById(R.id.tvBannerUpdateText)
+        btnBannerInstallNow = findViewById(R.id.btnBannerInstallNow)
+        btnBannerDismiss = findViewById(R.id.btnBannerDismiss)
+        switchAutoUpdate = findViewById(R.id.switchAutoUpdate)
+        switchAutoUpdate.isChecked = configStore.autoUpdateEnabled
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
         btnInstallUpdate = findViewById(R.id.btnInstallUpdate)
         progressUpdate = findViewById(R.id.progressUpdate)
@@ -1056,6 +1082,31 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
         btnOpenBatterySettings.setOnClickListener {
             openBatteryOptimizationSettings()
+        }
+        switchAutoUpdate.setOnCheckedChangeListener { _, isChecked ->
+            configStore.autoUpdateEnabled = isChecked
+            if (isChecked) {
+                AppUpdateWorker.schedule(this)
+                Snackbar.make(bottomNavBar, "Auto-descarga de actualizaciones activada.", Snackbar.LENGTH_SHORT).show()
+                checkForUpdates(silent = true)
+            } else {
+                AppUpdateWorker.cancel(this)
+                Snackbar.make(bottomNavBar, "Auto-descarga pausada.", Snackbar.LENGTH_SHORT).show()
+            }
+        }
+        btnBannerInstallNow.setOnClickListener {
+            val ready = availableUpdate
+            if (ready != null) {
+                installAvailableUpdate(ready)
+            } else {
+                AppUpdater.getLatestReadyDownloadedApk(this)?.let { (ver, _) ->
+                    installAvailableUpdate(UpdateInfo(ver, "", ""))
+                }
+            }
+        }
+        btnBannerDismiss.setOnClickListener {
+            bannerDismissedVersion = availableUpdate?.latestVersion.orEmpty()
+            bannerAppUpdate.visibility = View.GONE
         }
 
         btnGoogleSignIn.setOnClickListener { startGoogleSignIn() }
@@ -2878,6 +2929,18 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val triggerVer = intent?.getStringExtra("trigger_install_update").orEmpty().trim()
+        if (triggerVer.isNotEmpty()) {
+            intent?.removeExtra("trigger_install_update")
+            val cachedFile = AppUpdater.getDownloadedApkForVersion(this, triggerVer)
+            if (cachedFile != null) {
+                val info = UpdateInfo(triggerVer, "", "")
+                availableUpdate = info
+                installAvailableUpdate(info)
+            } else {
+                checkForUpdates(silent = false)
+            }
+        }
         if (intent?.getStringExtra("open_tab") == "taller") {
             intent.removeExtra("open_tab")
             selectTab(MainTab.TALLER)
@@ -2983,6 +3046,19 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         tvStatus.text = text
     }
 
+    private fun showCachedReadyUpdateIfAny() {
+        val ready = AppUpdater.getLatestReadyDownloadedApk(this) ?: return
+        val ver = ready.first
+        if (bannerDismissedVersion == ver) return
+        if (availableUpdate == null) {
+            availableUpdate = UpdateInfo(ver, "", "Descargada y verificada en segundo plano.")
+        }
+        tvBannerUpdateText.text = "v$ver lista para instalar"
+        btnInstallUpdate.text = "Instalar v$ver (lista)"
+        btnInstallUpdate.visibility = View.VISIBLE
+        bannerAppUpdate.visibility = View.VISIBLE
+    }
+
     private fun checkForUpdates(silent: Boolean) {
         if (!silent) {
             setStatus("Buscando actualizaciones en GitHub Releases…")
@@ -2993,12 +3069,37 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             btnCheckUpdate.isEnabled = true
             if (info != null) {
                 availableUpdate = info
-                btnInstallUpdate.text = getString(R.string.btn_install_update, info.latestVersion)
+                val alreadyDownloaded = AppUpdater.getDownloadedApkForVersion(this, info.latestVersion) != null
+                btnInstallUpdate.text = if (alreadyDownloaded) {
+                    "Instalar v${info.latestVersion} (lista)"
+                } else {
+                    getString(R.string.btn_install_update, info.latestVersion)
+                }
                 btnInstallUpdate.visibility = View.VISIBLE
-                setStatus("Nueva versión disponible: v${info.latestVersion}. Ve a Ajustes para instalar.")
+                if (alreadyDownloaded) {
+                    if (bannerDismissedVersion != info.latestVersion) {
+                        tvBannerUpdateText.text = "v${info.latestVersion} lista para instalar"
+                        bannerAppUpdate.visibility = View.VISIBLE
+                    }
+                    setStatus("v${info.latestVersion} lista para instalar en 1 toque.")
+                } else if (configStore.autoUpdateEnabled) {
+                    setStatus("Descargando v${info.latestVersion} en segundo plano…")
+                    AppUpdater.downloadApkSilentlyAsync(this, info) { file ->
+                        if (isFinishing || isDestroyed || file == null) return@downloadApkSilentlyAsync
+                        btnInstallUpdate.text = "Instalar v${info.latestVersion} (lista)"
+                        if (bannerDismissedVersion != info.latestVersion) {
+                            tvBannerUpdateText.text = "v${info.latestVersion} lista para instalar"
+                            bannerAppUpdate.visibility = View.VISIBLE
+                        }
+                        setStatus("v${info.latestVersion} descargada y verificada. Toca Actualizar.")
+                    }
+                } else {
+                    setStatus("Nueva versión disponible: v${info.latestVersion}. Ve a Ajustes para instalar.")
+                }
             } else {
                 availableUpdate = null
                 btnInstallUpdate.visibility = View.GONE
+                bannerAppUpdate.visibility = View.GONE
                 if (!silent) {
                     setStatus(error ?: "Ya tienes la última versión instalada (v${AppUpdater.getInstalledVersion(this)}).")
                 }
@@ -3032,7 +3133,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         if (updateDownloading) return
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            setStatus("Autoriza \"Instalar apps desconocidas\" para Visual Corp Control y vuelve a tocar Descargar e instalar.")
+            pendingInstallUpdate = update
+            setStatus("Autoriza \"Instalar apps desconocidas\"; al volver se abrirá el instalador automáticamente.")
             try {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -3040,6 +3142,15 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 )
                 startActivity(intent)
             } catch (_: Exception) {
+            }
+            return
+        }
+
+        val cached = AppUpdater.getDownloadedApkForVersion(this, update.latestVersion)
+        if (cached != null) {
+            setStatus("Abriendo instalador v${update.latestVersion}…")
+            if (!AppUpdater.launchInstallerForFile(this, cached)) {
+                setStatus("APK listo, pero no se pudo abrir el instalador de Android.")
             }
             return
         }
@@ -3054,6 +3165,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         AppUpdater.downloadAndInstall(
             context = this,
             downloadUrl = update.downloadUrl,
+            version = update.latestVersion,
             onProgress = { pct ->
                 if (isFinishing || isDestroyed) return@downloadAndInstall
                 progressUpdate.progress = pct

@@ -11,6 +11,7 @@ object NotificationChannels {
     const val CHANNEL_RETURNED_ARTS = "vc_returned_arts"
     const val CHANNEL_RIP_ALERTS = "vc_rip_alerts"
     const val CHANNEL_LIVE_LOCATION = "vc_live_location"
+    const val CHANNEL_APP_UPDATES = "vc_app_updates"
 
     fun ensureAll(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -53,6 +54,13 @@ object NotificationChannels {
             ).apply {
                 description = "Notificación persistente mientras compartes tu ubicación de instalación o entrega."
                 setShowBadge(false)
+            },
+            NotificationChannel(
+                CHANNEL_APP_UPDATES,
+                "Actualizaciones de la App",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Avisa cuando hay una nueva versión lista para instalar en 1 toque."
             }
         )
         nm.createNotificationChannels(channels)

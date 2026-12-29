@@ -678,7 +678,21 @@ class ConfigStore(context: Context) {
         private const val KEY_VOLUME_TAP_WINDOW_MS = "volume_tap_window_ms"
         private const val KEY_VOLUME_COOLDOWN_MS = "volume_cooldown_ms"
         private const val KEY_VOLUME_VIBRATE_ENABLED = "volume_vibrate_enabled"
+        private const val KEY_AUTO_UPDATE_ENABLED = "auto_update_enabled"
+        private const val KEY_LAST_NOTIFIED_UPDATE_VERSION = "last_notified_update_version"
     }
+
+    var autoUpdateEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_UPDATE_ENABLED, value).apply()
+        }
+
+    var lastNotifiedUpdateVersion: String
+        get() = prefs.getString(KEY_LAST_NOTIFIED_UPDATE_VERSION, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_LAST_NOTIFIED_UPDATE_VERSION, value.trim()).apply()
+        }
 
     var volumeButtonFilter: String
         get() = prefs.getString(KEY_VOLUME_BUTTON_FILTER, "both").orEmpty().ifBlank { "both" }
