@@ -7000,6 +7000,8 @@
     }
 
     window.letopBridge.onStateChange((state) => scheduleRenderState(state));
+    window.addEventListener('blur', () => document.body.classList.add('vc-window-inactive'));
+    window.addEventListener('focus', () => document.body.classList.remove('vc-window-inactive'));
     window.letopBridge.onUpdateStatus((status) => renderUpdateStatus(status));
     window.letopBridge.onLog((entry) => {
       if (!appState || !entry) return;
@@ -8350,69 +8352,120 @@
     return key ? (artInkCanvasCache.get(key) || null) : null;
   }
 
+  function srgbToLinear(v) {
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  }
+
   function estimateInkFromLoadedImg(imgEl, item) {
     const existing = resolveArtInkEstimate(item);
     if (existing) return existing;
     const key = String(item?.fileKey || item?.id || item?.fileName || '').trim();
+    const INK_SIZE = 64;
     try {
       if (!sharedInkCanvas) {
         sharedInkCanvas = document.createElement('canvas');
-        sharedInkCanvas.width = 32;
-        sharedInkCanvas.height = 32;
+        sharedInkCanvas.width = INK_SIZE;
+        sharedInkCanvas.height = INK_SIZE;
         sharedInkCtx = sharedInkCanvas.getContext('2d', { willReadFrequently: true });
       }
       if (!sharedInkCtx) return null;
-      sharedInkCtx.clearRect(0, 0, 32, 32);
-      sharedInkCtx.drawImage(imgEl, 0, 0, 32, 32);
-      const imgData = sharedInkCtx.getImageData(0, 0, 32, 32).data;
-      const totalPixels = 32 * 32;
+      sharedInkCtx.clearRect(0, 0, INK_SIZE, INK_SIZE);
+      sharedInkCtx.drawImage(imgEl, 0, 0, INK_SIZE, INK_SIZE);
+      const imgData = sharedInkCtx.getImageData(0, 0, INK_SIZE, INK_SIZE).data;
       let sumC = 0;
       let sumM = 0;
       let sumY = 0;
       let sumK = 0;
+      let weightedPixels = 0;
       const gcr = 0.72;
       for (let i = 0; i < imgData.length; i += 4) {
-        const nr = imgData[i] / 255;
-        const ng = imgData[i + 1] / 255;
-        const nb = imgData[i + 2] / 255;
+        const a = imgData[i + 3] / 255;
+        // Skip transparent pixels so PNG/WebP backgrounds are never counted as black ink
+        if (a < 0.06) continue;
+        const nr = srgbToLinear(imgData[i] / 255);
+        const ng = srgbToLinear(imgData[i + 1] / 255);
+        const nb = srgbToLinear(imgData[i + 2] / 255);
+        weightedPixels += a;
         const kRaw = 1 - Math.max(nr, ng, nb);
         if (kRaw >= 0.999) {
-          sumK += 1;
+          sumK += a;
           continue;
         }
         const c0 = 1 - nr;
         const m0 = 1 - ng;
         const y0 = 1 - nb;
-        const k = Math.max(0, Math.min(1, Math.min(c0, m0, y0) * gcr));
-        sumC += Math.max(0, c0 - k);
-        sumM += Math.max(0, m0 - k);
-        sumY += Math.max(0, y0 - k);
-        sumK += k;
+        const minCmy = Math.min(c0, m0, y0);
+        const adaptiveGcr = minCmy > 0.65 ? Math.min(0.88, gcr + 0.12) : gcr;
+        const k = Math.max(0, Math.min(1, minCmy * adaptiveGcr));
+        sumC += Math.max(0, c0 - k) * a;
+        sumM += Math.max(0, m0 - k) * a;
+        sumY += Math.max(0, y0 - k) * a;
+        sumK += k * a;
       }
-      const cPct = Number(((sumC / totalPixels) * 100).toFixed(1));
-      const mPct = Number(((sumM / totalPixels) * 100).toFixed(1));
-      const yPct = Number(((sumY / totalPixels) * 100).toFixed(1));
-      const kPct = Number(((sumK / totalPixels) * 100).toFixed(1));
-      const totalCoveragePct = Number((cPct + mPct + yPct + kPct).toFixed(1));
+      const denom = Math.max(1, weightedPixels);
+      const totalGrid = INK_SIZE * INK_SIZE;
+      const opacityRatio = Math.min(1, weightedPixels / totalGrid);
       const matCode = resolveArtInkMaterialCode(item?.materialCode);
+      const tacCap = matCode === 'EC' ? 240 : (matCode === 'BL' ? 320 : 280);
+
+      let cPct = Number(((sumC / denom) * 100 * opacityRatio).toFixed(1));
+      let mPct = Number(((sumM / denom) * 100 * opacityRatio).toFixed(1));
+      let yPct = Number(((sumY / denom) * 100 * opacityRatio).toFixed(1));
+      let kPct = Number(((sumK / denom) * 100 * opacityRatio).toFixed(1));
+      let totalCoveragePct = cPct + mPct + yPct + kPct;
+      if (totalCoveragePct > tacCap) {
+        const scale = tacCap / totalCoveragePct;
+        cPct = Number((cPct * scale).toFixed(1));
+        mPct = Number((mPct * scale).toFixed(1));
+        yPct = Number((yPct * scale).toFixed(1));
+        kPct = Number((kPct * scale).toFixed(1));
+        totalCoveragePct = tacCap;
+      }
+      totalCoveragePct = Number(totalCoveragePct.toFixed(1));
+
       const baseRate = INK_BASE_RATE_ML_SQM[matCode] || INK_BASE_RATE_ML_SQM.OTRO;
-      const mlPerSqm = Number(((totalCoveragePct / 100) * baseRate).toFixed(2));
+      const doubleInkMult = (item?.isDoubleInk || matCode === 'BL') ? 1.65 : 1.0;
+      const mlPerSqm = Number((((totalCoveragePct / 100) * baseRate) * doubleInkMult).toFixed(2));
       const sqm = Math.max(0, Number(item?.totalSqm) || 0);
       const totalMl = Number((mlPerSqm * sqm).toFixed(1));
+      const covSum = Math.max(0.1, cPct + mPct + yPct + kPct);
+      const cMl = Number(((totalMl * cPct) / covSum).toFixed(1));
+      const mMl = Number(((totalMl * mPct) / covSum).toFixed(1));
+      const yMl = Number(((totalMl * yPct) / covSum).toFixed(1));
+      const kMl = Number(((totalMl * kPct) / covSum).toFixed(1));
+      const wMl = matCode === 'DTF' ? Number((sqm * opacityRatio * 8.5).toFixed(1)) : 0;
+      const totalWithWhiteMl = Number((totalMl + wMl).toFixed(1));
+      const estimatedCostUsd = Number(((totalWithWhiteMl / 1000) * 32.0).toFixed(2));
+
+      const chanEntries = [
+        ['C', cPct, cMl],
+        ['M', mPct, mMl],
+        ['Y', yPct, yMl],
+        ['K', kPct, kMl],
+      ].sort((a, b) => b[1] - a[1]);
+      const dominantChannel = chanEntries[0][1] >= 60 || chanEntries[0][2] >= 80 ? chanEntries[0][0] : '';
+
       const result = {
         materialCode: matCode,
         cPct,
         mPct,
         yPct,
         kPct,
+        cMl,
+        mMl,
+        yMl,
+        kMl,
+        wMl,
         totalCoveragePct,
         mlPerSqm,
         totalSqm: Number(sqm.toFixed(4)),
-        totalMl,
-        source: 'canvas_gcr',
+        totalMl: totalWithWhiteMl,
+        estimatedCostUsd,
+        dominantChannel,
+        source: 'canvas_srgb_gcr_v2',
       };
       if (key) {
-        if (artInkCanvasCache.size >= 300) {
+        if (artInkCanvasCache.size >= 400) {
           const oldest = artInkCanvasCache.keys().next().value;
           if (oldest) artInkCanvasCache.delete(oldest);
         }
@@ -8446,8 +8499,14 @@
     const volText = Number(ink.totalSqm) > 0 && Number(ink.totalMl) > 0
       ? `💧 ~${ink.totalMl} ml (${ink.mlPerSqm} ml/m²)`
       : `💧 ${ink.mlPerSqm} ml/m²`;
-    label.textContent = `${volText} · C${ink.cPct}% M${ink.mPct}% Y${ink.yPct}% K${ink.kPct}%`;
-    box.title = `Consumo estimado eco-solvente (${ink.materialCode || 'OTRO'} · cobertura total ${ink.totalCoveragePct}%). Fórmula inicial ajustable con datos reales del taller.`;
+    const costText = Number(ink.estimatedCostUsd) > 0 ? ` · ~$${ink.estimatedCostUsd.toFixed(2)}` : '';
+    const whiteText = Number(ink.wMl) > 0 ? ` W${ink.wMl}ml` : '';
+    const domText = ink.dominantChannel ? ` ⚠Alto ${ink.dominantChannel}` : '';
+    label.textContent = `${volText}${costText} · C${ink.cPct}% M${ink.mPct}% Y${ink.yPct}% K${ink.kPct}%${whiteText}${domText}`;
+    const mlDetail = Number(ink.totalMl) > 0
+      ? `\nDesglose exacto: C ${ink.cMl ?? 0}ml · M ${ink.mMl ?? 0}ml · Y ${ink.yMl ?? 0}ml · K ${ink.kMl ?? 0}ml${Number(ink.wMl) > 0 ? ` · W ${ink.wMl}ml` : ''}`
+      : '';
+    box.title = `Consumo estimado sRGB lineal (${ink.materialCode || 'OTRO'} · cobertura total ${ink.totalCoveragePct}%).${mlDetail}`;
     box.replaceChildren(bar, label);
     box.classList.remove('hidden');
   }

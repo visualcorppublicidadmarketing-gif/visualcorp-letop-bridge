@@ -8602,6 +8602,12 @@ body[data-theme='light'] .alert-banner.alert-danger {
   contain: layout style;
 }
 
+.fleet-node-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+  contain: layout style;
+}
+
 .art-icon-tile,
 .work-order-card {
   content-visibility: auto;
@@ -8617,7 +8623,10 @@ body[data-theme='light'] .alert-banner.alert-danger {
 
 body.is-window-hidden *,
 body.is-window-hidden *::before,
-body.is-window-hidden *::after {
+body.is-window-hidden *::after,
+body.vc-window-inactive *,
+body.vc-window-inactive *::before,
+body.vc-window-inactive *::after {
   animation-play-state: paused !important;
 }
 

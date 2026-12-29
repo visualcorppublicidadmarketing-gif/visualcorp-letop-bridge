@@ -111,7 +111,39 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
     }
   }
 
-  function persist() {
+  let persistTimer = null;
+  let persistInFlight = false;
+  let persistDirty = false;
+
+  async function flushPersistAsync() {
+    if (!storagePath || persistInFlight) return;
+    persistInFlight = true;
+    persistDirty = false;
+    try {
+      await fs.promises.mkdir(path.dirname(storagePath), { recursive: true });
+      const tmp = `${storagePath}.tmp-${process.pid}`;
+      await fs.promises.writeFile(tmp, JSON.stringify(state), 'utf8');
+      await fs.promises.rename(tmp, storagePath);
+    } catch {
+      // Ignore non-fatal local disk write failure
+    } finally {
+      persistInFlight = false;
+      if (persistDirty) schedulePersist();
+    }
+  }
+
+  function schedulePersist() {
+    if (!storagePath) return;
+    persistDirty = true;
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      void flushPersistAsync();
+    }, 1500);
+    if (typeof persistTimer.unref === 'function') persistTimer.unref();
+  }
+
+  function persistSync() {
     if (!storagePath) return;
     try {
       fs.mkdirSync(path.dirname(storagePath), { recursive: true });
@@ -121,6 +153,10 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
     } catch {
       // Ignore non-fatal local disk write failure
     }
+  }
+
+  function persist() {
+    schedulePersist();
   }
 
   function makeKeys({ printerId, materialCode, speedMode, directionMode }) {
@@ -170,12 +206,18 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
       };
       return;
     }
-    const nextRate = prev.samples < 3
-      ? ((prev.sqmPerHour * prev.samples) + measuredSqmPerHour) / (prev.samples + 1)
-      : (prev.sqmPerHour * (1 - alpha)) + (measuredSqmPerHour * alpha);
+    const prevRate = Number(prev.sqmPerHour);
+    const prevSamples = Number(prev.samples || 0);
+    // Outlier protection: prevent a forgotten pause or roll change from corrupting learned speeds
+    const clampedRate = prevSamples >= 3
+      ? clamp(measuredSqmPerHour, prevRate * 0.35, prevRate * 2.5)
+      : measuredSqmPerHour;
+    const nextRate = prevSamples < 3
+      ? ((prevRate * prevSamples) + clampedRate) / (prevSamples + 1)
+      : (prevRate * (1 - alpha)) + (clampedRate * alpha);
     state.buckets[key] = {
       sqmPerHour: Number(nextRate.toFixed(3)),
-      samples: Number(prev.samples || 0) + 1,
+      samples: prevSamples + 1,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -234,7 +276,7 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
     if (state.recentSessions.length > 200) {
       state.recentSessions.length = 200;
     }
-    persist();
+    persistSync();
 
     if (typeof onSessionCompleted === 'function') {
       try {
@@ -478,22 +520,58 @@ function createPrintTimeLearner({ storagePath = '', onSessionCompleted = null } 
   function estimateArtDuration({
     materialCode = 'OTRO',
     totalSqm = 0,
+    widthCm = null,
+    heightCm = null,
+    copies = 1,
+    rollWidthCm = 160,
+    passCount = null,
+    isDoubleInk = false,
     printerId = '*',
     speedMode = 'normal',
     directionMode = 'bidirect',
   } = {}) {
-    const sqm = Number(totalSqm);
+    const numCopies = Math.max(1, Math.round(Number(copies) || 1));
+    let sqm = Number(totalSqm);
+    if ((!Number.isFinite(sqm) || sqm <= 0) && Number(widthCm) > 0 && Number(heightCm) > 0) {
+      sqm = ((Number(widthCm) * Number(heightCm)) / 10000) * numCopies;
+    }
     if (!Number.isFinite(sqm) || sqm <= 0) return null;
+
     const rateInfo = getLearnedRate({ printerId, materialCode, speedMode, directionMode });
-    const sqmPerHour = Math.max(0.2, Number(rateInfo.sqmPerHour) || BASE_SQM_PER_HOUR);
-    const estimatedSeconds = Math.max(30, Math.round((sqm / sqmPerHour) * 3600));
+    const baseRate = Math.max(0.2, Number(rateInfo.sqmPerHour) || BASE_SQM_PER_HOUR);
+
+    // Carriage efficiency: narrow prints waste more turnaround time per m² (only when widthCm is explicitly known)
+    const w = Number(widthCm);
+    const rw = Math.max(60, Number(rollWidthCm) || 160);
+    const carriageEfficiency = Number.isFinite(w) && w > 0
+      ? clamp(0.68 + (0.32 * clamp(w / rw, 0.25, 1.0)), 0.72, 1.0)
+      : 1.0;
+
+    // Explicit pass count factor relative to typical 6-pass production speed
+    const passFactors = { 4: 1.18, 6: 1.0, 8: 0.72, 12: 0.52 };
+    const passFactor = passCount && passFactors[Number(passCount)] ? passFactors[Number(passCount)] : 1.0;
+
+    // Double ink / backlight lowers throughput
+    const doubleInkFactor = isDoubleInk ? 0.65 : 1.0;
+
+    const effectiveSqmPerHour = Math.max(0.2, baseRate * carriageEfficiency * passFactor * doubleInkFactor);
+    const prepOverheadSeconds = 35 + Math.max(0, numCopies - 1) * 10;
+    const estimatedSeconds = Math.max(30, Math.round((sqm / effectiveSqmPerHour) * 3600 + prepOverheadSeconds));
+    const samples = Number(rateInfo.samples || 0);
+    const confidence = samples >= 8 && rateInfo.sourceTier === 'exact'
+      ? 'high'
+      : (samples >= 3 ? 'medium' : 'low');
+
     return {
       estimatedSeconds,
       estimatedMinutes: Math.max(1, Math.round(estimatedSeconds / 60)),
       estimatedText: formatDurationHuman(estimatedSeconds),
-      sqmPerHour: Number(sqmPerHour.toFixed(2)),
-      learnedSamples: Number(rateInfo.samples || 0),
+      sqmPerHour: Number(effectiveSqmPerHour.toFixed(2)),
+      learnedSamples: samples,
       confidenceTier: rateInfo.sourceTier || 'prior',
+      confidence,
+      carriageEfficiency: Number(carriageEfficiency.toFixed(2)),
+      prepOverheadSeconds,
     };
   }
 

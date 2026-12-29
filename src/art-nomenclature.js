@@ -230,6 +230,16 @@ function extractCopies(working) {
     const nums = matches.map((m) => Math.max(1, Math.min(9999, Number(m[1]) || 1)));
     copies = nums[nums.length - 1];
     cleaned = normalizeToken(working.replace(re, ' '));
+  } else {
+    // Also accept unparenthesized copies such as "2V", "3 veces"
+    const bareRe = /(?:^|\s)(\d{1,4})\s*(?:veces|v)(?=\s|$)/gi;
+    const bareMatches = [...working.matchAll(bareRe)];
+    if (bareMatches.length) {
+      foundCopies = true;
+      const nums = bareMatches.map((m) => Math.max(1, Math.min(9999, Number(m[1]) || 1)));
+      copies = nums[nums.length - 1];
+      cleaned = normalizeToken(working.replace(bareRe, ' '));
+    }
   }
   return { copies, foundCopies, cleaned };
 }
@@ -430,8 +440,20 @@ function parseArtFilename(fileName) {
     working = normalizeToken(working.replace(new RegExp(`(?:\\[\\s*)?\\b${escArt}\\b(?:\\s*\\])?`, 'gi'), ' '));
   }
 
-  // 2. Urgency & Finishes detection
+  // 2. Urgency, Finishes & Operational Flags detection
   const isUrgent = /\b(?:urgente|urgnte|urgent|urg|express|prioridad|hoy)\b/i.test(stem);
+  const isReprint = /\b(?:reimp(?:resion|rimir)?|correccion|corr|repo(?:sicion)?|reprint)\b/i.test(stem);
+  const isMirror = /\b(?:espejo|mirror|invertid[oa]|reflejo|flipped)\b/i.test(stem);
+  const isDoubleInk = /\b(?:doble\s*tinta|2x\s*tinta|double\s*ink|backlight|alta\s*densidad|doble\s*pasada|2\s*capas)\b/i.test(stem);
+  const passMatch = stem.match(/\b(4|6|8|12)\s*(?:p|pass|pasadas?)\b/i);
+  const passCount = passMatch ? Number(passMatch[1]) : null;
+  const panelMatch = stem.match(/\b(\d{1,2})\s*(?:panos|paños|paneles|panels)\b|\bdividido\s*(?:en\s*)?(\d{1,2})\b/i);
+  const panelCount = panelMatch ? Number(panelMatch[1] || panelMatch[2]) : null;
+  let deliveryMode = '';
+  if (/\b(?:instalar|instalacion|brandeo|rotulacion|montaje)\b/i.test(stem)) deliveryMode = 'instalacion';
+  else if (/\b(?:envio|domicilio|motorizado|encomienda|servientrega|delivery)\b/i.test(stem)) deliveryMode = 'envio';
+  else if (/\b(?:retiro|retira|local|tienda|mostrador)\b/i.test(stem)) deliveryMode = 'retiro';
+
   const finishTags = [];
   for (const rule of FINISH_TAG_RULES) {
     if (rule.re.test(stem) && !finishTags.includes(rule.label)) {
@@ -450,23 +472,38 @@ function parseArtFilename(fileName) {
   const materialLabel = matInfo.materialLabel;
   working = matInfo.rest || working;
 
-  // 5. Dimensions WxH (accepts decimals with comma/dot and spaces around x)
+  // 5. Dimensions WxH (accepts decimals with comma/dot, spaces around x, and optional units: mm, cm, m, mt, mts)
   let widthCm = null;
   let heightCm = null;
+  let dimensionUnit = 'cm';
   let advisorName = '';
   let jobTitle = working;
 
-  const dimRegex = /(?:^|\s)(\d+(?:[.,]\d+)?)\s*[xX×]\s*(\d+(?:[.,]\d+)?)(?:\s+(.*))?$/;
+  const dimRegex = /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(?:(mm|cm|mts?|m)\s*)?[xX×]\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|mts?|m)?(?:\s+(.*))?$/i;
   const dimMatch = working.match(dimRegex);
   if (dimMatch) {
-    const w = Number(String(dimMatch[1]).replace(',', '.'));
-    const h = Number(String(dimMatch[2]).replace(',', '.'));
+    const rawW = Number(String(dimMatch[1]).replace(',', '.'));
+    const rawH = Number(String(dimMatch[3]).replace(',', '.'));
+    const unitToken = String(dimMatch[4] || dimMatch[2] || 'cm').toLowerCase();
+    let unitScale = 1;
+    if (unitToken === 'm' || unitToken === 'mt' || unitToken === 'mts') {
+      unitScale = 100;
+      dimensionUnit = 'm';
+    } else if (unitToken === 'mm') {
+      unitScale = 0.1;
+      dimensionUnit = 'mm';
+    } else {
+      unitScale = 1;
+      dimensionUnit = 'cm';
+    }
+    const w = rawW * unitScale;
+    const h = rawH * unitScale;
     if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
       widthCm = Number(w.toFixed(2));
       heightCm = Number(h.toFixed(2));
     }
     const beforeDim = normalizeToken(working.slice(0, dimMatch.index));
-    const afterDim = normalizeToken(dimMatch[3] || '');
+    const afterDim = normalizeToken(dimMatch[5] || '');
 
     // Check advisor after dimensions first
     if (afterDim) {
@@ -531,6 +568,26 @@ function parseArtFilename(fileName) {
       ? Number((((widthCm / 100) * (heightCm / 100)) * copiesInfo.copies).toFixed(4))
       : null;
 
+  let parseConfidence = 0;
+  if (materialCode) parseConfidence += 30;
+  if (widthCm !== null && heightCm !== null) parseConfidence += 35;
+  if (advisorName) parseConfidence += 20;
+  if (copiesInfo.foundCopies) parseConfidence += 5;
+  if (orderCode || artId) parseConfidence += 10;
+  parseConfidence = Math.min(100, parseConfidence);
+
+  const suggestedParts = [
+    orderCode ? `[${orderCode}]` : null,
+    materialCode || 'MAT',
+    (jobTitle || stem).toUpperCase().replace(/\s+/g, ' ').trim(),
+    widthCm !== null && heightCm !== null ? `${widthCm}x${heightCm}` : null,
+    advisorName || null,
+    copiesInfo.copies > 1 ? `(${copiesInfo.copies}V)` : null,
+    deliveryTimeText ? deliveryTimeText : null,
+    isUrgent ? 'URGENTE' : null,
+  ].filter(Boolean);
+  const suggestedStandardName = `${suggestedParts.join(' ')}${ext || '.tif'}`;
+
   return {
     fileName: rawName,
     ext,
@@ -542,12 +599,21 @@ function parseArtFilename(fileName) {
     jobTitle: jobTitle || stem,
     widthCm,
     heightCm,
+    dimensionUnit,
     copies: copiesInfo.copies,
     totalSqm,
     advisorName,
     isUrgent,
+    isReprint,
+    isMirror,
+    isDoubleInk,
+    passCount,
+    panelCount,
+    deliveryMode,
     deliveryTimeText,
     finishTags,
+    parseConfidence,
+    suggestedStandardName,
     strictMatched: Boolean(materialCode && widthCm !== null && heightCm !== null),
   };
 }
@@ -656,6 +722,14 @@ function resolveOriginTags({
   if (p.orderCode) pushTag(p.orderCode);
   if (p.artId) pushTag(p.artId);
   if (p.isUrgent) pushTag('URGENTE');
+  if (p.isReprint) pushTag('Reimpresión');
+  if (p.isMirror) pushTag('Espejo');
+  if (p.isDoubleInk) pushTag('Doble tinta');
+  if (p.passCount) pushTag(`${p.passCount} pasadas`);
+  if (p.panelCount && p.panelCount > 1) pushTag(`${p.panelCount} paños`);
+  if (p.deliveryMode === 'instalacion') pushTag('Instalación');
+  else if (p.deliveryMode === 'envio') pushTag('Envío');
+  else if (p.deliveryMode === 'retiro') pushTag('Retiro local');
   if (p.materialCode) pushTag(p.materialCode.toUpperCase());
   if (p.materialLabel) pushTag(p.materialLabel);
   if (p.widthCm && p.heightCm) pushTag(`${p.widthCm}x${p.heightCm} cm`);
