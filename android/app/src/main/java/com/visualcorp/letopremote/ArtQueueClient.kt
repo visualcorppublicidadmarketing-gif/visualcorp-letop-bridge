@@ -1,9 +1,11 @@
 package com.visualcorp.letopremote
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.LruCache
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,13 +14,32 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+data class ArtNoteItem(
+    val id: String,
+    val text: String,
+    val author: String,
+    val at: String,
+)
+
+data class ArtSlaInfo(
+    val level: String,
+    val minutesRemaining: Long,
+    val label: String,
+)
 
 data class ArtQueueItem(
     val id: String,
@@ -53,13 +74,29 @@ data class ArtQueueItem(
     val paymentStatus: String = "",
     val saleBalance: Double? = null,
     val preflightWarnings: List<String> = emptyList(),
+    val reviewStatus: String = "none",
+    val reviewReason: String = "",
+    val reviewUpdatedBy: String = "",
+    val reviewNotes: List<ArtNoteItem> = emptyList(),
+    val rawTiffMetaJson: String = "{}",
 ) {
     fun isPrinted(): Boolean = status == "printed"
+
+    fun estimatedSqm(): Double {
+        val direct = totalSqm ?: 0.0
+        if (direct > 0.0) return direct
+        val w = widthCm ?: 0.0
+        val h = heightCm ?: 0.0
+        if (w > 0.0 && h > 0.0) return (w * h * copies.coerceAtLeast(1)) / 10000.0
+        return 0.0
+    }
+
     fun waitingMinutes(nowMs: Long = System.currentTimeMillis()): Long {
         if (isPrinted() || status == "archived") return 0L
         val ms = ArtQueueClient.parseIsoMillis(detectedAt) ?: return 0L
         return ((nowMs - ms).coerceAtLeast(0L)) / 60000L
     }
+
     fun waitingLabel(nowMs: Long = System.currentTimeMillis()): String {
         val m = waitingMinutes(nowMs)
         if (m >= 1440L) {
@@ -73,6 +110,27 @@ data class ArtQueueItem(
             return if (rem > 0) "${h}h ${rem}m" else "${h}h"
         }
         return "${m}m"
+    }
+
+    fun deliverySla(nowMs: Long = System.currentTimeMillis()): ArtSlaInfo? {
+        if (isPrinted() || status == "archived") return null
+        val mins = ArtQueueClient.parseDeliveryTimeMinutes(deliveryTimeText) ?: return null
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, mins / 60)
+            set(Calendar.MINUTE, mins % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val remaining = ((cal.timeInMillis - nowMs) / 60000.0).roundToInt().toLong()
+        val estMin = max(5L, (estimatedSqm().coerceAtLeast(0.5) * 4.0).roundToInt().toLong())
+        val absStr = ArtQueueClient.formatMinutesShort(abs(remaining))
+        return when {
+            remaining < 0L -> ArtSlaInfo("overdue", remaining, "Atrasado $absStr")
+            remaining <= estMin + 10L -> ArtSlaInfo("critical", remaining, "Riesgo atraso · faltan $absStr")
+            remaining <= max(45L, estMin * 2L) -> ArtSlaInfo("soon", remaining, "Entrega en $absStr")
+            else -> ArtSlaInfo("ok", remaining, "Entrega en $absStr")
+        }
     }
 }
 
@@ -94,14 +152,142 @@ object ArtQueueClient {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newFixedThreadPool(3)
     private val thumbExecutor = Executors.newFixedThreadPool(3)
-    private val bitmapCache = LruCache<String, Bitmap>(48)
+    private val bitmapCache = LruCache<String, Bitmap>(96)
     private val signedUrlCache = LinkedHashMap<String, Pair<String, Long>>()
+
+    private const val MAX_DISK_THUMB_BYTES = 25L * 1024L * 1024L
+    private const val RETENTION_60D_MS = 60L * 86400_000L
+
+    @Volatile
+    private var vaultFile: File? = null
+
+    @Volatile
+    private var thumbCacheDir: File? = null
+
+    @Volatile
+    var lastVaultSavedAt: String = ""
+        private set
+
+    @Volatile
+    var lastLoadWasOffline: Boolean = false
+        private set
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
+
+    fun initDiskCache(context: Context) {
+        val appCtx = context.applicationContext
+        vaultFile = File(appCtx.filesDir, "art_vault_v1.json")
+        val dir = File(appCtx.cacheDir, "art_thumbs")
+        if (!dir.exists()) dir.mkdirs()
+        thumbCacheDir = dir
+    }
+
+    private fun thumbCacheFileFor(thumbPath: String): File? {
+        val dir = thumbCacheDir ?: return null
+        if (!dir.exists()) dir.mkdirs()
+        val digest = MessageDigest.getInstance("SHA-256").digest(thumbPath.toByteArray(Charsets.UTF_8))
+        val hex = digest.take(12).joinToString("") { "%02x".format(it) }
+        val ext = thumbPath.substringAfterLast('.', "webp").lowercase(Locale.US).take(5)
+        val safeExt = if (ext in setOf("webp", "jpg", "jpeg", "png")) ext else "webp"
+        return File(dir, "$hex.$safeExt")
+    }
+
+    private fun enforceDiskThumbBudget() {
+        val dir = thumbCacheDir ?: return
+        try {
+            val files = dir.listFiles()?.filter { it.isFile }?.toMutableList() ?: return
+            var total = files.sumOf { it.length() }
+            if (total <= MAX_DISK_THUMB_BYTES) return
+            files.sortBy { it.lastModified() }
+            for (f in files) {
+                if (total <= MAX_DISK_THUMB_BYTES) break
+                val sz = f.length()
+                if (f.delete()) total -= sz
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun saveVaultJson(rawArrayJson: String) {
+        val vf = vaultFile ?: return
+        try {
+            val savedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date())
+            lastVaultSavedAt = savedAt
+            val payload = JSONObject().apply {
+                put("version", 1)
+                put("savedAt", savedAt)
+                put("raw", rawArrayJson)
+            }.toString()
+            val tmp = File(vf.parentFile, "${vf.name}.tmp")
+            tmp.writeText(payload, Charsets.UTF_8)
+            if (!tmp.renameTo(vf)) {
+                vf.writeText(payload, Charsets.UTF_8)
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadCachedVault(): List<ArtQueueItem> {
+        val vf = vaultFile ?: return emptyList()
+        if (!vf.exists()) return emptyList()
+        return try {
+            val obj = JSONObject(vf.readText(Charsets.UTF_8))
+            lastVaultSavedAt = obj.optString("savedAt", "")
+            val raw = obj.optString("raw", "[]")
+            parseArtQueueArray(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun getDiskThumbBase64(thumbPath: String): String {
+        if (thumbPath.isBlank()) return ""
+        return try {
+            val f = thumbCacheFileFor(thumbPath) ?: return ""
+            if (!f.exists() || f.length() < 32L || f.length() > 400_000L) return ""
+            val bytes = f.readBytes()
+            val mime = when (f.extension.lowercase(Locale.US)) {
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                else -> "image/webp"
+            }
+            "data:$mime;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}"
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun parseDeliveryTimeMinutes(text: String): Int? {
+        val raw = text.trim().uppercase(Locale.ROOT)
+        if (raw.isEmpty()) return null
+        val regex = Regex("""\b(\d{1,2})(?:[:.H](\d{2}))?\s*(A\.?\s*M\.?|P\.?\s*M\.?|H)?\b""")
+        val m = regex.find(raw) ?: return null
+        var hour = m.groupValues[1].toIntOrNull() ?: return null
+        val minText = m.groupValues[2]
+        val minute = if (minText.isNotEmpty()) (minText.toIntOrNull() ?: return null) else 0
+        val suffix = m.groupValues[3].replace(".", "").replace(" ", "")
+        if (minute !in 0..59) return null
+        if (minText.isEmpty() && suffix.isEmpty()) return null
+        if (suffix == "PM" && hour in 1..11) hour += 12
+        else if (suffix == "AM" && hour == 12) hour = 0
+        if (hour !in 0..23) return null
+        return hour * 60 + minute
+    }
+
+    fun formatMinutesShort(totalMin: Long): String {
+        val absM = abs(totalMin)
+        if (absM < 60L) return "${absM}m"
+        val h = absM / 60L
+        val rem = absM % 60L
+        return if (rem > 0L) "${h}h ${rem}m" else "${h}h"
+    }
 
     fun parseIsoMillis(iso: String): Long? {
         val clean = iso.trim()
@@ -125,6 +311,94 @@ object ArtQueueClient {
             }
         }
         return null
+    }
+
+    private fun parseArtQueueArray(arr: JSONArray): List<ArtQueueItem> {
+        val list = ArrayList<ArtQueueItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val finishes = mutableListOf<String>()
+            val fArr = o.optJSONArray("finish_tags")
+            if (fArr != null) {
+                for (j in 0 until fArr.length()) {
+                    val s = fArr.optString(j, "").trim()
+                    if (s.isNotEmpty()) finishes.add(s)
+                }
+            }
+            val preWarnings = mutableListOf<String>()
+            val wArr = o.optJSONArray("preflight_warnings")
+            if (wArr != null) {
+                for (j in 0 until wArr.length()) {
+                    val s = wArr.optString(j, "").trim()
+                    if (s.isNotEmpty()) preWarnings.add(s)
+                }
+            }
+            val metaObj = o.optJSONObject("tiff_meta")
+            val revObj = metaObj?.optJSONObject("review")
+            val revStatusRaw = revObj?.optString("status", "none").orEmpty()
+            val revStatus = if (revStatusRaw == "approved" || revStatusRaw == "rejected") revStatusRaw else "none"
+            val revReason = revObj?.optString("reason", "").orEmpty().trim()
+            val revBy = revObj?.optString("updatedBy", "").orEmpty().trim()
+            val revNotes = mutableListOf<ArtNoteItem>()
+            val nArr = revObj?.optJSONArray("notes")
+            if (nArr != null) {
+                for (j in 0 until nArr.length()) {
+                    val no = nArr.optJSONObject(j) ?: continue
+                    val txt = no.optString("text", "").trim()
+                    if (txt.isEmpty()) continue
+                    revNotes.add(
+                        ArtNoteItem(
+                            id = no.optString("id", "n-$j"),
+                            text = txt,
+                            author = no.optString("author", "Equipo"),
+                            at = no.optString("at", ""),
+                        )
+                    )
+                }
+            }
+            list.add(
+                ArtQueueItem(
+                    id = o.optString("id", ""),
+                    queueDate = o.optString("queue_date", ""),
+                    fileKey = o.optString("file_key", ""),
+                    fileName = o.optString("file_name", ""),
+                    fileExt = o.optString("file_ext", ""),
+                    fileSizeBytes = o.optLong("file_size_bytes", 0L),
+                    detectedAt = o.optString("detected_at", ""),
+                    printedAt = o.optString("printed_at", ""),
+                    printedFolder = o.optString("printed_folder", ""),
+                    materialCode = o.optString("material_code", ""),
+                    materialLabel = o.optString("material_label", ""),
+                    jobTitle = o.optString("job_title", ""),
+                    widthCm = if (o.isNull("width_cm")) null else o.optDouble("width_cm"),
+                    heightCm = if (o.isNull("height_cm")) null else o.optDouble("height_cm"),
+                    copies = o.optInt("copies", 1).coerceAtLeast(1),
+                    totalSqm = if (o.isNull("total_sqm")) null else o.optDouble("total_sqm"),
+                    advisorName = o.optString("advisor_name", ""),
+                    designerName = o.optString("designer_name", ""),
+                    sourceHostname = o.optString("source_hostname", ""),
+                    isUrgent = o.optBoolean("is_urgent", false),
+                    deliveryTimeText = o.optString("delivery_time_text", ""),
+                    finishTags = finishes,
+                    status = o.optString("status", "pending"),
+                    thumbPath = o.optString("thumb_path", ""),
+                    workerHostname = o.optString("worker_hostname", ""),
+                    lastError = o.optString("last_error", ""),
+                    orderCode = o.optString("order_code", ""),
+                    customerName = o.optString("customer_name", ""),
+                    customerPhone = o.optString("customer_phone", ""),
+                    paymentStatus = o.optString("payment_status", ""),
+                    saleBalance = if (o.isNull("sale_balance")) null else o.optDouble("sale_balance"),
+                    preflightWarnings = preWarnings,
+                    reviewStatus = revStatus,
+                    reviewReason = revReason,
+                    reviewUpdatedBy = revBy,
+                    reviewNotes = revNotes,
+                    rawTiffMetaJson = metaObj?.toString() ?: "{}",
+                )
+            )
+        }
+        return list
     }
 
     internal fun ensureFreshToken(configStore: ConfigStore): Boolean {
@@ -151,12 +425,23 @@ object ArtQueueClient {
         onResult: (ok: Boolean, items: List<ArtQueueItem>, error: String) -> Unit
     ) {
         if (!configStore.isPaired()) {
-            mainHandler.post { onResult(false, emptyList(), "Empareja o inicia sesión primero.") }
+            val cached = loadCachedVault()
+            if (cached.isNotEmpty()) {
+                lastLoadWasOffline = true
+                mainHandler.post { onResult(true, cached, "Modo Bóveda Offline") }
+            } else {
+                mainHandler.post { onResult(false, emptyList(), "Empareja o inicia sesión primero.") }
+            }
             return
         }
         networkExecutor.execute {
             if (!ensureFreshToken(configStore)) {
-                mainHandler.post { onResult(false, emptyList(), "Sesión expirada.") }
+                val cached = loadCachedVault()
+                lastLoadWasOffline = cached.isNotEmpty()
+                mainHandler.post {
+                    if (cached.isNotEmpty()) onResult(true, cached, "Modo Bóveda Offline")
+                    else onResult(false, emptyList(), "Sesión expirada.")
+                }
                 return@execute
             }
             val urlBase = configStore.supabaseUrl
@@ -167,19 +452,19 @@ object ArtQueueClient {
             val cutoffSdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
-            val cutoffIso = cutoffSdf.format(Date(System.currentTimeMillis() - 7L * 86400_000L))
+            val cutoffIso = cutoffSdf.format(Date(System.currentTimeMillis() - RETENTION_60D_MS))
             val orFilter = "(status.in.(pending,processing,ready,failed),and(status.eq.printed,printed_at.gte.$cutoffIso))"
 
             val httpUrl = "$urlBase/rest/v1/fleet_art_queue".toHttpUrlOrNull()?.newBuilder()
                 ?.addQueryParameter(
                     "select",
-                    "id,queue_date,file_key,file_name,file_ext,file_size_bytes,detected_at,printed_at,printed_folder,material_code,material_label,job_title,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,source_hostname,is_urgent,delivery_time_text,finish_tags,status,thumb_path,worker_hostname,last_error,order_code,customer_name,customer_phone,payment_status,sale_balance,preflight_warnings"
+                    "id,queue_date,file_key,file_name,file_ext,file_size_bytes,detected_at,printed_at,printed_folder,material_code,material_label,job_title,width_cm,height_cm,copies,total_sqm,advisor_name,designer_name,source_hostname,is_urgent,delivery_time_text,finish_tags,status,thumb_path,worker_hostname,last_error,order_code,customer_name,customer_phone,payment_status,sale_balance,preflight_warnings,tiff_meta"
                 )
                 ?.addQueryParameter("organization_id", "eq.$orgId")
                 ?.addQueryParameter("branch_id", "eq.$branchId")
                 ?.addQueryParameter("or", orFilter)
                 ?.addQueryParameter("order", "is_urgent.desc,detected_at.desc")
-                ?.addQueryParameter("limit", "250")
+                ?.addQueryParameter("limit", "400")
                 ?.build()
 
             if (httpUrl == null) {
@@ -198,77 +483,144 @@ object ArtQueueClient {
                 client.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        mainHandler.post { onResult(false, emptyList(), "Error HTTP ${resp.code}") }
+                        val cached = loadCachedVault()
+                        lastLoadWasOffline = cached.isNotEmpty()
+                        mainHandler.post {
+                            if (cached.isNotEmpty()) onResult(true, cached, "Modo Bóveda Offline (HTTP ${resp.code})")
+                            else onResult(false, emptyList(), "Error HTTP ${resp.code}")
+                        }
                         return@execute
                     }
                     val arr = JSONArray(body)
-                    val list = ArrayList<ArtQueueItem>(arr.length())
-                    for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val finishes = mutableListOf<String>()
-                        val fArr = o.optJSONArray("finish_tags")
-                        if (fArr != null) {
-                            for (j in 0 until fArr.length()) {
-                                val s = fArr.optString(j, "").trim()
-                                if (s.isNotEmpty()) finishes.add(s)
-                            }
-                        }
-                        val preWarnings = mutableListOf<String>()
-                        val wArr = o.optJSONArray("preflight_warnings")
-                        if (wArr != null) {
-                            for (j in 0 until wArr.length()) {
-                                val s = wArr.optString(j, "").trim()
-                                if (s.isNotEmpty()) preWarnings.add(s)
-                            }
-                        }
-                        list.add(
-                            ArtQueueItem(
-                                id = o.optString("id", ""),
-                                queueDate = o.optString("queue_date", ""),
-                                fileKey = o.optString("file_key", ""),
-                                fileName = o.optString("file_name", ""),
-                                fileExt = o.optString("file_ext", ""),
-                                fileSizeBytes = o.optLong("file_size_bytes", 0L),
-                                detectedAt = o.optString("detected_at", ""),
-                                printedAt = o.optString("printed_at", ""),
-                                printedFolder = o.optString("printed_folder", ""),
-                                materialCode = o.optString("material_code", ""),
-                                materialLabel = o.optString("material_label", ""),
-                                jobTitle = o.optString("job_title", ""),
-                                widthCm = if (o.isNull("width_cm")) null else o.optDouble("width_cm"),
-                                heightCm = if (o.isNull("height_cm")) null else o.optDouble("height_cm"),
-                                copies = o.optInt("copies", 1).coerceAtLeast(1),
-                                totalSqm = if (o.isNull("total_sqm")) null else o.optDouble("total_sqm"),
-                                advisorName = o.optString("advisor_name", ""),
-                                designerName = o.optString("designer_name", ""),
-                                sourceHostname = o.optString("source_hostname", ""),
-                                isUrgent = o.optBoolean("is_urgent", false),
-                                deliveryTimeText = o.optString("delivery_time_text", ""),
-                                finishTags = finishes,
-                                status = o.optString("status", "pending"),
-                                thumbPath = o.optString("thumb_path", ""),
-                                workerHostname = o.optString("worker_hostname", ""),
-                                lastError = o.optString("last_error", ""),
-                                orderCode = o.optString("order_code", ""),
-                                customerName = o.optString("customer_name", ""),
-                                customerPhone = o.optString("customer_phone", ""),
-                                paymentStatus = o.optString("payment_status", ""),
-                                saleBalance = if (o.isNull("sale_balance")) null else o.optDouble("sale_balance"),
-                                preflightWarnings = preWarnings,
-                            )
-                        )
-                    }
+                    val list = parseArtQueueArray(arr)
+                    saveVaultJson(body)
+                    lastLoadWasOffline = false
                     mainHandler.post { onResult(true, list, "") }
                 }
             } catch (e: Exception) {
-                mainHandler.post { onResult(false, emptyList(), e.message ?: "Error de red") }
+                val cached = loadCachedVault()
+                lastLoadWasOffline = cached.isNotEmpty()
+                mainHandler.post {
+                    if (cached.isNotEmpty()) onResult(true, cached, "Modo Bóveda Offline (sin red)")
+                    else onResult(false, emptyList(), e.message ?: "Error de red")
+                }
+            }
+        }
+    }
+
+    fun updateArtReview(
+        configStore: ConfigStore,
+        item: ArtQueueItem,
+        action: String,
+        status: String = "none",
+        reason: String = "",
+        noteText: String = "",
+        author: String = "Móvil",
+        onDone: (ok: Boolean, updated: ArtQueueItem?, error: String) -> Unit
+    ) {
+        if (!configStore.isPaired() || item.id.isBlank()) {
+            mainHandler.post { onDone(false, null, "Conéctate primero para actualizar este arte.") }
+            return
+        }
+        networkExecutor.execute {
+            if (!ensureFreshToken(configStore)) {
+                mainHandler.post { onDone(false, null, "Sesión expirada.") }
+                return@execute
+            }
+            val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date())
+            val metaObj = try { JSONObject(item.rawTiffMetaJson) } catch (_: Exception) { JSONObject() }
+            val prevRev = metaObj.optJSONObject("review") ?: JSONObject()
+            var nextStatus = prevRev.optString("status", "none").takeIf { it == "approved" || it == "rejected" } ?: "none"
+            var nextReason = prevRev.optString("reason", "")
+            var nextBy = prevRev.optString("updatedBy", "")
+            val notesArr = prevRev.optJSONArray("notes") ?: JSONArray()
+            val nextNotes = mutableListOf<ArtNoteItem>()
+            for (i in 0 until notesArr.length()) {
+                val no = notesArr.optJSONObject(i) ?: continue
+                val t = no.optString("text", "").trim()
+                if (t.isNotEmpty()) {
+                    nextNotes.add(ArtNoteItem(no.optString("id", "n-$i"), t, no.optString("author", author), no.optString("at", "")))
+                }
+            }
+
+            if (action == "status") {
+                nextStatus = if (status in setOf("approved", "rejected", "none")) status else "none"
+                nextReason = if (nextStatus == "rejected") reason.trim().take(220) else ""
+                nextBy = author.trim().take(60).ifBlank { "Móvil" }
+            } else if (action == "add_note") {
+                val cleanNote = noteText.trim().take(320)
+                if (cleanNote.isEmpty()) {
+                    mainHandler.post { onDone(false, null, "Escribe una nota primero.") }
+                    return@execute
+                }
+                nextNotes.add(ArtNoteItem("n-${System.currentTimeMillis()}", cleanNote, author.trim().ifBlank { "Móvil" }, nowIso))
+            }
+            val trimmedNotes = nextNotes.takeLast(30)
+            val newNotesJson = JSONArray()
+            for (n in trimmedNotes) {
+                newNotesJson.put(
+                    JSONObject().apply {
+                        put("id", n.id)
+                        put("text", n.text)
+                        put("author", n.author)
+                        put("at", n.at)
+                    }
+                )
+            }
+            val nextRevObj = JSONObject().apply {
+                put("status", nextStatus)
+                put("reason", nextReason)
+                put("updatedBy", nextBy)
+                put("updatedAt", nowIso)
+                put("notes", newNotesJson)
+            }
+            metaObj.put("review", nextRevObj)
+
+            val urlBase = configStore.supabaseUrl
+            val anonKey = configStore.supabaseKey
+            val token = configStore.accessToken
+            val patchUrl = "$urlBase/rest/v1/fleet_art_queue?id=eq.${item.id}"
+            val body = JSONObject().apply {
+                put("tiff_meta", metaObj)
+                put("updated_at", nowIso)
+            }.toString()
+
+            val req = Request.Builder()
+                .url(patchUrl)
+                .patch(body.toRequestBody(jsonMediaType))
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $token")
+                .header("Prefer", "return=minimal")
+                .header("Content-Type", "application/json")
+                .build()
+            try {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        mainHandler.post { onDone(false, null, "HTTP ${resp.code}") }
+                        return@execute
+                    }
+                    val updated = item.copy(
+                        reviewStatus = nextStatus,
+                        reviewReason = nextReason,
+                        reviewUpdatedBy = nextBy,
+                        reviewNotes = trimmedNotes,
+                        rawTiffMetaJson = metaObj.toString(),
+                    )
+                    mainHandler.post { onDone(true, updated, "") }
+                }
+            } catch (e: Exception) {
+                mainHandler.post { onDone(false, null, e.message ?: "Sin red") }
             }
         }
     }
 
     fun getCachedThumbnail(thumbPath: String): Bitmap? {
         if (thumbPath.isBlank()) return null
-        return bitmapCache.get(thumbPath)
+        val mem = bitmapCache.get(thumbPath)
+        if (mem != null && !mem.isRecycled) return mem
+        return null
     }
 
     fun loadThumbnail(
@@ -287,6 +639,20 @@ object ArtQueueClient {
         }
 
         thumbExecutor.execute {
+            // Disk-first cache lookup (instant offline display)
+            val diskFile = thumbCacheFileFor(thumbPath)
+            if (diskFile != null && diskFile.exists() && diskFile.length() > 32L) {
+                try {
+                    val bmp = BitmapFactory.decodeFile(diskFile.absolutePath)
+                    if (bmp != null) {
+                        bitmapCache.put(thumbPath, bmp)
+                        mainHandler.post { onLoaded(bmp) }
+                        return@execute
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
             if (!ensureFreshToken(configStore)) {
                 mainHandler.post { onLoaded(null) }
                 return@execute
@@ -346,6 +712,13 @@ object ArtQueueClient {
                 client.newCall(imgReq).execute().use { imgResp ->
                     val bytes = if (imgResp.isSuccessful) imgResp.body?.bytes() else null
                     val bmp = if (bytes != null && bytes.isNotEmpty()) {
+                        if (diskFile != null) {
+                            try {
+                                diskFile.writeBytes(bytes)
+                                enforceDiskThumbBudget()
+                            } catch (_: Exception) {
+                            }
+                        }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     } else null
                     if (bmp != null) {

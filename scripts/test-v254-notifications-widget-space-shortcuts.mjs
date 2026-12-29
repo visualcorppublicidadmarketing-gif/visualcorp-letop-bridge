@@ -79,7 +79,7 @@ test('v2.54.0 Storage Health panel, printer notifications, and shortcuts help mo
   assert.ok(main.includes("ipcMain.handle('widget:list-returned-arts'"));
   assert.ok(preload.includes('onFocusArtQueue'));
   assert.ok(preload.includes('onNewPrintArtsAlert'));
-  assert.ok(html.includes('v2.54.0'));
+  assert.match(html, /v2\.5[4-9]\.\d+/);
   assert.ok(html.includes('id="settingsStorageHealthCard"'));
   assert.ok(html.includes('id="settingsArtCacheMaxMbSelect"'));
   assert.ok(html.includes('id="settingsArtCacheRetentionSelect"'));

@@ -49,10 +49,13 @@ import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -183,6 +186,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     // Pestaña 3: Cola de Artes e Historial Semanal
     private lateinit var tvArtQueueSummary: TextView
     private lateinit var btnArtRefresh: MaterialButton
+    private lateinit var btnArtExportRegistry: MaterialButton
     private lateinit var cardArtNotifications: LinearLayout
     private lateinit var tvArtNotificationsText: TextView
     private lateinit var btnArtMarkNotifsRead: MaterialButton
@@ -221,6 +225,8 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private var artViewMode: String = "cards"
     private var artMaterialFilter: String = ""
     private var artAdvisorFilter: String = ""
+    private var artQuickStatusFilter: String = ""
+    private var artLastFilteredItems: List<ArtQueueItem> = emptyList()
     private var artSortMode: String = "priority"
     private var artGroupMode: String = "none"
     private val artPollRunnable = object : Runnable {
@@ -331,6 +337,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         setContentView(R.layout.activity_main)
 
         configStore = ConfigStore(applicationContext)
+        ArtQueueClient.initDiskCache(applicationContext)
         voiceAnnouncer = VoiceAnnouncer(applicationContext, configStore)
         realtimeClient = RealtimePresenceClient(configStore, this)
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -510,6 +517,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         tvArtQueueSummary = findViewById(R.id.tvArtQueueSummary)
         btnArtRefresh = findViewById(R.id.btnArtRefresh)
+        btnArtExportRegistry = findViewById(R.id.btnArtExportRegistry)
         cardArtNotifications = findViewById(R.id.cardArtNotifications)
         tvArtNotificationsText = findViewById(R.id.tvArtNotificationsText)
         btnArtMarkNotifsRead = findViewById(R.id.btnArtMarkNotifsRead)
@@ -646,6 +654,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnArtRefresh.setOnClickListener {
             refreshArtQueueAndNotifications()
         }
+        btnArtExportRegistry.setOnClickListener {
+            showExportArtRegistryDialog()
+        }
         btnArtToggleNotifs.setOnClickListener {
             artNotifsCollapsed = !artNotifsCollapsed
             renderArtNotificationsUi()
@@ -716,18 +727,31 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
         btnArtSortMode.setOnClickListener {
             val opts = listOf(
-                "priority" to "Urgentes y espera",
+                "priority" to "Urgentes, SLA y espera",
                 "oldest" to "Más tiempo esperando",
                 "newest" to "Más reciente",
                 "sqm_desc" to "Mayor área (m²)",
                 "material" to "Material (A-Z)",
-                "advisor" to "Asesor (A-Z)"
+                "advisor" to "Asesor (A-Z)",
+                "filter_sla" to "Filtrar: Riesgo SLA / Atrasado",
+                "filter_approved" to "Filtrar: Solo Aprobados",
+                "filter_rejected" to "Filtrar: Solo Devueltos",
+                "filter_clear" to "Quitar filtro rápido"
             )
             AlertDialog.Builder(this)
-                .setTitle("Ordenar cola")
+                .setTitle("Ordenar / Filtrar cola")
                 .setItems(opts.map { it.second }.toTypedArray()) { _, which ->
-                    artSortMode = opts[which].first
-                    btnArtSortMode.text = "Orden: ${opts[which].second.take(12)}"
+                    val key = opts[which].first
+                    when (key) {
+                        "filter_sla" -> artQuickStatusFilter = "sla"
+                        "filter_approved" -> artQuickStatusFilter = "approved"
+                        "filter_rejected" -> artQuickStatusFilter = "rejected"
+                        "filter_clear" -> artQuickStatusFilter = ""
+                        else -> {
+                            artSortMode = key
+                            btnArtSortMode.text = "Orden: ${opts[which].second.take(12)}"
+                        }
+                    }
                     renderArtQueueUi()
                 }.show()
         }
@@ -2529,7 +2553,12 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
     private fun refreshArtQueueAndNotifications() {
         if (!configStore.isPaired()) {
+            val offlineItems = ArtQueueClient.loadCachedVault()
             swipeTaller.isRefreshing = false
+            if (offlineItems.isNotEmpty()) {
+                artItems = offlineItems
+                renderArtQueueUi()
+            }
             return
         }
         ArtQueueClient.fetchArtQueue(configStore) { ok, list, err ->
@@ -2538,6 +2567,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             if (ok) {
                 artItems = list
                 renderArtQueueUi()
+                if (err.isNotBlank()) {
+                    tvArtQueueSummary.text = "$err · ${tvArtQueueSummary.text}"
+                }
             } else if (err.isNotBlank()) {
                 tvArtQueueSummary.text = err
             }
@@ -2892,10 +2924,13 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private fun renderArtQueueUi() {
         val pendingAll = artItems.filter { !it.isPrinted() && it.status != "archived" }
         val printedAll = artItems.filter { it.isPrinted() }
-        val urgentCount = pendingAll.count { it.isUrgent || it.waitingMinutes() >= 1440L }
-        tvArtQueueSummary.text = "${pendingAll.size} pendientes ($urgentCount urg/rez) · ${printedAll.size} impresos 7d"
+        val urgentCount = pendingAll.count {
+            it.isUrgent || it.waitingMinutes() >= 1440L ||
+                (it.deliverySla()?.level in setOf("overdue", "critical"))
+        }
+        val offlineBadge = if (ArtQueueClient.lastLoadWasOffline) "OFFLINE · " else ""
         btnArtScopePending.text = "Pendientes (${pendingAll.size})"
-        btnArtScopePrinted.text = "Impresos 7d (${printedAll.size})"
+        btnArtScopePrinted.text = "Impresos 60d (${printedAll.size})"
         btnArtScopeAll.text = "Todos (${artItems.size})"
 
         val cyan = ContextCompat.getColor(this, R.color.brand_cyan_soft)
@@ -2916,11 +2951,18 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         val filtered = scoped.filter { item ->
             if (artMaterialFilter.isNotBlank() && !item.materialCode.equals(artMaterialFilter, ignoreCase = true)) return@filter false
             if (artAdvisorFilter.isNotBlank() && !item.advisorName.equals(artAdvisorFilter, ignoreCase = true)) return@filter false
+            if (artQuickStatusFilter == "approved" && item.reviewStatus != "approved") return@filter false
+            if (artQuickStatusFilter == "rejected" && item.reviewStatus != "rejected") return@filter false
+            if (artQuickStatusFilter == "sla") {
+                val lvl = item.deliverySla()?.level
+                if (lvl != "overdue" && lvl != "critical") return@filter false
+            }
             if (q.isNotBlank()) {
                 val hay = listOf(
                     item.fileName, item.jobTitle, item.orderCode, item.customerName,
                     item.paymentStatus, item.materialLabel, item.advisorName,
                     item.designerName, item.printedFolder, item.deliveryTimeText,
+                    item.reviewReason, item.reviewNotes.joinToString(" ") { it.text },
                     item.finishTags.joinToString(" "), item.preflightWarnings.joinToString(" ")
                 ).joinToString(" ").lowercase(Locale.ROOT)
                 if (!hay.contains(q)) return@filter false
@@ -2930,16 +2972,46 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             when (artSortMode) {
                 "oldest" -> a.detectedAt.compareTo(b.detectedAt)
                 "newest" -> b.detectedAt.compareTo(a.detectedAt)
-                "sqm_desc" -> (b.totalSqm ?: 0.0).compareTo(a.totalSqm ?: 0.0)
+                "sqm_desc" -> b.estimatedSqm().compareTo(a.estimatedSqm())
                 "material" -> a.materialLabel.compareTo(b.materialLabel, ignoreCase = true)
                 "advisor" -> a.advisorName.compareTo(b.advisorName, ignoreCase = true)
                 else -> {
-                    val uDiff = (if (b.isUrgent) 1 else 0) - (if (a.isUrgent) 1 else 0)
-                    if (uDiff != 0) uDiff
-                    else if (artScopeMode == "printed") b.printedAt.compareTo(a.printedAt)
-                    else a.detectedAt.compareTo(b.detectedAt)
+                    fun slaRank(it: ArtQueueItem): Int = when (it.deliverySla()?.level) {
+                        "overdue" -> 3
+                        "critical" -> 2
+                        "soon" -> 1
+                        else -> 0
+                    }
+                    val sDiff = slaRank(b) - slaRank(a)
+                    if (sDiff != 0) sDiff
+                    else {
+                        val uDiff = (if (b.isUrgent) 1 else 0) - (if (a.isUrgent) 1 else 0)
+                        if (uDiff != 0) uDiff
+                        else if (artScopeMode == "printed") b.printedAt.compareTo(a.printedAt)
+                        else a.detectedAt.compareTo(b.detectedAt)
+                    }
                 }
             }
+        }
+        artLastFilteredItems = filtered
+
+        val totalCopies = filtered.sumOf { it.copies.coerceAtLeast(1) }
+        val totalSqm = filtered.sumOf { it.estimatedSqm() }
+        val topMats = filtered
+            .groupBy { it.materialCode.uppercase(Locale.ROOT).ifBlank { "OTRO" } }
+            .mapValues { (_, list) -> list.sumOf { it.estimatedSqm() } }
+            .entries.sortedByDescending { it.value }.take(3)
+            .joinToString(" · ") { "${it.key} ${String.format(Locale.US, "%.1f", it.value)}m²" }
+        val filterLbl = when (artQuickStatusFilter) {
+            "sla" -> " · [Riesgo SLA]"
+            "approved" -> " · [Aprobados]"
+            "rejected" -> " · [Devueltos]"
+            else -> ""
+        }
+        tvArtQueueSummary.text = buildString {
+            append("${offlineBadge}${pendingAll.size} pend ($urgentCount urg/SLA) · ${printedAll.size} impr 60d$filterLbl")
+            append("\n${filtered.size} en vista · ${totalCopies}V · ${String.format(Locale.US, "%.2f", totalSqm)} m²")
+            if (topMats.isNotBlank()) append(" · $topMats")
         }
 
         llArtQueueContainer.removeAllViews()
@@ -2955,7 +3027,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             "advisor" -> filtered.groupBy { it.advisorName.ifBlank { "Sin asesor" } }.toList()
             "urgency" -> filtered.groupBy {
                 when {
-                    it.isPrinted() -> "Impresos (7d)"
+                    it.isPrinted() -> "Impresos (60d)"
+                    it.deliverySla()?.level == "overdue" -> "SLA Atrasado"
+                    it.deliverySla()?.level == "critical" -> "SLA Riesgo atraso"
                     it.isUrgent -> "URGENTES"
                     it.waitingMinutes() >= 1440L -> "Rezagados (+24h)"
                     it.waitingMinutes() >= 120L -> "Con demora (+2h)"
@@ -2963,7 +3037,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 }
             }.toList()
             "date" -> filtered.groupBy { (if (it.isPrinted()) it.printedAt else it.queueDate).take(10).ifBlank { "Hoy" } }.toList()
-            else -> listOf("" to filtered.take(80))
+            else -> listOf("" to filtered.take(100))
         }
 
         val dp = resources.displayMetrics.density
@@ -3002,7 +3076,179 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         }
     }
 
+    private fun replaceArtItemLocally(updated: ArtQueueItem) {
+        artItems = artItems.map { if (it.id == updated.id && updated.id.isNotBlank()) updated else it }
+        renderArtQueueUi()
+    }
+
+    private fun showArtReviewRejectDialog(item: ArtQueueItem) {
+        val dp = resources.displayMetrics.density
+        val reasons = listOf("RGB detectado", "Baja resolución / pixelado", "Medida incorrecta", "Falta sangrado / margen", "Archivo dañado", "Cliente pidió cambios")
+        val input = EditText(this).apply {
+            hint = "Motivo para Diseño / Asesora"
+            setText(item.reviewReason)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (4 * dp).toInt())
+        }
+        reasons.forEach { reason ->
+            val btn = MaterialButton(this).apply {
+                text = reason
+                textSize = 11.5f
+                isAllCaps = false
+                setOnClickListener { input.setText(reason) }
+            }
+            wrap.addView(btn)
+        }
+        wrap.addView(input)
+        AlertDialog.Builder(this)
+            .setTitle("Devolver a Diseño")
+            .setView(wrap)
+            .setPositiveButton("Devolver") { _, _ ->
+                val author = configStore.operatorName.ifBlank { "Móvil" }
+                ArtQueueClient.updateArtReview(
+                    configStore, item, "status", status = "rejected",
+                    reason = input.text.toString().trim(), author = author
+                ) { ok, updated, err ->
+                    if (ok && updated != null) {
+                        replaceArtItemLocally(updated)
+                        appendLog("↩ Arte devuelto: ${updated.jobTitle.ifBlank { updated.fileName }}", false)
+                    } else {
+                        appendLog("Error devolviendo arte: $err", true)
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showArtAddNoteDialog(item: ArtQueueItem) {
+        val input = EditText(this).apply {
+            hint = "Ej: Dejar 5 cm de bolsillo arriba y abajo…"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding(32, 24, 32, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Agregar nota rápida")
+            .setView(input)
+            .setPositiveButton("Guardar") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isBlank()) return@setPositiveButton
+                val author = configStore.operatorName.ifBlank { "Móvil" }
+                ArtQueueClient.updateArtReview(
+                    configStore, item, "add_note", noteText = text, author = author
+                ) { ok, updated, err ->
+                    if (ok && updated != null) {
+                        replaceArtItemLocally(updated)
+                        appendLog("💬 Nota guardada en ${updated.jobTitle.ifBlank { updated.fileName }}", false)
+                    } else {
+                        appendLog("Error guardando nota: $err", true)
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun shareArtWhatsappSummary(item: ArtQueueItem) {
+        val text = buildString {
+            append("*${item.jobTitle.ifBlank { item.fileName }}*\n")
+            append("• Material: ${item.materialLabel.ifBlank { item.materialCode.uppercase() }}\n")
+            if (item.widthCm != null && item.heightCm != null) append("• Medida: ${item.widthCm}×${item.heightCm} cm (${item.copies}V)\n")
+            if (item.advisorName.isNotBlank()) append("• Asesor: ${item.advisorName}\n")
+            if (item.designerName.isNotBlank()) append("• Diseño: ${item.designerName}\n")
+            if (item.deliveryTimeText.isNotBlank()) append("• Entrega: ${item.deliveryTimeText}\n")
+            if (item.reviewStatus == "approved") append("• Estado: ✅ Aprobado\n")
+            if (item.reviewStatus == "rejected") append("• Estado: ↩ Devuelto (${item.reviewReason})\n")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, "Compartir ficha del arte"))
+    }
+
+    private fun showExportArtRegistryDialog() {
+        if (artLastFilteredItems.isEmpty()) {
+            appendLog("No hay artes en vista para exportar.", true)
+            return
+        }
+        val opts = arrayOf("HTML Autocontenido con WebP (offline)", "CSV para Excel / Sheets")
+        AlertDialog.Builder(this)
+            .setTitle("Exportar registro (${artLastFilteredItems.size} artes)")
+            .setItems(opts) { _, which ->
+                exportArtRegistryAndroid(if (which == 0) "html" else "csv")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun exportArtRegistryAndroid(format: String) {
+        val items = artLastFilteredItems
+        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val exportDir = File(cacheDir, "exports").apply { if (!exists()) mkdirs() }
+        try {
+            val (outFile, mime) = if (format == "csv") {
+                val sb = StringBuilder("\uFEFFFecha,Archivo,Estado,Material,AnchoCm,AltoCm,Copias,m2,Asesor,Disenador\r\n")
+                for (it in items) {
+                    val esc = { v: String -> if (v.contains(',') || v.contains('"')) "\"${v.replace("\"", "\"\"")}\"" else v }
+                    sb.append(listOf(
+                        (it.printedAt.ifBlank { it.detectedAt }).take(16),
+                        it.fileName,
+                        if (it.isPrinted()) "Impreso" else "Pendiente",
+                        it.materialCode.uppercase(),
+                        it.widthCm?.toString() ?: "",
+                        it.heightCm?.toString() ?: "",
+                        it.copies.toString(),
+                        String.format(Locale.US, "%.2f", it.estimatedSqm()),
+                        it.advisorName,
+                        it.designerName
+                    ).joinToString(",") { esc(it) }).append("\r\n")
+                }
+                val f = File(exportDir, "VisualCorp-Artes-$stamp.csv")
+                f.writeText(sb.toString(), Charsets.UTF_8)
+                Pair(f, "text/csv")
+            } else {
+                val jsonArr = JSONArray()
+                for (it in items) {
+                    val o = JSONObject().apply {
+                        put("title", it.jobTitle.ifBlank { it.fileName })
+                        put("status", if (it.isPrinted()) "printed" else "pending")
+                        put("material", it.materialCode.uppercase().ifBlank { "OTRO" })
+                        put("size", if (it.widthCm != null && it.heightCm != null) "${it.widthCm}×${it.heightCm} cm" else "—")
+                        put("copies", it.copies)
+                        put("sqm", String.format(Locale.US, "%.2f", it.estimatedSqm()))
+                        put("advisor", it.advisorName)
+                        put("review", it.reviewStatus)
+                        put("thumb", ArtQueueClient.getDiskThumbBase64(it.thumbPath))
+                    }
+                    jsonArr.put(o)
+                }
+                val safeJson = jsonArr.toString().replace("<", "\\u003c")
+                val html = """<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Registro Visual Corp $stamp</title><style>*{box-sizing:border-box}body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#0b1120;color:#f1f5f9}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}.c{background:#111a2e;border:1px solid rgba(148,163,184,.2);border-radius:10px;overflow:hidden}.t{aspect-ratio:4/3;background:#020617;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:11px}.t img{width:100%;height:100%;object-fit:contain}.b{padding:8px;font-size:11.5px;display:flex;flex-direction:column;gap:3px}</style></head><body><h2 style="margin:0 0 10px;font-size:17px">Registro de Artes Visual Corp ($stamp · ${items.size} artes)</h2><div id="g" class="g"></div><script>const D=$safeJson;const g=document.getElementById('g');for(const x of D){const c=document.createElement('div');c.className='c';const t=document.createElement('div');t.className='t';if(x.thumb){const i=document.createElement('img');i.src=x.thumb;t.appendChild(i);}else{t.textContent='Sin miniatura';}const b=document.createElement('div');b.className='b';b.innerHTML='<strong></strong><span></span><span style="color:#94a3b8"></span>';b.children[0].textContent=x.title;b.children[1].textContent=[x.status==='printed'?'Impreso':'Pendiente',x.material,x.size,x.copies+'V',x.sqm+' m²'].join(' · ');b.children[2].textContent=x.advisor?('Asesor: '+x.advisor):'';c.append(t,b);g.appendChild(c);}</script></body></html>"""
+                val f = File(exportDir, "VisualCorp-Registro-Artes-$stamp.html")
+                f.writeText(html, Charsets.UTF_8)
+                Pair(f, "text/html")
+            }
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", outFile)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Compartir registro (${format.uppercase()})"))
+        } catch (e: Exception) {
+            appendLog("Error exportando registro: ${e.message}", true)
+        }
+    }
+
     private fun showArtZoomDialog(item: ArtQueueItem) {
+        val scroll = ScrollView(this)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
@@ -3011,16 +3257,27 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         val iv = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (340 * resources.displayMetrics.density).toInt()
+                (300 * resources.displayMetrics.density).toInt()
             )
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         bindArtThumb(iv, item)
+        val sla = item.deliverySla()
+        val revLine = when (item.reviewStatus) {
+            "approved" -> "✅ Aprobado${if (item.reviewUpdatedBy.isNotBlank()) " por ${item.reviewUpdatedBy}" else ""}"
+            "rejected" -> "↩ Devuelto: ${item.reviewReason.ifBlank { "Revisar con taller" }}"
+            else -> null
+        }
+        val notesText = if (item.reviewNotes.isNotEmpty()) {
+            "\nNotas:\n" + item.reviewNotes.takeLast(5).joinToString("\n") { "• ${it.author}: ${it.text}" }
+        } else ""
         val info = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
-            setPadding(0, 16, 0, 0)
+            setPadding(0, 14, 0, 12)
             text = listOfNotNull(
+                sla?.let { "⏰ SLA: ${it.label}" },
+                revLine,
                 item.orderCode.takeIf { it.isNotBlank() }?.let { "Orden: #$it" },
                 item.customerName.takeIf { it.isNotBlank() }?.let { "Cliente: $it" },
                 when (item.paymentStatus) {
@@ -3035,14 +3292,57 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                 item.advisorName.takeIf { it.isNotBlank() }?.let { "Asesor: $it" },
                 item.printedFolder.takeIf { it.isNotBlank() }?.let { "Carpeta: $it" },
                 item.preflightWarnings.takeIf { it.isNotEmpty() }?.joinToString(" · ") { "⚠ $it" }
-            ).joinToString("\n")
+            ).joinToString("\n") + notesText
         }
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val approveBtn = MaterialButton(this).apply {
+            text = if (item.reviewStatus == "approved") "Quitar ✓" else "✓ Aprobar"
+            isAllCaps = false
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+            setOnClickListener {
+                val nextStatus = if (item.reviewStatus == "approved") "none" else "approved"
+                val author = configStore.operatorName.ifBlank { "Móvil" }
+                ArtQueueClient.updateArtReview(configStore, item, "status", status = nextStatus, author = author) { ok, updated, err ->
+                    if (ok && updated != null) {
+                        replaceArtItemLocally(updated)
+                        appendLog(if (nextStatus == "approved") "✓ Arte aprobado" else "Aprobación removida", false)
+                    } else appendLog("Error: $err", true)
+                }
+            }
+        }
+        val rejectBtn = MaterialButton(this).apply {
+            text = "↩ Devolver"
+            isAllCaps = false
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+            setOnClickListener { showArtReviewRejectDialog(item) }
+        }
+        val noteBtn = MaterialButton(this).apply {
+            text = "💬 Nota"
+            isAllCaps = false
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showArtAddNoteDialog(item) }
+        }
+        actionRow.addView(approveBtn)
+        actionRow.addView(rejectBtn)
+        actionRow.addView(noteBtn)
+
         container.addView(iv)
         container.addView(info)
+        container.addView(actionRow)
+        scroll.addView(container)
+
         AlertDialog.Builder(this)
             .setTitle(item.jobTitle.ifBlank { item.fileName })
-            .setView(container)
+            .setView(scroll)
             .setPositiveButton("Cerrar", null)
+            .setNegativeButton("Compartir") { _, _ -> shareArtWhatsappSummary(item) }
             .apply {
                 if (item.thumbPath.isBlank() || item.status == "failed") {
                     setNeutralButton("Regenerar WebP") { _, _ ->
@@ -3099,11 +3399,19 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             }
             val statusLine = TextView(this).apply {
                 textSize = 11f
+                val sla = item.deliverySla()
                 val badge = when {
                     item.isPrinted() -> "✅ Impreso${if (item.printedFolder.isNotBlank()) " · ${item.printedFolder}" else ""}"
+                    sla?.level == "overdue" -> "🔴 ${sla.label}"
+                    sla?.level == "critical" -> "🟠 ${sla.label}"
                     item.isUrgent -> "🔴 URGENTE · Esperando ${item.waitingLabel()}"
                     item.waitingMinutes() >= 240L -> "🟠 Esperando ${item.waitingLabel()}"
                     else -> "⏱ ${item.waitingLabel()}"
+                }
+                val revBadge = when (item.reviewStatus) {
+                    "approved" -> "✅ Aprobado"
+                    "rejected" -> "↩ Devuelto${if (item.reviewReason.isNotBlank()) ": ${item.reviewReason}" else ""}"
+                    else -> null
                 }
                 val payLabel = when (item.paymentStatus) {
                     "paid" -> "Pagado"
@@ -3112,13 +3420,17 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
                     else -> null
                 }
                 val warnLabel = item.preflightWarnings.firstOrNull()?.let { "⚠ $it" }
-                val extra = (listOfNotNull(payLabel, warnLabel) + item.finishTags + listOfNotNull(item.deliveryTimeText.takeIf { it.isNotBlank() }?.let { "Entrega $it" }))
+                val noteHint = item.reviewNotes.lastOrNull()?.let { "💬 ${it.text.take(40)}" }
+                val extra = (listOfNotNull(revBadge, payLabel, warnLabel, noteHint) + item.finishTags + listOfNotNull(item.deliveryTimeText.takeIf { it.isNotBlank() && sla == null }?.let { "Entrega $it" }))
                     .joinToString(" · ")
                 text = if (extra.isNotBlank()) "$badge · $extra" else badge
                 setTextColor(
                     when {
                         item.isPrinted() -> Color.parseColor("#6EE7B7")
-                        item.isUrgent -> Color.parseColor("#FCA5A5")
+                        item.reviewStatus == "rejected" -> Color.parseColor("#FCA5A5")
+                        sla?.level == "overdue" || item.isUrgent -> Color.parseColor("#FCA5A5")
+                        sla?.level == "critical" -> Color.parseColor("#FDBA74")
+                        item.reviewStatus == "approved" -> Color.parseColor("#6EE7B7")
                         else -> ContextCompat.getColor(this@MainActivity, R.color.brand_cyan_soft)
                     }
                 )
