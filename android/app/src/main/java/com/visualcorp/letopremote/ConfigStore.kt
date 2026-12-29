@@ -680,7 +680,14 @@ class ConfigStore(context: Context) {
         private const val KEY_VOLUME_VIBRATE_ENABLED = "volume_vibrate_enabled"
         private const val KEY_AUTO_UPDATE_ENABLED = "auto_update_enabled"
         private const val KEY_LAST_NOTIFIED_UPDATE_VERSION = "last_notified_update_version"
+        private const val KEY_VOLUME_MODULE_ENABLED = "volume_module_enabled"
     }
+
+    var volumeModuleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOLUME_MODULE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_VOLUME_MODULE_ENABLED, value).apply()
+        }
 
     var autoUpdateEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTO_UPDATE_ENABLED, true)

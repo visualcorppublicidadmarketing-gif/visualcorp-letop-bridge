@@ -423,6 +423,7 @@
 
                 <!-- Botones físicos de volumen (acceso rápido) -->
                 <LinearLayout
+                    android:id="@+id/cardVolumeQuick"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
@@ -1935,6 +1936,47 @@
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switchVolumeMaster"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp"
+                            app:thumbTint="@color/text_primary"
+                            app:trackTint="@color/brand_blue" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvVolumeDisabledHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Desactivado · tus botones de volumen funcionan de forma normal"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/llVolumeSettingsBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:text="Motor triple compatible con Samsung, Xiaomi, Motorola y Android 8+"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnToggleVolumeTest"
                             style="@style/Widget.Material3.Button.OutlinedButton"
@@ -1951,14 +1993,6 @@
                             app:strokeColor="@color/bg_card_border"
                             app:strokeWidth="1dp" />
                     </LinearLayout>
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="Motor triple compatible con Samsung, Xiaomi, Motorola y Android 8+"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
 
                     <!-- Monitor táctil de prueba en vivo -->
                     <LinearLayout
@@ -2334,17 +2368,6 @@
                         app:thumbTint="@color/text_primary"
                         app:trackTint="@color/brand_blue" />
 
-                    <com.google.android.material.switchmaterial.SwitchMaterial
-                        android:id="@+id/switchTtsEnabled"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="44dp"
-                        android:text="@string/switch_tts_enabled"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp"
-                        app:thumbTint="@color/text_primary"
-                        app:trackTint="@color/brand_blue" />
-
                     <!-- Compatibilidad de batería OEM -->
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -2396,6 +2419,19 @@
                             app:strokeColor="@color/bg_card_border"
                             app:strokeWidth="1dp" />
                     </LinearLayout>
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchTtsEnabled"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:minHeight="44dp"
+                        android:text="@string/switch_tts_enabled"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        app:thumbTint="@color/text_primary"
+                        app:trackTint="@color/brand_blue" />
                 </LinearLayout>
 
                 <!-- Emparejar por clave rápida -->

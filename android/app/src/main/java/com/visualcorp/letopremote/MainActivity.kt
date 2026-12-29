@@ -281,6 +281,11 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     private lateinit var btnTripleTapAction: MaterialButton
     private lateinit var tvVolumeQuickSummary: TextView
     private lateinit var btnOpenVolumeSettings: MaterialButton
+    private lateinit var cardVolumeQuick: LinearLayout
+    private lateinit var switchVolumeMaster: SwitchMaterial
+    private lateinit var tvVolumeDisabledHint: TextView
+    private lateinit var llVolumeSettingsBody: LinearLayout
+    private var suppressVolumeMasterEvents = false
     private lateinit var btnToggleVolumeTest: MaterialButton
     private lateinit var tvKeycapVolUp: TextView
     private lateinit var tvKeycapVolDown: TextView
@@ -694,6 +699,10 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         btnTripleTapAction = findViewById(R.id.btnTripleTapAction)
         tvVolumeQuickSummary = findViewById(R.id.tvVolumeQuickSummary)
         btnOpenVolumeSettings = findViewById(R.id.btnOpenVolumeSettings)
+        cardVolumeQuick = findViewById(R.id.cardVolumeQuick)
+        switchVolumeMaster = findViewById(R.id.switchVolumeMaster)
+        tvVolumeDisabledHint = findViewById(R.id.tvVolumeDisabledHint)
+        llVolumeSettingsBody = findViewById(R.id.llVolumeSettingsBody)
         btnToggleVolumeTest = findViewById(R.id.btnToggleVolumeTest)
         tvKeycapVolUp = findViewById(R.id.tvKeycapVolUp)
         tvKeycapVolDown = findViewById(R.id.tvKeycapVolDown)
@@ -711,6 +720,7 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
         tvBatteryOptStatus = findViewById(R.id.tvBatteryOptStatus)
         btnOpenBatterySettings = findViewById(R.id.btnOpenBatterySettings)
         switchVolumeVibrate.isChecked = configStore.volumeVibrateEnabled
+        applyVolumeModuleEnabledUi(configStore.volumeModuleEnabled, notifyUser = false)
         refreshVolumeCustomizationUi()
         refreshBatteryOptStatus()
         btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn)
@@ -1029,6 +1039,11 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
 
         btnOpenVolumeSettings.setOnClickListener {
             selectTab(MainTab.AJUSTES)
+        }
+        switchVolumeMaster.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressVolumeMasterEvents) return@setOnCheckedChangeListener
+            configStore.volumeModuleEnabled = isChecked
+            applyVolumeModuleEnabledUi(isChecked, notifyUser = true)
         }
         btnToggleVolumeTest.setOnClickListener {
             val next = !VolumeTriggerService.testModeEnabled
@@ -1536,6 +1551,9 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!configStore.volumeModuleEnabled) {
+            return super.dispatchKeyEvent(event)
+        }
         val code = event.keyCode
         if ((code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) &&
             (VolumeTriggerService.isRunning || VolumeTriggerService.testModeEnabled)
@@ -1562,6 +1580,34 @@ class MainActivity : AppCompatActivity(), RealtimePresenceClient.Listener {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun applyVolumeModuleEnabledUi(enabled: Boolean, notifyUser: Boolean) {
+        if (!::switchVolumeMaster.isInitialized) return
+        suppressVolumeMasterEvents = true
+        switchVolumeMaster.isChecked = enabled
+        suppressVolumeMasterEvents = false
+        cardVolumeQuick.visibility = if (enabled) View.VISIBLE else View.GONE
+        llVolumeSettingsBody.visibility = if (enabled) View.VISIBLE else View.GONE
+        tvVolumeDisabledHint.visibility = if (enabled) View.GONE else View.VISIBLE
+        if (!enabled) {
+            if (VolumeTriggerService.testModeEnabled) {
+                VolumeTriggerService.testModeEnabled = false
+                refreshVolumeTestButtonUi()
+            }
+            if (VolumeTriggerService.isRunning) {
+                try {
+                    stopService(Intent(this, VolumeTriggerService::class.java))
+                } catch (_: Exception) {
+                }
+            }
+            syncSwitchState(false)
+            if (notifyUser) {
+                Snackbar.make(bottomNavBar, "Teclas de volumen desactivadas · funcionan normal en tu teléfono.", Snackbar.LENGTH_SHORT).show()
+            }
+        } else if (notifyUser) {
+            Snackbar.make(bottomNavBar, "Atajos de teclas de volumen habilitados.", Snackbar.LENGTH_SHORT).show()
+        }
     }
 
     private fun refreshVolumeTestButtonUi() {
